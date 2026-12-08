@@ -761,6 +761,31 @@
                                 BorderBrush="{DynamicResource Launcher.Border}"
                                 BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,16,0,0">
                             <StackPanel>
+                                <TextBlock Text="System font" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{DynamicResource Launcher.TextMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Text="The 3DS shared font, dumped from your own console: cbf_std.bcfnt.lz from the system font archive, or shared_font.bin. It is verified and copied to your eonRS data folder." />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding SystemFontPath, UpdateSourceTrigger=LostFocus}"
+                                             Padding="10,7" Margin="0,0,10,0" />
+                                    <Button Grid.Column="1" Content="Browse…" Command="{Binding BrowseSystemFontCommand}"
+                                            Padding="12,7" Margin="0,0,8,0" />
+                                    <Button Grid.Column="2" Content="Install" Command="{Binding InstallSystemFontCommand}"
+                                            Padding="12,7" />
+                                </Grid>
+                                <TextBlock Text="{Binding SystemFontStatus}" Foreground="{DynamicResource Launcher.TextMuted}"
+                                           FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{DynamicResource Launcher.CardGlass}"
+                                BorderBrush="{DynamicResource Launcher.Border}"
+                                BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,16,0,0">
+                            <StackPanel>
                                 <TextBlock Text="Mods folder" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,4" />
                                 <TextBlock Foreground="{DynamicResource Launcher.TextMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8">
                                     <Run Text="Leave empty for the default:" />

@@ -310,7 +310,7 @@ impl Os {
     fn file_call(&mut self, handle: u32, archive: Archive, path: &str, base: u64, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, note: &mut String) -> CallStatus {
         let size = |os: &Os| -> u64 {
             match archive {
-                Archive::RomFs => os.romfs.len() as u64,
+                Archive::RomFs => os.romfs.len(),
                 _ => os.save.get(path).map_or(0, |v| v.len() as u64),
             }
         };
@@ -323,7 +323,14 @@ impl Os {
                 let n = (total.saturating_sub(off)).min(u64::from(len)) as usize;
                 let start = (base + off) as usize;
                 let data: Vec<u8> = match archive {
-                    Archive::RomFs => self.romfs[start..start + n].to_vec(),
+                    Archive::RomFs => match self.romfs.read(start as u64, n) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            *note = format!("{path} @0x{off:X}: RomFS read failed: {e}");
+                            ipc.reply(mem, cmd, &[RESULT_NOT_FOUND, 0], &[]);
+                            return CallStatus::Handled;
+                        }
+                    },
                     _ => self.save.get(path).map(|v| v[start..start + n].to_vec()).unwrap_or_default(),
                 };
                 mem.write_bytes(ptr, &data);
@@ -546,21 +553,49 @@ impl Os {
                 CallStatus::Handled
             }
             ("apt", 0x44) => {
-                // System shared font: a memory block the title maps at 0x18000000. The font
-                // itself is not part of the prepared files, so the block is zero-filled.
+                // NS has loaded the system font into a memory block (0x80-byte header, then
+                // the CFNT). On the first request it rewrites the font's internal offsets
+                // into addresses for where the block is mapped and marks it CFNU; every
+                // request returns that address and a handle to the block.
+                use eonrs_loader::sysfont;
                 const SHARED_FONT_ADDR: u32 = 0x1800_0000;
-                const SHARED_FONT_SIZE: u32 = 0x0035_0000;
-                let backing = self.alloc_backing(mem, SHARED_FONT_SIZE);
-                let h = self.new_handle(KObj::MemBlock { backing, size: SHARED_FONT_SIZE });
-                // The kernel exposes the font at its fixed address whatever address the
-                // title later passes to svcMapMemoryBlock.
-                mem.pages().alias(SHARED_FONT_ADDR, backing, SHARED_FONT_SIZE);
-                // Header status word: 2 = loaded. Titles poll it with svcSleepThread until
-                // the system has finished loading the font.
-                mem.write_u32(SHARED_FONT_ADDR, 2);
-                *note = "zero-filled block (system font not available)".into();
+                let size = sysfont::SHARED_FONT_BLOCK_SIZE as u32;
+                let h = match self.shared_font_handle {
+                    Some(h) => {
+                        *note = "font already relocated".into();
+                        h
+                    }
+                    None => {
+                        let backing = self.alloc_backing(mem, size);
+                        // The kernel exposes the font at its fixed address whatever address
+                        // the title later passes to svcMapMemoryBlock.
+                        mem.pages().alias(SHARED_FONT_ADDR, backing, size);
+                        let font_addr = SHARED_FONT_ADDR + sysfont::SHARED_FONT_FONT_OFFSET as u32;
+                        match self.shared_font.as_mut().map(|b| sysfont::relocate_shared_font(b, font_addr).map(|_| b)) {
+                            Some(Ok(block)) => {
+                                mem.write_bytes(SHARED_FONT_ADDR, block);
+                                *note = format!("system font relocated to 0x{font_addr:08X}");
+                            }
+                            other => {
+                                // No font: status 2 (loaded) so the title stops waiting.
+                                mem.write_u32(SHARED_FONT_ADDR, sysfont::SHARED_FONT_STATUS_LOADED);
+                                *note = match other {
+                                    Some(Err(e)) => format!("system font rejected ({e}); empty block"),
+                                    _ => "no system font configured; empty block".into(),
+                                };
+                            }
+                        }
+                        let h = self.new_handle(KObj::MemBlock { backing, size });
+                        self.shared_font_handle = Some(h);
+                        h
+                    }
+                };
                 ipc.reply(mem, cmd, &[0, SHARED_FONT_ADDR], &[copy_handles(1), h]);
-                CallStatus::Stubbed
+                if self.shared_font.is_some() {
+                    CallStatus::Handled
+                } else {
+                    CallStatus::Stubbed
+                }
             }
             ("apt", 0x4E) => {
                 ok(mem, &[0]);

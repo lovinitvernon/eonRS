@@ -10,6 +10,7 @@ public static class SettingsStore
         public string BaseGamePath { get; set; } = "";
         public string UpdateFilePath { get; set; } = "";
         public string DumpFolder { get; set; } = "";
+        public string SystemFontPath { get; set; } = "";
         public string SelectedEdition { get; set; } = "alpha_sapphire";
         public string ResolutionScale { get; set; } = "3x";
         public string ScreenLayout { get; set; } = "large_top";
@@ -48,6 +49,14 @@ public static class SettingsStore
     {
         get => _settings.DumpFolder;
         set { _settings.DumpFolder = value?.Trim() ?? ""; Save(); }
+    }
+    /// <summary>The player's own system font (cbf_std.bcfnt.lz, a .bcfnt or a
+    /// shared_font.bin dump). Only the path is kept here; the bridge copies the verified
+    /// block into the user data folder.</summary>
+    public static string SystemFontPath
+    {
+        get => _settings.SystemFontPath;
+        set { _settings.SystemFontPath = value?.Trim() ?? ""; Save(); }
     }
     public static string SelectedEdition
     {

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::container::extract_container;
+use crate::container::{extract_container, extract_romfs_tree};
 use crate::sha256::sha256_hex;
 use crate::{LoaderError, Result};
 
@@ -46,6 +46,11 @@ pub struct PreparedGameReport {
     pub cro_count: usize,
     pub has_static_crs: bool,
     pub output_dir: String,
+    /// Files in the prepared `romfs/` (base RomFS with the update's laid over it).
+    #[serde(default)]
+    pub romfs_files: usize,
+    #[serde(default)]
+    pub romfs_bytes: u64,
 }
 
 /// Extract base `.3ds`/`.cci`/`.cia` + overlay v1.4 update `.cia` in memory, verify the
@@ -88,7 +93,7 @@ pub fn prepare_from_containers(
         }
     };
 
-    // Write extracted files into user-local `output_dir/<edition>/` (exheader.bin, exefs/code.bin, romfs/*.cro).
+    // Write extracted files into user-local `output_dir/<edition>/` (exheader.bin, exefs/code.bin, romfs/**).
     let target_root = output_dir.join(edition.folder_slug());
     let exefs_dir = target_root.join("exefs");
     let romfs_dir = target_root.join("romfs");
@@ -113,6 +118,12 @@ pub fn prepare_from_containers(
         path: code_out.display().to_string(),
         source,
     })?;
+    // Full RomFS: the base game's, then the update's over it (an update's files replace the
+    // base's; files only the base has stay).
+    extract_romfs_tree(base_path, &romfs_dir)?;
+    extract_romfs_tree(update_path, &romfs_dir)?;
+    let (romfs_files, romfs_bytes) = count_tree(&romfs_dir)?;
+
     if let Some(crs) = &merged.static_crs {
         let p = romfs_dir.join("static.crs");
         std::fs::write(&p, crs).map_err(|source| LoaderError::Io {
@@ -135,5 +146,25 @@ pub fn prepare_from_containers(
         cro_count: merged.cro_files.len(),
         has_static_crs: merged.static_crs.is_some(),
         output_dir: target_root.display().to_string(),
+        romfs_files,
+        romfs_bytes,
     })
+}
+
+fn count_tree(dir: &Path) -> Result<(usize, u64)> {
+    let mut files = 0;
+    let mut bytes = 0;
+    let rd = std::fs::read_dir(dir).map_err(|source| LoaderError::Io { path: dir.display().to_string(), source })?;
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            let (f, b) = count_tree(&p)?;
+            files += f;
+            bytes += b;
+        } else {
+            files += 1;
+            bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    Ok((files, bytes))
 }

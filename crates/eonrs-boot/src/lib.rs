@@ -20,6 +20,9 @@ pub struct BootOptions {
     /// Basic-block budget before the run is stopped as a probable spin loop.
     pub max_blocks: u32,
     pub log_limit: usize,
+    /// System shared font (any form `eonrs_loader::sysfont` accepts); `None` looks for the
+    /// prepared `system/shared_font.bin` next to the game folder.
+    pub shared_font: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +83,10 @@ pub struct ModuleRec {
 #[derive(Debug, Clone, Serialize)]
 pub struct BootReport {
     pub orig_dir: String,
+    /// System shared font used (path and facts) or why there is none.
+    pub shared_font: String,
+    /// Files in the served RomFS.
+    pub romfs_files: usize,
     pub entry: String,
     pub stop_kind: String,
     pub stop_detail: String,
@@ -227,6 +234,16 @@ pub fn write_lift_report(dir: &Path) -> std::io::Result<()> {
     std::fs::write(dir.join("lift_failed_functions.csv"), s)
 }
 
+/// Kernel version (`major << 8 | minor`) from the ExHeader's ARM11 kernel capabilities.
+fn read_kernel_version(opts: &LoadOptions) -> Option<u16> {
+    let b = std::fs::read(opts.exheader.as_ref()?).ok()?;
+    (0..28)
+        .filter_map(|i| b.get(0x370 + 4 * i..0x374 + 4 * i))
+        .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+        .find(|w| w >> 25 == 0b111_1110)
+        .map(|w| (w & 0xFFFF) as u16)
+}
+
 fn read_stack_size(opts: &LoadOptions) -> u32 {
     opts.exheader
         .as_ref()
@@ -274,7 +291,18 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
 
     let mut mem = GuestMemory::new_paged();
     setup_memory(&image, &mut mem, read_stack_size(&load));
-    let cfg = BootConfig { romfs_dir: Some(load.romfs_dir.clone()), log_limit: opts.log_limit };
+    let font_path = opts.shared_font.clone().or_else(|| eonrs_loader::sysfont::find_prepared_font(&opts.orig_dir));
+    let (shared_font, shared_font_note) = match &font_path {
+        Some(p) => match std::fs::read(p).map_err(|e| e.to_string()).and_then(|d| eonrs_loader::sysfont::build_shared_font_block(&d)) {
+            Ok(b) => {
+                let note = format!("`{}` ({:?}, 0x{:X}-byte font, {} sections, {} glyph sheets)", p.display(), b.source, b.font_size, b.sections, b.glyph_sheets);
+                (Some(b.block), note)
+            }
+            Err(e) => (None, format!("`{}` rejected: {e}", p.display())),
+        },
+        None => (None, "none (prepare one with the launcher's System font setting)".into()),
+    };
+    let cfg = BootConfig { romfs_dir: Some(load.romfs_dir.clone()), log_limit: opts.log_limit, shared_font, kernel_version: read_kernel_version(&load) };
     let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, modules))), max_blocks: opts.max_blocks, ..Default::default() };
     rt.module_bases = vec![0; modules.len()];
     rt.trace_calls = std::env::var("EONRS_TRACE").is_ok_and(|v| v == "1");
@@ -366,6 +394,8 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
     let hle_tail = os.log.iter().rev().take(40).rev().map(|c| call_rec(c, &map)).collect();
     Ok(BootReport {
         orig_dir: opts.orig_dir.display().to_string(),
+        shared_font: shared_font_note,
+        romfs_files: os.romfs_files,
         entry: format!("0x{entry:08X}"),
         stop_kind,
         stop_detail,
@@ -408,7 +438,10 @@ pub fn hle_log_csv(report: &BootReport) -> String {
 pub fn markdown(r: &BootReport) -> String {
     let mut s = String::new();
     s.push_str("# eonRS first boot report\n\n");
-    s.push_str(&format!("- Dump: `{}`\n- Entry: {}\n- Stop: **{}**: {}\n", r.orig_dir, r.entry, r.stop_kind, r.stop_detail));
+    s.push_str(&format!(
+        "- Dump: `{}` (RomFS: {} files)\n- System font: {}\n- Entry: {}\n- Stop: **{}**: {}\n",
+        r.orig_dir, r.romfs_files, r.shared_font, r.entry, r.stop_kind, r.stop_detail
+    ));
     s.push_str(&format!(
         "- Last function entered: {}:{} ({})\n- Guest calls dispatched: {} ({} distinct functions; {} code.bin functions registered at start)\n",
         r.last_function.module, r.last_function.offset, r.last_function.vaddr, r.guest_calls, r.distinct_functions_entered, r.registered_functions

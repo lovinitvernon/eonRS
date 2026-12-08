@@ -1,7 +1,8 @@
 //! Build a RomFS level-3 image (the view `fs` gives a title for archive 3) from an
 //! extracted `romfs/` directory, so the game's own `nn::fs` RomFS reader can mount it.
 
-use std::path::Path;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
 const NONE: u32 = u32::MAX;
 
@@ -38,7 +39,8 @@ struct Dir {
 struct File {
     name: Vec<u16>,
     parent: usize,
-    data: Vec<u8>,
+    path: PathBuf,
+    size: u64,
     off: u32,
     data_off: u64,
 }
@@ -51,8 +53,78 @@ fn padded(len_bytes: usize) -> usize {
     (len_bytes + 3) & !3
 }
 
-/// Build the level-3 image from every file under `root`.
+/// A level-3 image whose metadata is held in memory and whose file data is read from the
+/// extracted files on demand (the full ORAS RomFS is close to 2 GB).
+#[derive(Debug, Default)]
+pub struct RomFsImage {
+    /// Header, hash tables and metadata: image bytes `0..meta.len()`.
+    meta: Vec<u8>,
+    /// `(image offset, size, path)`, sorted by offset.
+    files: Vec<(u64, u64, PathBuf)>,
+    len: u64,
+}
+
+impl RomFsImage {
+    /// Index every file under `root`.
+    pub fn build(root: &Path) -> std::io::Result<Self> {
+        build_image(root)
+    }
+
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
+    /// The image bytes `[off, off + len)` (clamped to the image; gaps are zero).
+    pub fn read(&self, off: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        let end = (off + len as u64).min(self.len);
+        let mut out = vec![0u8; end.saturating_sub(off) as usize];
+        if out.is_empty() {
+            return Ok(out);
+        }
+        let meta_len = self.meta.len() as u64;
+        if off < meta_len {
+            let n = (meta_len.min(end) - off) as usize;
+            out[..n].copy_from_slice(&self.meta[off as usize..off as usize + n]);
+        }
+        // First file that ends after `off`.
+        let first = self.files.partition_point(|(o, s, _)| o + s <= off);
+        for (fo, fs, path) in &self.files[first..] {
+            if *fo >= end {
+                break;
+            }
+            let from = off.max(*fo);
+            let to = end.min(fo + fs);
+            if from >= to {
+                continue;
+            }
+            let mut f = std::fs::File::open(path)?;
+            f.seek(SeekFrom::Start(from - fo))?;
+            f.read_exact(&mut out[(from - off) as usize..(to - off) as usize])?;
+        }
+        Ok(out)
+    }
+
+    /// Look a `/`-separated path up, returning `(image offset, size)`.
+    pub fn lookup(&self, path: &str) -> Option<(u64, u64)> {
+        lookup(&self.meta, path)
+    }
+}
+
+/// Build the whole level-3 image in memory (small trees and tests).
 pub fn build_level3(root: &Path) -> std::io::Result<Vec<u8>> {
+    let img = build_image(root)?;
+    img.read(0, img.len as usize)
+}
+
+fn build_image(root: &Path) -> std::io::Result<RomFsImage> {
     let mut dirs = vec![Dir { name: vec![], parent: 0, dirs: vec![], files: vec![], off: 0 }];
     let mut files: Vec<File> = Vec::new();
     fn walk(path: &Path, me: usize, dirs: &mut Vec<Dir>, files: &mut Vec<File>) -> std::io::Result<()> {
@@ -67,7 +139,8 @@ pub fn build_level3(root: &Path) -> std::io::Result<Vec<u8>> {
                 walk(&e.path(), id, dirs, files)?;
             } else {
                 let id = files.len();
-                files.push(File { name, parent: me, data: std::fs::read(e.path())?, off: 0, data_off: 0 });
+                let size = e.metadata()?.len();
+                files.push(File { name, parent: me, path: e.path(), size, off: 0, data_off: 0 });
                 dirs[me].files.push(id);
             }
         }
@@ -89,7 +162,7 @@ pub fn build_level3(root: &Path) -> std::io::Result<Vec<u8>> {
         off += 0x20 + padded(f.name.len() * 2) as u32;
         data = (data + 0xF) & !0xF;
         f.data_off = data;
-        data += f.data.len() as u64;
+        data += f.size;
     }
     let file_meta_size = off;
 
@@ -137,7 +210,7 @@ pub fn build_level3(root: &Path) -> std::io::Result<Vec<u8>> {
         meta_f.extend_from_slice(&parent.off.to_le_bytes());
         meta_f.extend_from_slice(&sib.to_le_bytes());
         meta_f.extend_from_slice(&f.data_off.to_le_bytes());
-        meta_f.extend_from_slice(&(f.data.len() as u64).to_le_bytes());
+        meta_f.extend_from_slice(&f.size.to_le_bytes());
         meta_f.extend_from_slice(&file_next[i].to_le_bytes());
         meta_f.extend_from_slice(&((f.name.len() * 2) as u32).to_le_bytes());
         for c in &f.name {
@@ -152,7 +225,7 @@ pub fn build_level3(root: &Path) -> std::io::Result<Vec<u8>> {
     let file_hash_off = dir_meta_off + dir_meta_size;
     let file_meta_off = file_hash_off + file_buckets * 4;
     let data_off = (file_meta_off + file_meta_size + 0xF) & !0xF;
-    let mut out = Vec::with_capacity(data_off as usize + data as usize);
+    let mut out = Vec::with_capacity(data_off as usize);
     for v in [
         header_size,
         dir_hash_off,
@@ -176,11 +249,9 @@ pub fn build_level3(root: &Path) -> std::io::Result<Vec<u8>> {
     }
     out.extend_from_slice(&meta_f);
     out.resize(data_off as usize, 0);
-    for f in &files {
-        out.resize(data_off as usize + f.data_off as usize, 0);
-        out.extend_from_slice(&f.data);
-    }
-    Ok(out)
+    let base = u64::from(data_off);
+    let files: Vec<(u64, u64, PathBuf)> = files.into_iter().map(|f| (base + f.data_off, f.size, f.path)).collect();
+    Ok(RomFsImage { meta: out, files, len: base + data })
 }
 
 /// Look a `/`-separated path up in a level-3 image, returning `(data offset, size)`.
@@ -237,6 +308,13 @@ mod tests {
         let (off, size) = super::lookup(&img, "static.crs").unwrap();
         assert_eq!(&img[off as usize..(off + size) as usize], b"crs!");
         assert!(super::lookup(&img, "/missing").is_none());
+        // On-demand reads match the in-memory image, across file boundaries too.
+        let lazy = super::RomFsImage::build(&dir).unwrap();
+        assert_eq!(lazy.len() as usize, img.len());
+        assert_eq!(lazy.file_count(), 2);
+        for (o, n) in [(0u64, img.len()), (off.saturating_sub(5), 9), (img.len() as u64 - 3, 10)] {
+            assert_eq!(lazy.read(o, n).unwrap(), img[o as usize..(o as usize + n).min(img.len())]);
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 }

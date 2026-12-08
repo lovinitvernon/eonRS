@@ -32,7 +32,23 @@ pub const TLS_BASE: u32 = 0x1FF8_2000;
 pub const CONFIG_MEM: u32 = 0x1FF8_0000;
 pub const SHARED_PAGE: u32 = 0x1FF8_1000;
 pub const HEAP_BASE: u32 = 0x0800_0000;
+/// Linear (FCRAM) heap for titles built for kernel 2.44 (system 8.0) or later.
 pub const LINEAR_BASE: u32 = 0x3000_0000;
+/// Linear heap for titles whose ExHeader asks for an older kernel.
+pub const LINEAR_BASE_OLD: u32 = 0x1400_0000;
+/// Physical address of FCRAM, which the linear heap maps.
+pub const FCRAM_PADDR: u32 = 0x2000_0000;
+
+/// Where the kernel puts the linear heap for a title, from the kernel version in its
+/// ExHeader (`major << 8 | minor`): titles that ask for less than 2.44 keep the original
+/// 0x14000000 mapping.
+pub fn linear_base_for_kernel(version: u16) -> u32 {
+    if version < 0x022C {
+        LINEAR_BASE_OLD
+    } else {
+        LINEAR_BASE
+    }
+}
 /// Backing store for kernel-allocated shared memory blocks (never visible to the guest
 /// except through `svcMapMemoryBlock` aliases).
 const KERNEL_BACKING: u32 = 0xE000_0000;
@@ -90,6 +106,12 @@ pub struct BootConfig {
     pub romfs_dir: Option<PathBuf>,
     /// Maximum HLE calls kept in the detailed log (counts are always kept).
     pub log_limit: usize,
+    /// The system shared font block (`eonrs_loader::sysfont::build_shared_font_block`),
+    /// handed out by `APT:GetSharedFont`. `None` gives the title an empty font.
+    pub shared_font: Option<Vec<u8>>,
+    /// Kernel version the title's ExHeader asks for (`major << 8 | minor`); decides the
+    /// linear heap base. `None` = a current kernel.
+    pub kernel_version: Option<u16>,
 }
 
 /// The HLE operating system state for one process.
@@ -103,9 +125,14 @@ pub struct Os {
     pub unimplemented_counts: BTreeMap<String, u64>,
     pub heap_end: u32,
     pub linear_next: u32,
+    /// Start of the linear heap for this title (see [`linear_base_for_kernel`]).
+    pub linear_base: u32,
     kernel_next: u32,
-    pub romfs: Vec<u8>,
+    pub romfs: romfs::RomFsImage,
     pub romfs_files: usize,
+    /// Unrelocated shared font block from the config, and the handle once handed out.
+    pub shared_font: Option<Vec<u8>>,
+    pub shared_font_handle: Option<u32>,
     pub save: BTreeMap<String, Vec<u8>>,
     pub save_formatted: bool,
     pub crs: Option<CroHelper>,
@@ -126,14 +153,11 @@ pub struct Os {
 
 impl Os {
     pub fn new(cfg: &BootConfig, modules: &'static [ModuleFns]) -> Self {
-        let (romfs, romfs_files) = match &cfg.romfs_dir {
-            Some(dir) => {
-                let img = romfs::build_level3(dir).unwrap_or_default();
-                let count = std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0);
-                (img, count)
-            }
-            None => (Vec::new(), 0),
+        let romfs = match &cfg.romfs_dir {
+            Some(dir) => romfs::RomFsImage::build(dir).unwrap_or_default(),
+            None => romfs::RomFsImage::default(),
         };
+        let romfs_files = romfs.file_count();
         Self {
             handles: BTreeMap::new(),
             next_handle: 0x0001_0000,
@@ -143,10 +167,13 @@ impl Os {
             first_unimplemented: None,
             unimplemented_counts: BTreeMap::new(),
             heap_end: HEAP_BASE,
-            linear_next: LINEAR_BASE,
+            linear_next: cfg.kernel_version.map_or(LINEAR_BASE, linear_base_for_kernel),
+            linear_base: cfg.kernel_version.map_or(LINEAR_BASE, linear_base_for_kernel),
             kernel_next: KERNEL_BACKING,
             romfs,
             romfs_files,
+            shared_font: cfg.shared_font.clone(),
+            shared_font_handle: None,
             save: BTreeMap::new(),
             save_formatted: false,
             crs: None,
@@ -684,9 +711,9 @@ impl Os {
             0x2B => {
                 let ty = r[2];
                 let v: u64 = match ty {
-                    0 => u64::from(self.heap_end - HEAP_BASE) + u64::from(self.linear_next - LINEAR_BASE),
+                    0 => u64::from(self.heap_end - HEAP_BASE) + u64::from(self.linear_next - self.linear_base),
                     2 => u64::from(self.heap_end - HEAP_BASE),
-                    20 => u64::from(0x2000_0000u32.wrapping_sub(LINEAR_BASE)),
+                    20 => u64::from(FCRAM_PADDR.wrapping_sub(self.linear_base)),
                     _ => {
                         status = CallStatus::Stubbed;
                         0

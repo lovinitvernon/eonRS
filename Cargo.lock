@@ -348,6 +348,9 @@ dependencies = [
 [[package]]
 name = "eonrs-runtime"
 version = "0.1.0"
+dependencies = [
+ "eonrs-loader",
+]
 
 [[package]]
 name = "equivalent"

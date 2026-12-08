@@ -240,8 +240,24 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
                 .map(PathBuf::from)
                 .unwrap_or_else(default_user_data_dir);
 
+            // Validate the system font first so a bad path fails before the long extraction.
+            let font_path = payload
+                .get("system_font_path")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            if let Some(p) = &font_path {
+                let data = std::fs::read(p).map_err(|e| ("invalid_font".to_string(), format!("cannot read {}: {e}", p.display())))?;
+                eonrs_loader::sysfont::build_shared_font_block(&data).map_err(|e| ("invalid_font".to_string(), e))?;
+            }
+
             match prepare_from_containers(&base_path, &update_path, &output_dir) {
                 Ok(rep) => {
+                    let font = match &font_path {
+                        Some(p) => Some(install_font(p, &output_dir)?),
+                        None => None,
+                    };
                     // Hash every original file (paths and hashes only) so mods that ship an
                     // unmodified game file can be refused.
                     let originals = eonrs_mods::OriginalIndex::build(Path::new(&rep.output_dir), &base_path, &update_path);
@@ -257,12 +273,18 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
                     "cro_count": rep.cro_count,
                     "has_static_crs": rep.has_static_crs,
                     "output_dir": rep.output_dir,
+                    "romfs_files": rep.romfs_files,
+                    "romfs_bytes": rep.romfs_bytes,
+                    "system_font": font,
                     "summary": format!(
-                        "Verified {} — code.bin ({} B) + {} CRO0 modules extracted to {}",
+                        "Verified {} — code.bin ({} B), {} CRO0 modules and the full RomFS ({} files, {:.0} MB) extracted to {}{}",
                         rep.edition.label(),
                         rep.code_bytes,
                         rep.cro_count,
-                        rep.output_dir
+                        rep.romfs_files,
+                        rep.romfs_bytes as f64 / (1024.0 * 1024.0),
+                        rep.output_dir,
+                        if font_path.is_some() { "; system font installed" } else { "" }
                     )
                     }))
                 }
@@ -274,6 +296,39 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
                 }
                 Err(e) => Err(("prepare_failed".to_string(), e.to_string())),
             }
+        }
+        "set_system_font" => {
+            let font = payload
+                .get("font_path")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ("invalid_request".to_string(), "font_path is required".to_string()))?;
+            let data_dir = payload
+                .get("output_dir")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(default_user_data_dir);
+            install_font(Path::new(font), &data_dir)
+        }
+        "system_font_status" => {
+            let data_dir = payload
+                .get("output_dir")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(default_user_data_dir);
+            let path = eonrs_loader::sysfont::prepared_font_path(&data_dir);
+            let state = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|d| eonrs_loader::sysfont::build_shared_font_block(&d));
+            Ok(match state {
+                Ok(b) => json!({ "installed": true, "path": path.display().to_string(), "font_bytes": b.font_size,
+                    "summary": format!("System font installed ({:.1} MB, {} glyph sheets).", b.font_size as f64 / (1024.0 * 1024.0), b.glyph_sheets) }),
+                Err(_) if !path.exists() => json!({ "installed": false, "summary": "No system font installed yet." }),
+                Err(e) => json!({ "installed": false, "summary": format!("The installed system font is unusable: {e}") }),
+            })
         }
         "list_mods" => mods_ops::list_mods(payload, &default_user_data_dir()),
         "set_mod_enabled" => mods_ops::set_mod_enabled(payload, &default_user_data_dir()),
@@ -303,6 +358,25 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
             format!("unsupported bridge operation: {other}"),
         )),
     }
+}
+
+/// Validate the player's system font and store the shared font block in the data folder.
+fn install_font(font: &Path, data_dir: &Path) -> Result<Value, (String, String)> {
+    let (path, b) = eonrs_loader::sysfont::install_shared_font(font, data_dir).map_err(|e| ("invalid_font".to_string(), e))?;
+    Ok(json!({
+        "installed": true,
+        "path": path.display().to_string(),
+        "source": format!("{:?}", b.source),
+        "font_bytes": b.font_size,
+        "glyph_sheets": b.glyph_sheets,
+        "summary": format!(
+            "System font verified ({:.1} MB CFNT, {} sections, {} glyph sheets) and installed to {}",
+            b.font_size as f64 / (1024.0 * 1024.0),
+            b.sections,
+            b.glyph_sheets,
+            path.display()
+        ),
+    }))
 }
 
 struct DumpSummary {

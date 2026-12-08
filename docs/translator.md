@@ -426,3 +426,40 @@ a block mapped at `0x1800_0000` whose header says "loaded" but whose font data i
 (the system font is not part of the prepared files). With that, boot reaches the
 title's font setup, which reports a fatal error through `err:f` (result `0xC8804471`)
 and spins: the next blocker is real shared-font data.
+
+### System font and full RomFS (Step 9)
+
+**Shared font (`eonrs_loader::sysfont`).** The player supplies their own system font in
+the launcher (Settings → System font) or to the bridge (`set_system_font`, or
+`system_font_path` in `prepare_build`). Accepted forms: `cbf_std.bcfnt.lz` from the
+system font archive (LZ11), a plain `.bcfnt`, or a `shared_font.bin` memory dump. The
+bridge decompresses it, checks the CFNT header, the section chain (FINF/TGLP/CWDH/CMAP),
+that every internal pointer agrees on one base and lands on the right section, and that
+the glyph sheets fit; it then writes the block NS would build (0x80-byte header:
+status 2 = loaded, region 1, font size; the font at 0x80 with file-relative offsets) to
+`%LOCALAPPDATA%\eonRS\data\system\shared_font.bin`. Nothing is written to the repository.
+
+`APT:GetSharedFont` maps that block at `0x1800_0000` and, on the first call, rewrites
+the font's offsets into absolute addresses for the font at `0x1800_0080` (FINF
+TGLP/CWDH/CMAP pointers, TGLP sheet data, the CWDH and CMAP `next` chains; 0 ends a
+chain and stays 0) and changes the magic to `CFNU`, as the 3DS does. Later calls return
+the same block and handle. Without a font the block stays empty (status 2 only) and the
+call is logged as stubbed. `eonrs-boot` picks up the prepared font automatically, or
+takes `--font <file>`.
+
+**Full RomFS.** `prepare_from_containers` now extracts every RomFS file of the base
+game and lays the update's RomFS over it (655 files, 1.87 GB for AS v1.4), streaming one
+file at a time. The result matches the prepared `original-hashes.json` file for file
+(count, sizes, SHA-256) and the reference dump's CROs/CRS byte for byte. The HLE builds
+the level-3 RomFS image from that tree with only the metadata in memory; file data is
+read from the extracted files on demand.
+
+**Linear heap base.** The kernel maps a title's linear (FCRAM) heap at `0x1400_0000` when
+its ExHeader asks for a kernel older than 2.44 and at `0x3000_0000` otherwise; ORAS asks
+for 2.39, so the HLE now reads the kernel version from the ExHeader and uses
+`0x1400_0000` (`GetProcessInfo(20)`, the linear-to-physical offset, follows it).
+
+With the real font and RomFS, boot gets through the font setup and the first RomFS
+archive reads, then stops in the graphics initialisation (`0x130528` → `0x13FAF0` →
+memclr `0x3016E0`): the buffer the game's FCRAM allocator callback returned (about
+`0x4700_6640`) is outside every mapped region.

@@ -12,13 +12,15 @@ pub mod cro;
 pub mod exheader;
 pub mod prepare;
 pub mod sha256;
+pub mod sysfont;
 
 pub use blz::decompress_blz;
 pub use bundle::{GameImage, LoadOptions};
 pub use code_bin::{CodeBin, CodeSection, CodeSectionKind, LayoutSource};
 pub use container::{
-    extract_container, extract_container_from_reader, romfs_file_hashes, romfs_file_hashes_from_reader,
-    ExtractedContainer,
+    extract_container, extract_container_from_reader, extract_romfs_tree, extract_romfs_tree_from_reader,
+    list_romfs, romfs_file_hashes, romfs_file_hashes_from_reader, ExtractedContainer, RomfsEntry,
+    RomfsExtractStats,
 };
 pub use cro::{
     CroHeader, CroModule, ExportedNamedSymbol, ImportModule, Relocation, Segment, SegmentId,

@@ -8,7 +8,7 @@ fn setup(romfs: Option<std::path::PathBuf>) -> (CpuState, GuestMemory, RuntimeCt
     let mut mem = GuestMemory::new_paged();
     mem.pages().map_new(TLS_BASE, 0x1000);
     mem.pages().map_new(0x0800_0000, 0x1000); // scratch buffers
-    let cfg = BootConfig { romfs_dir: romfs, log_limit: 0 };
+    let cfg = BootConfig { romfs_dir: romfs, log_limit: 0, ..Default::default() };
     let rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, &[]))), ..Default::default() };
     let cpu = CpuState { tpidruro: TLS_BASE, ..Default::default() };
     (cpu, mem, rt)
@@ -182,5 +182,56 @@ fn all_threads_blocked_is_reported() {
     match r.unwrap_err().downcast_ref::<Halt>() {
         Some(Halt::Kernel(msg)) => assert!(msg.contains("every guest thread is blocked") && msg.contains("thread 2"), "{msg}"),
         other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn get_shared_font_relocates_once() {
+    use eonrs_loader::sysfont;
+    let block = sysfont::build_shared_font_block(&sysfont::sample_font()).unwrap().block;
+    let font_len = sysfont::sample_font().len();
+    let mut mem = GuestMemory::new_paged();
+    mem.pages().map_new(TLS_BASE, 0x1000);
+    mem.pages().map_new(0x0800_0000, 0x1000);
+    let cfg = BootConfig { shared_font: Some(block), ..Default::default() };
+    let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, &[]))), ..Default::default() };
+    let mut cpu = CpuState { tpidruro: TLS_BASE, ..Default::default() };
+    let srv = connect_srv(&mut cpu, &mut mem, &mut rt);
+    let apt = get_service(&mut cpu, &mut mem, &mut rt, srv, "APT:U");
+    let mut handles = vec![];
+    for _ in 0..2 {
+        ipc(&mut cpu, &mut mem, &mut rt, apt, &[0x0044_0000]);
+        assert_eq!(reply(&mem, 1), 0);
+        assert_eq!(reply(&mem, 2), 0x1800_0000);
+        handles.push(reply(&mem, 4));
+        let bytes: Vec<u8> = (0..(0x80 + font_len) as u32).map(|i| mem.read_u8(0x1800_0000 + i)).collect();
+        assert_eq!(&bytes[0..4], &2u32.to_le_bytes(), "status: loaded");
+        assert_eq!(&bytes[0x80..0x84], b"CFNU");
+        sysfont::check_pointers(&bytes, 0x1800_0080).expect("pointers address the mapped font");
+    }
+    assert_eq!(handles[0], handles[1], "one block, relocated once");
+    let os = rt.os.as_ref().unwrap();
+    assert!(os.log.iter().any(|c| c.name.ends_with("GetSharedFont") && c.status == CallStatus::Handled));
+}
+
+#[test]
+fn linear_heap_base_follows_exheader_kernel_version() {
+    use eonrs_runtime::hle::{linear_base_for_kernel, LINEAR_BASE, LINEAR_BASE_OLD};
+    assert_eq!(linear_base_for_kernel(0x0227), LINEAR_BASE_OLD); // ORAS: kernel 2.39
+    assert_eq!(linear_base_for_kernel(0x022C), LINEAR_BASE);
+    for (version, base) in [(Some(0x0227u16), 0x1400_0000u32), (None, 0x3000_0000)] {
+        let mut mem = GuestMemory::new_paged();
+        let cfg = BootConfig { kernel_version: version, ..Default::default() };
+        let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, &[]))), ..Default::default() };
+        let mut cpu = CpuState::default();
+        // ControlMemory(COMMIT | LINEAR, addr 0, size 0x2000, RW)
+        cpu.r = [0x1_0003, 0, 0, 0x2000, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rt.hle_svc(0x01, &mut cpu, &mut mem);
+        assert_eq!((cpu.r[0], cpu.r[1]), (0, base));
+        mem.write_u32(base + 0x1FFC, 1);
+        // GetProcessInfo(20): linear address -> physical offset
+        cpu.r = [0, 0xFFFF_8001, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rt.hle_svc(0x2B, &mut cpu, &mut mem);
+        assert_eq!(cpu.r[1], 0x2000_0000u32.wrapping_sub(base));
     }
 }

@@ -1,4 +1,4 @@
-//! `eonrs-boot [--orig <dir>] [--out <dir>] [--max-blocks N]`
+//! `eonrs-boot [--orig <dir>] [--out <dir>] [--max-blocks N] [--font <file>]`
 //!
 //! Boots the lifted game from its entry point with the player's prepared files and writes
 //! `boot_report.{md,json}`, `hle_calls.csv`, `lift_gaps.csv` and
@@ -12,6 +12,7 @@ fn main() -> ExitCode {
     let mut orig = eonrs_game::ORIG_DIR.map(PathBuf::from);
     let mut out = PathBuf::from("target").join("boot-report");
     let mut max_blocks = 200_000_000u32;
+    let mut shared_font = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -27,8 +28,12 @@ fn main() -> ExitCode {
                 max_blocks = args[i + 1].parse().expect("--max-blocks N");
                 i += 1;
             }
+            "--font" => {
+                shared_font = args.get(i + 1).map(PathBuf::from);
+                i += 1;
+            }
             "-h" | "--help" => {
-                eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N]");
+                eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N] [--font <system font file>]");
                 return ExitCode::SUCCESS;
             }
             other => {
@@ -45,7 +50,7 @@ fn main() -> ExitCode {
     if let Err(e) = eonrs_boot::write_lift_report(&out) {
         eprintln!("writing lift report: {e}");
     }
-    let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks, log_limit: 200_000 };
+    let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks, log_limit: 200_000, shared_font };
     // Lifted code recurses natively with the guest call stack; give it room.
     let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || eonrs_boot::boot(&opts)).unwrap();
     let report = match handle.join().unwrap() {

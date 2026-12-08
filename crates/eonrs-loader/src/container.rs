@@ -333,6 +333,27 @@ pub fn romfs_file_hashes_from_reader<R: Read + Seek>(
     reader: &mut R,
     display_name: &str,
 ) -> Result<BTreeMap<String, (u64, String)>> {
+    let mut out = BTreeMap::new();
+    for e in list_romfs(reader, display_name)? {
+        let mut data = vec![0u8; e.size as usize];
+        read_exact_at(reader, e.offset, &mut data, display_name)?;
+        out.insert(e.path, (e.size, crate::sha256::sha256_hex(&data)));
+    }
+    Ok(out)
+}
+
+/// One file of a container's RomFS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomfsEntry {
+    /// `/`-separated path without a leading slash (`"a/0/1/3"`, `".crr/static.crr"`).
+    pub path: String,
+    /// Absolute offset of the file data in the container.
+    pub offset: u64,
+    pub size: u64,
+}
+
+/// Every file of a container's RomFS (metadata only), in directory-walk order.
+pub fn list_romfs<R: Read + Seek>(reader: &mut R, display_name: &str) -> Result<Vec<RomfsEntry>> {
     let ncch_off = locate_ncch_offset(reader, display_name)?;
     let mut hdr = [0u8; 0x200];
     read_exact_at(reader, ncch_off, &mut hdr, display_name)?;
@@ -347,7 +368,7 @@ pub fn romfs_file_hashes_from_reader<R: Read + Seek>(
     }
     let romfs_off_mu = u32::from_le_bytes(hdr[0x1B0..0x1B4].try_into().unwrap()) as u64;
     let romfs_size_mu = u32::from_le_bytes(hdr[0x1B4..0x1B8].try_into().unwrap()) as u64;
-    let mut out = BTreeMap::new();
+    let mut out = Vec::new();
     if romfs_size_mu == 0 {
         return Ok(out);
     }
@@ -425,9 +446,7 @@ pub fn romfs_file_hashes_from_reader<R: Read + Seek>(
                 .get(o + 0x20..o + 0x20 + name_len)
                 .map(decode_utf16le)
                 .unwrap_or_default();
-            let mut data = vec![0u8; size as usize];
-            read_exact_at(reader, level3_off + file_data_off + data_off, &mut data, display_name)?;
-            out.insert(format!("{prefix}{name}"), (size, crate::sha256::sha256_hex(&data)));
+            out.push(RomfsEntry { path: format!("{prefix}{name}"), offset: level3_off + file_data_off + data_off, size });
             let next = u32_at(&file_meta, o + 0x04);
             if next == f {
                 break;
@@ -436,6 +455,59 @@ pub fn romfs_file_hashes_from_reader<R: Read + Seek>(
         }
     }
     Ok(out)
+}
+
+/// Totals of a RomFS extraction.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RomfsExtractStats {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Copy every RomFS file of a container to `out_dir/<path>`, one file at a time (a later
+/// call over the same folder overwrites, which is how the update's RomFS is laid over the
+/// base game's). Paths that would leave `out_dir` are refused.
+pub fn extract_romfs_tree(container: &Path, out_dir: &Path) -> Result<RomfsExtractStats> {
+    let display = container.display().to_string();
+    let mut reader = std::io::BufReader::with_capacity(1 << 20, File::open(container).map_err(|e| io_err(&display, e))?);
+    extract_romfs_tree_from_reader(&mut reader, &display, out_dir)
+}
+
+/// [`extract_romfs_tree`] over any `Read + Seek` stream.
+pub fn extract_romfs_tree_from_reader<R: Read + Seek>(
+    reader: &mut R,
+    display_name: &str,
+    out_dir: &Path,
+) -> Result<RomfsExtractStats> {
+    let mut stats = RomfsExtractStats::default();
+    let mut buf = vec![0u8; 1 << 20];
+    for e in list_romfs(reader, display_name)? {
+        let parts: Vec<&str> = e.path.split('/').collect();
+        if parts.iter().any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(['\\', ':'])) {
+            return Err(LoaderError::InvalidContainer {
+                path: display_name.to_string(),
+                reason: format!("RomFS path {:?} is not a plain relative path", e.path),
+            });
+        }
+        let dest = parts.iter().fold(out_dir.to_path_buf(), |p, part| p.join(part));
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| io_err(&parent.display().to_string(), source))?;
+        }
+        let dest_name = dest.display().to_string();
+        let mut out = std::io::BufWriter::new(File::create(&dest).map_err(|source| io_err(&dest_name, source))?);
+        reader.seek(SeekFrom::Start(e.offset)).map_err(|source| io_err(display_name, source))?;
+        let mut left = e.size;
+        while left > 0 {
+            let n = left.min(buf.len() as u64) as usize;
+            reader.read_exact(&mut buf[..n]).map_err(|source| io_err(display_name, source))?;
+            std::io::Write::write_all(&mut out, &buf[..n]).map_err(|source| io_err(&dest_name, source))?;
+            left -= n as u64;
+        }
+        std::io::Write::flush(&mut out).map_err(|source| io_err(&dest_name, source))?;
+        stats.files += 1;
+        stats.bytes += e.size;
+    }
+    Ok(stats)
 }
 
 fn decode_utf16le(bytes: &[u8]) -> String {
@@ -557,6 +629,12 @@ mod tests {
         let hashes = romfs_file_hashes_from_reader(&mut cursor, "test.3ds").expect("hash RomFS");
         assert_eq!(hashes.len(), 1);
         assert_eq!(hashes["DllTest.cro"], (9, crate::sha256::sha256_hex(b"CRO_BYTES")));
+
+        let out_dir = std::env::temp_dir().join(format!("eonrs-romfs-tree-{}", std::process::id()));
+        let stats = extract_romfs_tree_from_reader(&mut cursor, "test.3ds", &out_dir).expect("extract RomFS");
+        assert_eq!(stats, RomfsExtractStats { files: 1, bytes: 9 });
+        assert_eq!(std::fs::read(out_dir.join("DllTest.cro")).unwrap(), b"CRO_BYTES");
+        std::fs::remove_dir_all(out_dir).ok();
     }
 
     #[test]

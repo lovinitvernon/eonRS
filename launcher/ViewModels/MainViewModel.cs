@@ -20,6 +20,8 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     private string _baseGamePath = SettingsStore.BaseGamePath;
     private string _updateFilePath = SettingsStore.UpdateFilePath;
     private string _dumpFolder = SettingsStore.DumpFolder;
+    private string _systemFontPath = SettingsStore.SystemFontPath;
+    private string _systemFontStatus = "Checking system font…";
     private string _themeId = ThemePalette.Normalize(SettingsStore.ThemeId);
     private string _resolutionScale = SettingsStore.ResolutionScale;
     private string _screenLayout = SettingsStore.ScreenLayout;
@@ -69,6 +71,8 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         ShowBrowseModsCommand = new RelayCommand(() => IsBrowseView = true);
         BrowseModsFolderCommand = new RelayCommand(BrowseModsFolder);
         ResetModsFolderCommand = new RelayCommand(() => ModsFolder = "");
+        BrowseSystemFontCommand = new RelayCommand(BrowseSystemFont);
+        InstallSystemFontCommand = new RelayCommand(() => _ = InstallSystemFontAsync(), () => !IsBusy);
 
         SelectAlphaSapphireCommand = new RelayCommand(() => SelectedEdition = "alpha_sapphire");
         SelectOmegaRubyCommand = new RelayCommand(() => SelectedEdition = "omega_ruby");
@@ -97,6 +101,8 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public ICommand ShowBrowseModsCommand { get; }
     public ICommand BrowseModsFolderCommand { get; }
     public ICommand ResetModsFolderCommand { get; }
+    public ICommand BrowseSystemFontCommand { get; }
+    public ICommand InstallSystemFontCommand { get; }
     public ICommand SelectAlphaSapphireCommand { get; }
     public ICommand SelectOmegaRubyCommand { get; }
     public ICommand CycleThemeCommand { get; }
@@ -301,6 +307,71 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     {
         get => _setupFeedback;
         private set => SetProperty(ref _setupFeedback, value);
+    }
+
+    // ------------------------------------------------------------------ system font
+
+    /// <summary>Path of the player's own system font file (Settings).</summary>
+    public string SystemFontPath
+    {
+        get => _systemFontPath;
+        set
+        {
+            if (SetProperty(ref _systemFontPath, value?.Trim() ?? ""))
+                SettingsStore.SystemFontPath = _systemFontPath;
+        }
+    }
+    public string SystemFontStatus
+    {
+        get => _systemFontStatus;
+        private set => SetProperty(ref _systemFontStatus, value);
+    }
+
+    private void BrowseSystemFont()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Select the system font dumped from your 3DS (cbf_std.bcfnt.lz or shared_font.bin)",
+            Filter = "3DS system font (*.lz;*.bcfnt;*.bin)|*.lz;*.bcfnt;*.bin|All Files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            SystemFontPath = dialog.FileName;
+            _ = InstallSystemFontAsync();
+        }
+    }
+
+    /// <summary>Have the bridge verify the font and copy the shared font block into the user
+    /// data folder.</summary>
+    private async Task InstallSystemFontAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_systemFontPath))
+        {
+            SystemFontStatus = "Choose your system font file first.";
+            return;
+        }
+        try
+        {
+            var res = await _bridge.RequestAsync("set_system_font", new { font_path = _systemFontPath });
+            SystemFontStatus = res.TryGetProperty("summary", out var s) ? s.GetString() ?? "System font installed." : "System font installed.";
+        }
+        catch (Exception ex)
+        {
+            SystemFontStatus = ex.Message;
+        }
+    }
+
+    private async Task RefreshSystemFontStatusAsync()
+    {
+        try
+        {
+            var res = await _bridge.RequestAsync("system_font_status");
+            SystemFontStatus = res.TryGetProperty("summary", out var s) ? s.GetString() ?? "" : "";
+        }
+        catch (Exception ex)
+        {
+            SystemFontStatus = ex.Message;
+        }
     }
 
     // ------------------------------------------------------------------ mods
@@ -665,6 +736,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             }
 
             await RefreshStatusAsync();
+            await RefreshSystemFontStatusAsync();
             await RefreshModsAsync();
         }
         catch (Exception ex)
@@ -718,18 +790,20 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     private async Task PrepareBuildAsync()
     {
         IsBusy = true;
-        SetupFeedback = "Parsing NCSD/CIA containers, decompressing code.bin, applying v1.4 overlay, verifying SHA-256, and hashing original files for the mod checker (about half a minute)…";
+        SetupFeedback = "Parsing NCSD/CIA containers, decompressing code.bin, applying v1.4 overlay, verifying SHA-256, extracting the full RomFS (about 1.9 GB) and hashing original files for the mod checker (a few minutes)…";
         try
         {
             var res = await _bridge.RequestAsync("prepare_build", new
             {
                 base_path = _baseGamePath,
                 update_path = _updateFilePath,
+                system_font_path = _systemFontPath,
             });
             if (res.TryGetProperty("output_dir", out var outDir) && outDir.GetString() is { } dir)
                 DumpFolder = dir;
             SetupFeedback = res.TryGetProperty("summary", out var s) ? s.GetString() ?? "Game prepared." : "Game prepared.";
             await RefreshStatusAsync();
+            await RefreshSystemFontStatusAsync();
         }
         catch (Exception ex)
         {
