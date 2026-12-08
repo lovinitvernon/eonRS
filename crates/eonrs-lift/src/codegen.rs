@@ -42,6 +42,10 @@ pub struct LiftOptions<'a> {
     /// materialised address is `rt.module_base(slot) + offset`. Literal-pool words are read
     /// from (relocated) guest memory instead of being folded.
     pub base_slot: Option<u32>,
+    /// Sorted addresses of words the loader rewrites at run time (ldr:ro import patches
+    /// into code.bin from `static.crs`). PC-relative loads from these read guest memory
+    /// instead of being folded to the file value.
+    pub runtime_literals: &'a [u32],
     /// Boot mode: unknown instructions become `rt.lift_gap` traps instead of errors, and
     /// ARM `LDR PC`/`MOV PC` jumps that are not returns dispatch to their target.
     pub boot: bool,
@@ -94,7 +98,7 @@ pub fn lift_thumb_function_with_switch8(input: &LiftInput<'_>, helpers: &[u32]) 
 }
 
 fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) -> Result<LiftedFunction> {
-    lift_impl(input, &LiftOptions { thumb, switch8_helpers, base_slot: None, boot: false })
+    lift_impl(input, &LiftOptions { thumb, switch8_helpers, base_slot: None, boot: false, runtime_literals: &[] })
 }
 
 fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunction> {
@@ -191,7 +195,9 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
                 pc_val.saturating_sub(off)
             };
             if let Some(val) = read_word(lit_addr) {
-                lit_pool_values.insert(lit_addr, val);
+                if opts.runtime_literals.binary_search(&lit_addr).is_err() {
+                    lit_pool_values.insert(lit_addr, val);
+                }
                 data_addrs.insert(lit_addr);
             }
         }
@@ -326,6 +332,12 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
     .unwrap();
     if let Some(slot) = opts.base_slot {
         writeln!(out, "    let base: u32 = rt.module_base({slot});").unwrap();
+    }
+    if opts.boot {
+        // Return address the caller passed. An indirect branch back to it through a
+        // register other than LR (`pop {r3}; add sp, #16; bx r3`, interworking returns)
+        // is a return, not a tail call.
+        writeln!(out, "    let entry_lr: u32 = cpu.r[14] & !1;").unwrap();
     }
     let gaps: Vec<(u32, u32)> = if opts.boot {
         decoded.iter().filter_map(|(&a, &(w, i))| matches!(i, ArmInsn::Unknown(_)).then_some((a, w))).collect()
@@ -545,7 +557,10 @@ fn emit_insn(
                     { let r = cx.rel("tgt"); writeln!(out, "{ind}if cpu.thumb == {thumb} && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap(); }
                 }
                 writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
-                if rm != 14 { writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap(); }
+                if rm != 14 {
+                    if cx.boot { writeln!(out, "{ind}if tgt == entry_lr {{ return; }}").unwrap(); }
+                    writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap();
+                }
                 writeln!(out, "{ind}return;").unwrap();
                 close_cond(out, cond);
                 Ok(cond == 0xE)
@@ -713,7 +728,10 @@ fn emit_insn(
                         writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
                         let r = cx.rel("tgt");
                         if in_loop { writeln!(out, "{ind}if {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap(); }
-                        if !matches!(rhs, ShiftedOperand::RegImm { rm: 14, .. }) { writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap(); }
+                        if !matches!(rhs, ShiftedOperand::RegImm { rm: 14, .. }) {
+                            if cx.boot { writeln!(out, "{ind}if tgt == entry_lr {{ return; }}").unwrap(); }
+                            writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap();
+                        }
                     }
                     writeln!(out, "{ind}return;").unwrap();
                 } else {
@@ -773,8 +791,9 @@ fn emit_insn(
         } => {
             let ind = wrap_cond(out, cond);
             let pc_val = if thumb { pc_val & !3 } else { pc_val };
-            // Constant-fold static PC-relative literal pool loads!
-            if load && !byte && pre_index && rn == 15 {
+            // Constant-fold static PC-relative literal pool loads. Not `ldr pc, [pc, #..]`:
+            // that is a branch (import veneers) and must dispatch through the code below.
+            if load && !byte && pre_index && rn == 15 && rd != 15 {
                 if let AddrOffset::Imm(off) = offset {
                     let lit_addr = if add {
                         pc_val.saturating_add(off)
@@ -812,9 +831,9 @@ fn emit_insn(
 
             let base_expr = if thumb && rn == 15 { cx.abs(pc_val) } else { reg_read(rn) };
             let op_fn = if add { "wrapping_add" } else { "wrapping_sub" };
-            writeln!(out, "{ind}let base = {base_expr};").unwrap();
-            writeln!(out, "{ind}let indexed = base.{op_fn}({off_expr});").unwrap();
-            let ea = if pre_index { "indexed" } else { "base" };
+            writeln!(out, "{ind}let ea_base = {base_expr};").unwrap();
+            writeln!(out, "{ind}let indexed = ea_base.{op_fn}({off_expr});").unwrap();
+            let ea = if pre_index { "indexed" } else { "ea_base" };
 
             if load {
                 if byte {
@@ -833,6 +852,7 @@ fn emit_insn(
                         writeln!(out, "{ind}let tgt = val & if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
                         writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
                         if rn != 13 {
+                            writeln!(out, "{ind}if tgt == entry_lr {{ return; }}").unwrap();
                             writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap();
                         }
                     }
@@ -878,9 +898,9 @@ fn emit_insn(
             };
             let base_expr = reg_read(rn);
             let op_fn = if add { "wrapping_add" } else { "wrapping_sub" };
-            writeln!(out, "{ind}let base = {base_expr};").unwrap();
-            writeln!(out, "{ind}let indexed = base.{op_fn}({off_expr});").unwrap();
-            let ea = if pre_index { "indexed" } else { "base" };
+            writeln!(out, "{ind}let ea_base = {base_expr};").unwrap();
+            writeln!(out, "{ind}let indexed = ea_base.{op_fn}({off_expr});").unwrap();
+            let ea = if pre_index { "indexed" } else { "ea_base" };
 
             if load {
                 let read_expr = match (signed, halfword) {
@@ -916,12 +936,12 @@ fn emit_insn(
             let ind = wrap_cond(out, cond);
             let count = reg_mask.count_ones();
             let total_bytes = count * 4;
-            writeln!(out, "{ind}let base = cpu.r[{rn}];").unwrap();
+            writeln!(out, "{ind}let ea_base = cpu.r[{rn}];").unwrap();
             let start_expr = match (inc, before) {
-                (true, false) => "base".to_string(),
-                (true, true) => "base.wrapping_add(4)".to_string(),
-                (false, false) => format!("base.wrapping_sub({total_bytes}).wrapping_add(4)"),
-                (false, true) => format!("base.wrapping_sub({total_bytes})"),
+                (true, false) => "ea_base".to_string(),
+                (true, true) => "ea_base.wrapping_add(4)".to_string(),
+                (false, false) => format!("ea_base.wrapping_sub({total_bytes}).wrapping_add(4)"),
+                (false, true) => format!("ea_base.wrapping_sub({total_bytes})"),
             };
             writeln!(out, "{ind}let mut ea = {start_expr};").unwrap();
             let mut loads_pc = false;
@@ -944,7 +964,7 @@ fn emit_insn(
             }
             if writeback && (!load || (reg_mask & (1 << rn)) == 0) {
                 let wb_op = if inc { "wrapping_add" } else { "wrapping_sub" };
-                writeln!(out, "{ind}cpu.r[{rn}] = base.{wb_op}({total_bytes});").unwrap();
+                writeln!(out, "{ind}cpu.r[{rn}] = ea_base.{wb_op}({total_bytes});").unwrap();
             }
             if loads_pc {
                 writeln!(out, "{ind}cpu.r[15] &= if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
@@ -1232,9 +1252,9 @@ fn emit_insn(
                 HalfOffset::Reg(rm) => reg_read(rm),
             };
             let op_fn = if add { "wrapping_add" } else { "wrapping_sub" };
-            writeln!(out, "{ind}let base = {};", reg_read(rn)).unwrap();
-            writeln!(out, "{ind}let indexed = base.{op_fn}({off_expr});").unwrap();
-            let ea = if pre_index { "indexed" } else { "base" };
+            writeln!(out, "{ind}let ea_base = {};", reg_read(rn)).unwrap();
+            writeln!(out, "{ind}let indexed = ea_base.{op_fn}({off_expr});").unwrap();
+            let ea = if pre_index { "indexed" } else { "ea_base" };
             if load {
                 writeln!(out, "{ind}let lo = mem.read_u32({ea}); let hi = mem.read_u32({ea}.wrapping_add(4));").unwrap();
                 if (!pre_index || writeback) && rn != 15 {
@@ -1341,11 +1361,11 @@ fn emit_vfp(out: &mut String, ind: &str, pc_addr: u32, op: VfpInsn, lit_pool: &B
         }
         VfpInsn::Block { load, double, inc, writeback, rn, vd, count, words } => {
             let bytes = u32::from(words) * 4;
-            writeln!(out, "{ind}let base = {};", base_expr(rn)).unwrap();
+            writeln!(out, "{ind}let ea_base = {};", base_expr(rn)).unwrap();
             if inc {
-                writeln!(out, "{ind}let mut ea = base;").unwrap();
+                writeln!(out, "{ind}let mut ea = ea_base;").unwrap();
             } else {
-                writeln!(out, "{ind}let mut ea = base.wrapping_sub(0x{bytes:X});").unwrap();
+                writeln!(out, "{ind}let mut ea = ea_base.wrapping_sub(0x{bytes:X});").unwrap();
             }
             let (first, n) = if double {
                 (2 * u32::from(vd), 2 * u32::from(count))
@@ -1361,7 +1381,7 @@ fn emit_vfp(out: &mut String, ind: &str, pc_addr: u32, op: VfpInsn, lit_pool: &B
             }
             if writeback {
                 let wb = if inc { "wrapping_add" } else { "wrapping_sub" };
-                writeln!(out, "{ind}cpu.r[{rn}] = base.{wb}(0x{bytes:X});").unwrap();
+                writeln!(out, "{ind}cpu.r[{rn}] = ea_base.{wb}(0x{bytes:X});").unwrap();
             }
         }
         VfpInsn::Arith { op, double, d, n, m } => {

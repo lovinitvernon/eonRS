@@ -196,6 +196,26 @@ fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
         ("ldr", 0x7) => "UnlinkCRO",
         ("ldr", 0x8) => "Shutdown",
         ("ldr", 0x9) => "LoadCRO_New",
+        ("dsp", 0x01) => "RecvData",
+        ("dsp", 0x02) => "RecvDataIsReady",
+        ("dsp", 0x03) => "SendData",
+        ("dsp", 0x04) => "SendDataIsEmpty",
+        ("dsp", 0x07) => "SetSemaphore",
+        ("dsp", 0x0C) => "ConvertProcessAddressFromDspDram",
+        ("dsp", 0x0D) => "WriteProcessPipe",
+        ("dsp", 0x0E) => "ReadPipe",
+        ("dsp", 0x0F) => "GetPipeReadableSize",
+        ("dsp", 0x10) => "ReadPipeIfPossible",
+        ("dsp", 0x11) => "LoadComponent",
+        ("dsp", 0x12) => "UnloadComponent",
+        ("dsp", 0x13) => "FlushDataCache",
+        ("dsp", 0x14) => "InvalidateDataCache",
+        ("dsp", 0x15) => "RegisterInterruptEvents",
+        ("dsp", 0x16) => "GetSemaphoreEventHandle",
+        ("dsp", 0x17) => "SetSemaphoreMask",
+        ("dsp", 0x1F) => "GetHeadphoneStatus",
+        ("dsp", 0x20) => "ForceHeadphoneOut",
+        ("dsp", 0x21) => "GetIsDspOccupied",
         _ => return None,
     })
 }
@@ -769,8 +789,26 @@ impl Os {
                 CallStatus::Handled
             }
 
+            // ---- dsp::DSP --------------------------------------------------------------
+            ("dsp", _) => {
+                let words: Vec<u32> = (0..=0x41).map(|i| ipc.r(mem, i)).collect();
+                let (status, normal, translate) = self.dsp_call(cmd, &words, mem, note);
+                ipc.reply(mem, cmd, &normal, &translate);
+                status
+            }
+
             // ---- ldr:ro ----------------------------------------------------------------
-            ("ldr", _) if name == "ldr:ro" => self.ro_call(cmd, ipc, mem, rt, note),
+            ("ldr", _) if name == "ldr:ro" => {
+                // The RO sysmodule applies relocations to code.bin's import stubs through a
+                // writable mapping of the process's code: its writes are not guest writes.
+                mem.pages().set_privileged(true);
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.ro_call(cmd, ipc, mem, rt, note)));
+                mem.pages().set_privileged(false);
+                match r {
+                    Ok(s) => s,
+                    Err(p) => std::panic::resume_unwind(p),
+                }
+            }
 
             _ => CallStatus::Unimplemented,
         }

@@ -542,9 +542,15 @@ def gen_random_vfp_seq(rng: random.Random, length: int) -> bytes:
 
 def main():
     repo = Path(__file__).resolve().parents[1]
-    runner = repo / "target" / "debug" / "arm_ref_runner.exe"
+    # Target dir comes from .cargo/config.toml (E:\Temp\eonRS\target), not <repo>/target.
+    meta = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(repo / "Cargo.toml")],
+        capture_output=True, text=True,
+    )
+    target = Path(json.loads(meta.stdout)["target_directory"]) if meta.returncode == 0 else repo / "target"
+    runner = target / "debug" / "arm_ref_runner.exe"
     if not runner.is_file():
-        runner = repo / "target" / "release" / "arm_ref_runner.exe"
+        runner = target / "release" / "arm_ref_runner.exe"
     if not runner.is_file():
         print("Build arm_ref_runner first: cargo build -p eonrs-diff --bin arm_ref_runner")
         sys.exit(1)

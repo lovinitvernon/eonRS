@@ -352,7 +352,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         }
         try
         {
-            var res = await _bridge.RequestAsync("set_system_font", new { font_path = _systemFontPath });
+            var res = await _bridge.RequestAsync("set_system_font", new { font_path = _systemFontPath, output_dir = SettingsStore.EffectiveDataFolder });
             SystemFontStatus = res.TryGetProperty("summary", out var s) ? s.GetString() ?? "System font installed." : "System font installed.";
         }
         catch (Exception ex)
@@ -365,7 +365,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     {
         try
         {
-            var res = await _bridge.RequestAsync("system_font_status");
+            var res = await _bridge.RequestAsync("system_font_status", new { output_dir = SettingsStore.EffectiveDataFolder });
             SystemFontStatus = res.TryGetProperty("summary", out var s) ? s.GetString() ?? "" : "";
         }
         catch (Exception ex)
@@ -798,6 +798,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
                 base_path = _baseGamePath,
                 update_path = _updateFilePath,
                 system_font_path = _systemFontPath,
+                output_dir = SettingsStore.EffectiveDataFolder,
             });
             if (res.TryGetProperty("output_dir", out var outDir) && outDir.GetString() is { } dir)
                 DumpFolder = dir;

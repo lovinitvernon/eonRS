@@ -90,6 +90,8 @@ public sealed class BridgeClient : IAsyncDisposable
                 StandardOutputEncoding = new UTF8Encoding(false),
                 StandardErrorEncoding = new UTF8Encoding(false),
             };
+            // The bridge's own default data folder (mods ops, launch) follows the launcher's.
+            startInfo.Environment[WorkPaths.DataDirEnv] = Properties.SettingsStore.EffectiveDataFolder;
             if (cliExe is not null)
             {
                 startInfo.ArgumentList.Add("bridge");

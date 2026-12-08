@@ -320,7 +320,7 @@ fn gsp_vblank_wait_delivers_one_frame() {
 }
 
 /// TriggerCmdReqQueue runs the GX command queue in GSP shared memory: DMA and memory fill
-/// are carried out, every command raises its completion interrupt, and the interrupt
+/// (both on process virtual addresses, as ORAS passes 0x1F000000 for VRAM) are carried out, every command raises its completion interrupt, and the interrupt
 /// thread picks the completions up without waiting for a VBlank.
 #[test]
 fn gsp_command_queue_completes_with_interrupts() {
@@ -340,7 +340,7 @@ fn gsp_command_queue_completes_with_interrupts() {
     mem.write_bytes(0x0800_0000, b"0123456789abcdef");
     let cmds: [[u32; 8]; 3] = [
         [0, 0x0800_0000, 0x0800_0800, 16, 0, 0, 0, 0],                      // RequestDma
-        [2, 0x1800_0000, 0x1122_3344, 0x1800_0010, 0, 0, 0, 0x0201],        // MemoryFill, 32-bit
+        [2, 0x1F00_0000, 0x1122_3344, 0x1F00_0010, 0, 0, 0, 0x0201],        // MemoryFill, 32-bit (virtual addresses)
         [1, 0x1400_0000, 0x100, 0, 0, 0, 0, 0],                             // SubmitGpuCmdList
     ];
     for (i, c) in cmds.iter().enumerate() {
@@ -368,4 +368,173 @@ fn gsp_command_queue_completes_with_interrupts() {
     rt.hle_svc(0x24, &mut cpu, &mut mem);
     assert_eq!(cpu.r[0], 0);
     assert_eq!(rt.os.as_ref().unwrap().vblanks, 0, "completions are not VBlanks");
+}
+
+/// The linear heap address, `GetProcessInfo(20)` and the address translation the GSP/DSP
+/// use must agree: `paddr = vaddr + offset` for every linear allocation, VRAM sits at
+/// 0x1F000000 <-> 0x18000000, and translation round-trips. (The old runtime used
+/// 0x14000000/+0x0C000000 everywhere; a mismatch here sends GPU work to the wrong frames.)
+#[test]
+fn linear_heap_process_info_and_gsp_translation_agree() {
+    for version in [Some(0x0227u16), Some(0x022C), None] {
+        let mut mem = GuestMemory::new_paged();
+        let cfg = BootConfig { kernel_version: version, ..Default::default() };
+        let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, &[]))), ..Default::default() };
+        let mut cpu = CpuState::default();
+        cpu.r = [0x1_0003, 0, 0, 0x3000, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rt.hle_svc(0x01, &mut cpu, &mut mem);
+        let (first, _) = (cpu.r[1], ());
+        cpu.r = [0x1_0003, 0, 0, 0x1000, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rt.hle_svc(0x01, &mut cpu, &mut mem);
+        let second = cpu.r[1];
+        assert_eq!(second, first + 0x3000, "linear allocations are contiguous");
+        cpu.r = [0, 0xFFFF_8001, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rt.hle_svc(0x2B, &mut cpu, &mut mem);
+        let offset = (u64::from(cpu.r[2]) << 32 | u64::from(cpu.r[1])) as i64;
+        let os = rt.os.as_ref().unwrap();
+        for v in [first, second, second + 0xFFF] {
+            let p = (i64::from(v) + offset) as u32;
+            assert_eq!(os.vaddr_to_paddr(v), Some(p), "kernel {version:X?}: 0x{v:08X}");
+            assert_eq!(os.paddr_to_vaddr(p), Some(v));
+        }
+        assert_eq!(os.vaddr_to_paddr(first), Some(0x2000_0000), "linear heap starts at FCRAM base");
+        assert_eq!(os.vaddr_to_paddr(0x1F00_0100), Some(0x1800_0100), "VRAM");
+        assert_eq!(os.paddr_to_vaddr(0x185F_FFFF), Some(0x1F5F_FFFF));
+        assert_eq!(os.vaddr_to_paddr(0x0800_0000), None, "the normal heap has no linear mapping");
+    }
+}
+
+fn svc_event(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) -> u32 {
+    cpu.r[1] = 0;
+    rt.hle_svc(0x17, cpu, mem);
+    cpu.r[1]
+}
+
+/// dsp::DSP: component load, interrupt/semaphore events, the audio pipe handshake (the
+/// firmware answers a state change with its structure addresses) and one audio frame per
+/// ~4.9 ms of emulated time that acknowledges source configurations, outputs silence and
+/// signals the audio interrupt and semaphore events.
+#[test]
+fn dsp_audio_pipe_handshake_and_frames() {
+    use eonrs_runtime::hle::dsp::{region_offset, REGIONS, STRUCT_ADDRESSES};
+    use eonrs_runtime::hle::TICKS_PER_AUDIO_FRAME;
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    mem.pages().map_new(REGIONS[0], 0x8000);
+    mem.pages().map_new(REGIONS[1], 0x8000);
+    let srv = connect_srv(&mut cpu, &mut mem, &mut rt);
+    let dsp = get_service(&mut cpu, &mut mem, &mut rt, srv, "dsp::DSP");
+
+    ipc(&mut cpu, &mut mem, &mut rt, dsp, &[0x0011_00C2, 0xC288, 0xFF, 0x1_00FF, 0xC288A, 0x0800_0000]);
+    assert_eq!([reply(&mem, 0), reply(&mem, 1), reply(&mem, 2), reply(&mem, 3), reply(&mem, 4)], [0x0011_0082, 0, 1, 0xC288A, 0x0800_0000]);
+
+    let irq = svc_event(&mut cpu, &mut mem, &mut rt);
+    ipc(&mut cpu, &mut mem, &mut rt, dsp, &[0x0015_0082, 2, 2, 0, irq]);
+    assert_eq!(reply(&mem, 1), 0);
+    ipc(&mut cpu, &mut mem, &mut rt, dsp, &[0x0016_0000]);
+    assert_eq!((reply(&mem, 0), reply(&mem, 1)), (0x0016_0042, 0));
+    let sem = reply(&mem, 3);
+    assert_ne!(sem, 0);
+    assert_ne!(sem, irq, "the semaphore event is the DSP's own, not the interrupt event");
+
+    // ConvertProcessAddressFromDspDram: the frame counter of region 0.
+    ipc(&mut cpu, &mut mem, &mut rt, dsp, &[0x000C_0040, 0xBFF0]);
+    assert_eq!((reply(&mem, 1), reply(&mem, 2)), (0, 0x1FF5_7FE0));
+
+    // Before the pipe handshake no frames run and the interrupt never comes.
+    assert_eq!(rt.os.as_ref().unwrap().dsp.frames, 0);
+
+    // WriteProcessPipe(2, 4 bytes: initialise)
+    mem.write_u32(0x0800_0100, 0);
+    ipc(&mut cpu, &mut mem, &mut rt, dsp, &[0x000D_0082, 2, 4, 0x4_0002 | (4 << 14), 0x0800_0100]);
+    assert_eq!(reply(&mem, 1), 0);
+    ipc(&mut cpu, &mut mem, &mut rt, dsp, &[0x000F_0080, 2, 0]);
+    assert_eq!(reply(&mem, 2), 32, "count + 15 addresses");
+    // ReadPipeIfPossible(2, 0, 32) into static buffer 0.
+    mem.write_u32(TLS_BASE + 0x180, (32 << 14) | 2);
+    mem.write_u32(TLS_BASE + 0x184, 0x0800_0200);
+    ipc(&mut cpu, &mut mem, &mut rt, dsp, &[0x0010_00C0, 2, 0, 32]);
+    assert_eq!((reply(&mem, 1), reply(&mem, 2), reply(&mem, 4)), (0, 32, 0x0800_0200));
+    assert_eq!(mem.read_u16(0x0800_0200), 15);
+    assert_eq!(mem.read_u16(0x0800_0202), 0xBFF0);
+    assert_eq!(mem.read_u16(0x0800_0204), 0x9E92);
+    assert!(matches!(rt.os.as_ref().unwrap().handles.get(&irq), Some(eonrs_runtime::hle::KObj::Event { signaled: true, .. })), "pipe interrupt raised");
+    cpu.r[0] = irq;
+    rt.hle_svc(0x19, &mut cpu, &mut mem); // ClearEvent
+
+    // The title fills region 1 (newer frame counter): source 3 enabled, sync 7, buffer 5.
+    let r1 = REGIONS[1];
+    mem.write_u16(REGIONS[0] + region_offset(STRUCT_ADDRESSES[0]), 1);
+    mem.write_u16(r1 + region_offset(STRUCT_ADDRESSES[0]), 2);
+    let cfg = r1 + region_offset(STRUCT_ADDRESSES[1]) + 3 * 0xC0;
+    mem.write_u32(cfg, 0x1001_0000);
+    mem.write_u16(cfg + 0xA0, 1);
+    mem.write_u16(cfg + 0xA2, 7);
+    mem.write_u16(cfg + 0xBE, 5);
+    mem.write_u32(cfg + 0xA4, 0x0000_1234); // play_position, not the enable flag
+    mem.write_u16(cfg + 0xBC, 0x0009); // ADPCM/loop flags, not the buffer id
+    let samples = r1 + region_offset(STRUCT_ADDRESSES[6]);
+    mem.write_u32(samples, 0xDEAD_BEEF);
+
+    // Waiting on the audio interrupt (no other thread) moves time to the next frame.
+    let t0 = rt.os.as_ref().unwrap().tick;
+    cpu.r[0] = irq;
+    cpu.r[2] = u32::MAX;
+    cpu.r[3] = u32::MAX;
+    rt.hle_svc(0x24, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], 0);
+    let os = rt.os.as_ref().unwrap();
+    assert_eq!(os.dsp.frames, 1);
+    assert!(os.tick - t0 <= TICKS_PER_AUDIO_FRAME);
+    assert_eq!(os.dsp.last_region, Some(1));
+    let st = r1 + region_offset(STRUCT_ADDRESSES[2]) + 3 * 12;
+    assert_eq!((mem.read_u8(st), mem.read_u16(st + 2), mem.read_u16(st + 8)), (1, 7, 5), "status echoes enable/sync/buffer");
+    assert_eq!(mem.read_u32(cfg), 0, "dirty flags acknowledged");
+    assert_eq!(mem.read_u32(samples), 0, "silence");
+    assert!(matches!(os.handles.get(&sem), Some(eonrs_runtime::hle::KObj::Event { signaled: true, .. })), "semaphore event once per frame");
+
+    // Frames keep coming with emulated time: ~5 ms of sleep is one more frame.
+    cpu.r[0] = 5_000_000;
+    cpu.r[1] = 0;
+    rt.hle_svc(0x0A, &mut cpu, &mut mem);
+    rt.hle_svc(0x28, &mut cpu, &mut mem);
+    assert_eq!(rt.os.as_ref().unwrap().dsp.frames, 2);
+}
+
+/// GX display transfer: 8x8-tiled RGBA8 to linear RGB565 with a vertical flip, and a
+/// texture copy with input gaps.
+#[test]
+fn gx_display_transfer_and_texture_copy() {
+    use eonrs_runtime::hle::gsp::{texture_copy, tiled_offset, DisplayTransfer};
+    let mut mem = GuestMemory::new_paged();
+    mem.pages().map_new(0x1F00_0000, 0x10000);
+    mem.pages().map_new(0x1400_0000, 0x10000);
+    // 8x8 RGBA8 tiled source: pixel (x, y) red = 32*x, green = 32*y.
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            let o = tiled_offset(x, y, 8, 4);
+            mem.write_bytes(0x1F00_0000 + o, &[0xFF, 0, (32 * y) as u8, (32 * x) as u8]); // A B G R
+        }
+    }
+    let t = DisplayTransfer { src: 0x1F00_0000, dst: 0x1400_0000, in_w: 8, in_h: 8, out_w: 8, out_h: 8, flags: (2 << 12) | 1 };
+    assert!(t.run(&mut mem));
+    let px = |x: u32, y: u32, mem: &GuestMemory| mem.read_u16(0x1400_0000 + 2 * (y * 8 + x));
+    // Flipped: output row 0 is input row 7.
+    let expect = |x: u32, y: u32| ((32 * x >> 3) << 11 | (32 * y >> 2) << 5) as u16;
+    assert_eq!(px(3, 0, &mem), expect(3, 7));
+    assert_eq!(px(5, 6, &mem), expect(5, 1));
+
+    // 2x2 downscale of a constant image keeps the colour.
+    let t = DisplayTransfer { src: 0x1F00_0000, dst: 0x1400_1000, in_w: 8, in_h: 8, out_w: 4, out_h: 4, flags: 2 << 24 };
+    assert!(t.run(&mut mem));
+
+    // Texture copy: two 16-byte rows with a 16-byte input gap, packed on output.
+    mem.write_bytes(0x1F00_2000, &[1; 16]);
+    mem.write_bytes(0x1F00_2010, &[9; 16]);
+    mem.write_bytes(0x1F00_2020, &[2; 16]);
+    assert!(texture_copy(&mut mem, 0x1F00_2000, 0x1400_2000, 32, 1 | (1 << 16), 0));
+    let mut out = [0u8; 32];
+    mem.read_bytes(0x1400_2000, &mut out);
+    assert_eq!(&out[..16], &[1; 16]);
+    assert_eq!(&out[16..], &[2; 16]);
+    assert!(!texture_copy(&mut mem, 0x0900_0000, 0x1400_2000, 16, 0, 0), "unmapped source refused");
 }

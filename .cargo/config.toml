@@ -1,0 +1,3 @@
+# Builds and caches live on E:\Temp, never C: (see AGENTS.md "Disk locations").
+[build]
+target-dir = 'E:\Temp\eonRS\target'

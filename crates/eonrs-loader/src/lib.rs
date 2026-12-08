@@ -10,6 +10,7 @@ pub mod code_bin;
 pub mod container;
 pub mod cro;
 pub mod exheader;
+pub mod paths;
 pub mod prepare;
 pub mod sha256;
 pub mod sysfont;

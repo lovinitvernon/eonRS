@@ -494,7 +494,8 @@ mod tests {
 /// File name of the prepared shared font block inside `<data>/system/`.
 pub const SHARED_FONT_FILE: &str = "shared_font.bin";
 
-/// Where the prepared shared font lives for a user data folder (`%LOCALAPPDATA%\eonRS\data`).
+/// Where the prepared shared font lives for a user data folder
+/// ([`crate::paths::default_data_dir`], `E:\Temp\eonRS\data` by default).
 pub fn prepared_font_path(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("system").join(SHARED_FONT_FILE)
 }

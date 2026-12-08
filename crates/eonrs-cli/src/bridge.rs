@@ -387,14 +387,9 @@ struct DumpSummary {
     has_static_crs: bool,
 }
 
+/// `$EONRS_DATA_DIR`, else `E:\Temp\eonRS\data` (see `eonrs_loader::paths`).
 fn default_user_data_dir() -> PathBuf {
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("eonRS").join("data");
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".local").join("share").join("eonRS").join("data");
-    }
-    std::env::temp_dir().join("eonRS-data")
+    eonrs_loader::paths::default_data_dir()
 }
 
 fn inspect_dump(dir: PathBuf) -> Result<DumpSummary, String> {

@@ -51,7 +51,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
     $launcherExe = Join-Path $publishDir "EonRS.Launcher.exe"
-    $cliExe = Join-Path $repoRoot "target\release\eonrs-cli.exe"
+    # Target dir comes from .cargo/config.toml (E:\Temp\eonRS\target), not <repo>\target.
+    $targetDir = (cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $repoRoot "Cargo.toml") | ConvertFrom-Json).target_directory
+    $cliExe = Join-Path $targetDir "release\eonrs-cli.exe"
     if (-not (Test-Path $launcherExe)) { throw "Missing published $launcherExe" }
     if (-not (Test-Path $cliExe)) { throw "Missing built $cliExe" }
 

@@ -21,6 +21,8 @@ public static class SettingsStore
         // Mods: the eonrs-cli bridge also writes EnabledMods and ModOrder (set_mod_enabled,
         // set_mod_order); call Reload() after those requests so Save() keeps its values.
         public string ModsFolder { get; set; } = "";
+        // Prepared data (as-v1.4, system font); empty means WorkPaths.DefaultDataDir.
+        public string DataFolder { get; set; } = "";
         public List<string> EnabledMods { get; set; } = [];
         public List<string> ModOrder { get; set; } = [];
     }
@@ -102,6 +104,15 @@ public static class SettingsStore
     }
     public static string EffectiveModsFolder =>
         string.IsNullOrWhiteSpace(_settings.ModsFolder) ? DefaultModsFolder : _settings.ModsFolder;
+    /// <summary>Configured prepared-data folder (settings.json <c>DataFolder</c>); empty means
+    /// <see cref="EonRS.Launcher.Services.WorkPaths.DefaultDataDir"/> (E:\Temp\eonRS\data).</summary>
+    public static string DataFolder
+    {
+        get => _settings.DataFolder;
+        set { _settings.DataFolder = value?.Trim() ?? ""; Save(); }
+    }
+    public static string EffectiveDataFolder =>
+        string.IsNullOrWhiteSpace(_settings.DataFolder) ? EonRS.Launcher.Services.WorkPaths.DefaultDataDir : _settings.DataFolder;
     public static IReadOnlyList<string> EnabledMods => _settings.EnabledMods;
     public static IReadOnlyList<string> ModOrder => _settings.ModOrder;
 

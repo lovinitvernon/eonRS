@@ -22,9 +22,12 @@ public static class RepositoryLocator
 
     public static string? FindCliExecutable(string root)
     {
+        var target = WorkPaths.CargoTargetDir(root);
         var candidates = new[]
         {
             Path.Combine(AppContext.BaseDirectory, "eonrs-cli.exe"),
+            Path.Combine(target, "release", "eonrs-cli.exe"),
+            Path.Combine(target, "debug", "eonrs-cli.exe"),
             Path.Combine(root, "target", "release", "eonrs-cli.exe"),
             Path.Combine(root, "target", "debug", "eonrs-cli.exe"),
         };

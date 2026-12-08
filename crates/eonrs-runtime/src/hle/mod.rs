@@ -8,6 +8,7 @@
 //! scheduler ([`sched`]): the running thread passes control on when it blocks in
 //! `WaitSynchronization`, sleeps, or waits on an address arbiter.
 
+pub mod dsp;
 pub mod gsp;
 pub mod romfs;
 pub mod sched;
@@ -42,6 +43,19 @@ pub const LINEAR_BASE: u32 = 0x3000_0000;
 pub const LINEAR_BASE_OLD: u32 = 0x1400_0000;
 /// Physical address of FCRAM, which the linear heap maps.
 pub const FCRAM_PADDR: u32 = 0x2000_0000;
+/// FCRAM size the linear heap window covers (128 MiB, Old 3DS).
+pub const FCRAM_SIZE: u32 = 0x0800_0000;
+/// VRAM: physical 0x18000000, mapped into applications at 0x1F000000 (6 MiB).
+pub const VRAM_PADDR: u32 = 0x1800_0000;
+pub const VRAM_VADDR: u32 = 0x1F00_0000;
+pub const VRAM_SIZE: u32 = 0x0060_0000;
+/// DSP RAM (512 KiB): applications see it at the same virtual and physical address.
+pub const DSP_RAM_ADDR: u32 = 0x1FF0_0000;
+pub const DSP_RAM_SIZE: u32 = 0x0008_0000;
+/// System ticks per VBlank (the LCDs refresh at ~59.83 Hz; 60 Hz is close enough for pacing).
+pub const TICKS_PER_VBLANK: u64 = ARM11_TICKS_PER_SEC / 60;
+/// System ticks per DSP audio frame: 160 samples at 32728 Hz (~4.89 ms).
+pub const TICKS_PER_AUDIO_FRAME: u64 = ARM11_TICKS_PER_SEC * 160 / 32728;
 
 /// Where the kernel puts the linear heap for a title, from the kernel version in its
 /// ExHeader (`major << 8 | minor`): titles that ask for less than 2.44 keep the original
@@ -119,6 +133,10 @@ pub struct BootConfig {
     /// Kernel version the title's ExHeader asks for (`major << 8 | minor`); decides the
     /// linear heap base. `None` = a current kernel.
     pub kernel_version: Option<u16>,
+    /// Print every GX command as the GSP runs it (`eonrs-boot --trace-gx`).
+    pub trace_gx: bool,
+    /// Print every HLE call as it is made (`eonrs-boot --trace-hle`).
+    pub trace_hle: bool,
 }
 
 /// The HLE operating system state for one process.
@@ -152,6 +170,16 @@ pub struct Os {
     /// GSP interrupts delivered, by id (PSC0, PSC1, PDC0, PDC1, PPF, P3D, DMA).
     pub gsp_interrupts: [u64; 7],
     pub gsp: Option<(u32, u32)>, // (interrupt event handle, shared memory backing)
+    /// GX commands run, by id (DMA, command list, fill, display transfer, texture copy,
+    /// cache flush, other).
+    pub gx_commands: [u64; 7],
+    pub trace_gx: bool,
+    pub trace_hle: bool,
+    /// System tick of the next VBlank and the next DSP audio frame.
+    pub next_vblank: u64,
+    pub next_audio_frame: u64,
+    /// `dsp::DSP` service state.
+    pub dsp: dsp::Dsp,
     pub debug_output: Vec<String>,
     next_thread_id: u32,
     /// Guest thread scheduler (shared with the host threads running secondary threads).
@@ -195,6 +223,12 @@ impl Os {
             vblanks: 0,
             gsp_interrupts: [0; 7],
             gsp: None,
+            gx_commands: [0; 7],
+            trace_gx: cfg.trace_gx,
+            trace_hle: cfg.trace_hle,
+            next_vblank: TICKS_PER_VBLANK,
+            next_audio_frame: TICKS_PER_AUDIO_FRAME,
+            dsp: dsp::Dsp::default(),
             debug_output: Vec::new(),
             next_thread_id: 2,
             sched: Sched::new(),
@@ -222,6 +256,9 @@ impl Os {
     pub fn record(&mut self, kind: &'static str, name: String, args: Vec<u32>, status: CallStatus, result: u32, caller: u32, note: String) {
         self.seq += 1;
         let call = HleCall { seq: self.seq, kind, name, args, status, result, caller, note };
+        if self.trace_hle {
+            eprintln!("hle #{} t{} {} [{:?}] -> 0x{:08X} caller 0x{:08X} args {:08X?} {}", call.seq, self.sched.current(), call.name, call.status, call.result, call.caller, call.args, call.note);
+        }
         if status == CallStatus::Unimplemented {
             *self.unimplemented_counts.entry(call.name.clone()).or_default() += 1;
             if self.first_unimplemented.is_none() {
@@ -237,26 +274,101 @@ impl Os {
         std::panic::panic_any(Halt::Kernel(why))
     }
 
+    // ---- address translation ---------------------------------------------------------
+
+    /// Physical address of a process virtual address, as the kernel (`svcConvertVaToPa`)
+    /// and the GSP/DSP sysmodules compute it: the linear heap window maps FCRAM at
+    /// `linear_base` (so `paddr = vaddr + GetProcessInfo(20)`), VRAM is at 0x1F000000 and
+    /// DSP RAM is identity mapped.
+    pub fn vaddr_to_paddr(&self, vaddr: u32) -> Option<u32> {
+        if (self.linear_base..self.linear_base + FCRAM_SIZE).contains(&vaddr) {
+            return Some(vaddr - self.linear_base + FCRAM_PADDR);
+        }
+        if (VRAM_VADDR..VRAM_VADDR + VRAM_SIZE).contains(&vaddr) {
+            return Some(vaddr - VRAM_VADDR + VRAM_PADDR);
+        }
+        if (DSP_RAM_ADDR..DSP_RAM_ADDR + DSP_RAM_SIZE).contains(&vaddr) {
+            return Some(vaddr);
+        }
+        None
+    }
+
+    /// Inverse of [`Os::vaddr_to_paddr`].
+    pub fn paddr_to_vaddr(&self, paddr: u32) -> Option<u32> {
+        if (FCRAM_PADDR..FCRAM_PADDR + FCRAM_SIZE).contains(&paddr) {
+            return Some(paddr - FCRAM_PADDR + self.linear_base);
+        }
+        if (VRAM_PADDR..VRAM_PADDR + VRAM_SIZE).contains(&paddr) {
+            return Some(paddr - VRAM_PADDR + VRAM_VADDR);
+        }
+        if (DSP_RAM_ADDR..DSP_RAM_ADDR + DSP_RAM_SIZE).contains(&paddr) {
+            return Some(paddr);
+        }
+        None
+    }
+
+    // ---- hardware time -----------------------------------------------------------------
+
+    /// Deliver the periodic hardware events whose time has come: VBlank (GSP PDC0/PDC1
+    /// interrupts, 60 Hz) and DSP audio frames (one every 160 samples, ~4.9 ms). Time is
+    /// the emulated system tick; a long jump delivers a few events and then resynchronises,
+    /// as interrupts that pile up while nobody waits collapse into one signalled event.
+    pub fn run_hardware(&mut self, mem: &mut GuestMemory) {
+        if self.tick >= self.next_vblank {
+            let behind = (self.tick - self.next_vblank) / TICKS_PER_VBLANK;
+            if behind > 4 {
+                self.next_vblank += (behind - 1) * TICKS_PER_VBLANK;
+            }
+            while self.tick >= self.next_vblank {
+                if self.gsp.is_some() {
+                    self.vblanks += 1;
+                    self.gsp_interrupt(mem, gsp::irq::PDC0);
+                    self.gsp_interrupt(mem, gsp::irq::PDC1);
+                }
+                self.next_vblank += TICKS_PER_VBLANK;
+            }
+        }
+        if self.tick >= self.next_audio_frame {
+            let behind = (self.tick - self.next_audio_frame) / TICKS_PER_AUDIO_FRAME;
+            if behind > 4 {
+                self.next_audio_frame += (behind - 1) * TICKS_PER_AUDIO_FRAME;
+            }
+            while self.tick >= self.next_audio_frame {
+                self.dsp_audio_frame(mem);
+                self.next_audio_frame += TICKS_PER_AUDIO_FRAME;
+            }
+        }
+    }
+
+    /// Which periodic hardware source signals `h`, if any.
+    fn hardware_source(&self, h: u32) -> Option<u64> {
+        if self.gsp.is_some_and(|(ev, _)| ev == h) {
+            return Some(self.next_vblank);
+        }
+        if self.dsp.signals(h) {
+            return self.dsp.running.then_some(self.next_audio_frame);
+        }
+        None
+    }
+
     // ---- synchronisation ----------------------------------------------------------
 
     /// Try to acquire `h` without blocking. Advances simulated time for objects that only
     /// the (absent) hardware would signal: armed timers fire and the GSP interrupt event
     /// receives a VBlank pair.
     fn try_acquire(&mut self, mem: &mut GuestMemory, h: u32) -> bool {
-        if let Some((gsp_event, _)) = self.gsp {
-            let pending = matches!(self.handles.get(&h), Some(KObj::Event { signaled: true, .. }));
-            if h == gsp_event && !pending {
-                // VBlank is a 60 Hz hardware interrupt: the waiter only gets the next one
-                // after every other runnable thread has had a turn (otherwise the GSP
-                // interrupt thread spins and starves the rest). Interrupts already queued
-                // (command completions) are taken at once.
+        let pending = matches!(self.handles.get(&h), Some(KObj::Event { signaled: true, .. }));
+        if !pending {
+            if let Some(at) = self.hardware_source(h) {
+                // An event only hardware signals (VBlank, DSP audio frame): the waiter gets
+                // the next one after every other runnable thread has had a turn (otherwise
+                // an interrupt thread spins and starves the rest); then emulated time moves
+                // on to it. Interrupts already queued (command completions) are taken at once.
                 if self.attempt == 0 && self.sched.others_runnable() {
                     return false;
                 }
-                self.tick += ARM11_TICKS_PER_SEC / 60;
-                self.vblanks += 1;
-                self.gsp_interrupt(mem, gsp::irq::PDC0);
-                self.gsp_interrupt(mem, gsp::irq::PDC1);
+                self.tick = self.tick.max(at);
+                self.run_hardware(mem);
             }
         }
         match self.handles.get_mut(&h) {
@@ -377,6 +489,7 @@ impl Os {
         if !matches!(imm, 0x0A | 0x22 | 0x24 | 0x25 | 0x28) {
             self.sched.progress();
         }
+        self.run_hardware(mem);
         let caller = rt.last_entered;
         let args = cpu.r[0..6].to_vec();
         let mut status = CallStatus::Handled;

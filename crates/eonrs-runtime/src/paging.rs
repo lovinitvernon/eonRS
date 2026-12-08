@@ -12,12 +12,43 @@ const PAGE_COUNT: usize = 1 << 20;
 const UNMAPPED: u32 = u32::MAX;
 /// Table-entry flag: the page is read-only (frame indices stay far below this bit).
 const READ_ONLY: u32 = 0x8000_0000;
+/// Table-entry flag: the page holds a watched range (`--watch-mem`); writes take a slow path.
+const WATCHED: u32 = 0x4000_0000;
+const FLAGS: u32 = READ_ONLY | WATCHED;
+
+/// One guest write that changed a watched range (debugging aid; see [`PageMap::watch`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchHit {
+    /// Start of the watched range.
+    pub watch: u32,
+    /// Address and width of the guest write.
+    pub addr: u32,
+    pub width: u32,
+    /// Watched range contents (up to 4 bytes, little-endian) before and after.
+    pub before: u32,
+    pub after: u32,
+    /// Most recently entered guest function when the write happened.
+    pub function: u32,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct PageMap {
     /// Virtual page number -> frame index (`UNMAPPED` if none).
     table: Vec<u32>,
     frames: Vec<Box<[u8; PAGE_SIZE as usize]>>,
+    /// Watched `(address, length <= 4)` ranges.
+    watches: Vec<(u32, u32)>,
+    /// Writes that changed a watched range, oldest first (bounded by `watch_limit`).
+    pub watch_log: Vec<WatchHit>,
+    pub watch_limit: usize,
+    /// Total watched-range changes (including ones past `watch_limit`).
+    pub watch_hits: u64,
+    /// Set by the runtime to the function being entered while watches are active.
+    pub watch_function: u32,
+    /// While set, writes to read-only pages are allowed: system services (the RO
+    /// sysmodule applying relocations to code.bin) map a process's code pages writable.
+    /// Guest code never runs with this set.
+    privileged: bool,
 }
 
 impl std::fmt::Debug for PageMap {
@@ -54,6 +85,93 @@ impl PageMap {
         Self {
             table: vec![UNMAPPED; PAGE_COUNT],
             frames: Vec::new(),
+            watches: Vec::new(),
+            watch_log: Vec::new(),
+            watch_limit: 10_000,
+            watch_hits: 0,
+            watch_function: 0,
+            privileged: false,
+        }
+    }
+
+    /// Longest range one [`PageMap::watch`] call accepts.
+    pub const MAX_WATCH_LEN: u32 = 0x10_0000;
+
+    /// Record every guest write that changes `[addr, addr+len)` in [`PageMap::watch_log`].
+    /// The range is tracked as aligned words (one log entry per word a write changes; the
+    /// first and last pieces may be shorter), so `len` may be anything up to
+    /// [`PageMap::MAX_WATCH_LEN`]. Only writes through this virtual address are seen (not
+    /// writes through an alias of the same frame). Off unless asked for: unwatched pages
+    /// keep the fast path.
+    pub fn watch(&mut self, addr: u32, len: u32) {
+        let end = addr as u64 + u64::from(len.clamp(1, Self::MAX_WATCH_LEN));
+        let end = end.min(1 << 32);
+        let mut a = addr as u64;
+        while a < end {
+            let piece = (4 - (a & 3)).min(end - a);
+            self.watches.push((a as u32, piece as u32));
+            a += piece;
+        }
+        self.watches.sort_unstable();
+        self.watches.dedup();
+        self.rewatch();
+    }
+
+    /// Watched words that overlap `[addr, end)` (`watches` is sorted and every piece is
+    /// at most 4 bytes, so pieces starting before `addr - 3` cannot overlap).
+    fn watches_overlapping(&self, addr: u32, end: u64) -> &[(u32, u32)] {
+        let lo = self.watches.partition_point(|&(w, _)| w < addr.saturating_sub(3));
+        let hi = self.watches.partition_point(|&(w, _)| (w as u64) < end);
+        &self.watches[lo..hi.max(lo)]
+    }
+
+    /// Allow (or stop allowing) writes to read-only pages: set only while a system service
+    /// that maps the process's code writable runs (see the `privileged` field).
+    pub fn set_privileged(&mut self, on: bool) {
+        self.privileged = on;
+    }
+
+    /// Whether any watch is active.
+    pub fn watching(&self) -> bool {
+        !self.watches.is_empty()
+    }
+
+    fn watched_value(&self, addr: u32, len: u32) -> u32 {
+        let mut v = 0u32;
+        for i in 0..len {
+            let a = addr.wrapping_add(i);
+            let f = self.table[(a >> 12) as usize];
+            let b = if f == UNMAPPED { 0 } else { self.frames[(f & !FLAGS) as usize][(a & 0xFFF) as usize] };
+            v |= u32::from(b) << (8 * i);
+        }
+        v
+    }
+
+    /// Slow path for a write touching a watched page.
+    #[cold]
+    #[inline(never)]
+    fn watched_write(&mut self, addr: u32, bytes: &[u8]) {
+        let end = addr as u64 + bytes.len() as u64;
+        let hit: Vec<(u32, u32, u32)> = self
+            .watches_overlapping(addr, end)
+            .iter()
+            .filter(|&&(w, l)| (w as u64) < end && (addr as u64) < w as u64 + l as u64)
+            .map(|&(w, l)| (w, l, self.watched_value(w, l)))
+            .collect();
+        for (i, &b) in bytes.iter().enumerate() {
+            let a = addr.wrapping_add(i as u32);
+            let off = (a & 0xFFF) as usize;
+            self.frame_mut_raw(a, bytes.len() as u32)[off] = b;
+        }
+        for (w, l, before) in hit {
+            let after = self.watched_value(w, l);
+            if after != before {
+                self.watch_hits += 1;
+                if self.watch_log.len() < self.watch_limit {
+                    let function = self.watch_function;
+                    self.watch_log.push(WatchHit { watch: w, addr, width: bytes.len() as u32, before, after, function });
+                }
+            }
         }
     }
 
@@ -85,6 +203,7 @@ impl PageMap {
                 self.frames.push(Box::new([0; PAGE_SIZE as usize]));
             }
         }
+        self.rewatch();
     }
 
     /// Alias `[src, src+size)` at `dst` (both page aligned): the pages share frames.
@@ -95,9 +214,10 @@ impl PageMap {
             return false;
         }
         for i in 0..pages {
-            let f = self.table[((src >> 12) + i) as usize];
+            let f = self.table[((src >> 12) + i) as usize] & !WATCHED;
             self.table[((dst >> 12) + i) as usize] = f;
         }
+        self.rewatch();
         true
     }
 
@@ -123,6 +243,22 @@ impl PageMap {
         e != UNMAPPED && e & READ_ONLY != 0
     }
 
+    /// Re-apply watch flags after the table changed.
+    fn rewatch(&mut self) {
+        if self.watches.is_empty() {
+            return;
+        }
+        for i in 0..self.watches.len() {
+            let (w, l) = self.watches[i];
+            for a in [w, w.wrapping_add(l - 1)] {
+                let e = &mut self.table[(a >> 12) as usize];
+                if *e != UNMAPPED {
+                    *e |= WATCHED;
+                }
+            }
+        }
+    }
+
     /// True if no page touching `[addr, addr+size)` is mapped.
     pub fn is_range_free(&self, addr: u32, size: u32) -> bool {
         if size == 0 {
@@ -138,7 +274,7 @@ impl PageMap {
         let pages = size.div_ceil(PAGE_SIZE);
         (0..pages).all(|i| {
             let d = self.table[((dst >> 12) + i) as usize];
-            d != UNMAPPED && d == self.table[((src >> 12) + i) as usize]
+            d != UNMAPPED && d & !FLAGS == self.table[((src >> 12) + i) as usize] & !FLAGS
         })
     }
 
@@ -156,19 +292,27 @@ impl PageMap {
         if f == UNMAPPED {
             fault(addr, width, write);
         }
-        &self.frames[(f & !READ_ONLY) as usize]
+        &self.frames[(f & !FLAGS) as usize]
     }
 
     #[inline]
-    fn frame_mut(&mut self, addr: u32, width: u32) -> &mut [u8; PAGE_SIZE as usize] {
+    fn frame_mut_raw(&mut self, addr: u32, width: u32) -> &mut [u8; PAGE_SIZE as usize] {
         let f = self.table[(addr >> 12) as usize];
         if f == UNMAPPED {
             fault(addr, width, true);
         }
-        if f & READ_ONLY != 0 {
+        if f & READ_ONLY != 0 && !self.privileged {
             read_only_write(addr, width);
         }
-        &mut self.frames[f as usize]
+        &mut self.frames[(f & !FLAGS) as usize]
+    }
+
+    /// Whether a write of `len` bytes at `addr` touches a watched page.
+    #[inline]
+    fn hits_watch(&self, addr: u32, len: u32) -> bool {
+        let a = self.table[(addr >> 12) as usize];
+        let b = self.table[(addr.wrapping_add(len - 1) >> 12) as usize];
+        (a | b) & WATCHED != 0 && a != UNMAPPED && b != UNMAPPED
     }
 
     #[inline]
@@ -178,7 +322,10 @@ impl PageMap {
 
     #[inline]
     pub fn write_u8(&mut self, addr: u32, val: u8) {
-        self.frame_mut(addr, 1)[(addr & 0xFFF) as usize] = val;
+        if self.hits_watch(addr, 1) {
+            return self.watched_write(addr, &[val]);
+        }
+        self.frame_mut_raw(addr, 1)[(addr & 0xFFF) as usize] = val;
     }
 
     #[inline]
@@ -194,9 +341,12 @@ impl PageMap {
 
     #[inline]
     pub fn write_u16(&mut self, addr: u32, val: u16) {
+        if self.hits_watch(addr, 2) {
+            return self.watched_write(addr, &val.to_le_bytes());
+        }
         let off = (addr & 0xFFF) as usize;
         if off <= 0xFFE {
-            self.frame_mut(addr, 2)[off..off + 2].copy_from_slice(&val.to_le_bytes());
+            self.frame_mut_raw(addr, 2)[off..off + 2].copy_from_slice(&val.to_le_bytes());
         } else {
             let b = val.to_le_bytes();
             self.write_u8(addr, b[0]);
@@ -221,9 +371,12 @@ impl PageMap {
 
     #[inline]
     pub fn write_u32(&mut self, addr: u32, val: u32) {
+        if self.hits_watch(addr, 4) {
+            return self.watched_write(addr, &val.to_le_bytes());
+        }
         let off = (addr & 0xFFF) as usize;
         if off <= 0xFFC {
-            self.frame_mut(addr, 4)[off..off + 4].copy_from_slice(&val.to_le_bytes());
+            self.frame_mut_raw(addr, 4)[off..off + 4].copy_from_slice(&val.to_le_bytes());
         } else {
             for (i, x) in val.to_le_bytes().into_iter().enumerate() {
                 self.write_u8(addr.wrapping_add(i as u32), x);
@@ -237,7 +390,13 @@ impl PageMap {
         while !rest.is_empty() {
             let off = (a & 0xFFF) as usize;
             let n = rest.len().min(PAGE_SIZE as usize - off);
-            self.frame_mut(a, n as u32)[off..off + n].copy_from_slice(&rest[..n]);
+            if self.hits_watch(a, n as u32) {
+                self.watched_write(a, &rest[..n]);
+                rest = &rest[n..];
+                a = a.wrapping_add(n as u32);
+                continue;
+            }
+            self.frame_mut_raw(a, n as u32)[off..off + n].copy_from_slice(&rest[..n]);
             rest = &rest[n..];
             a = a.wrapping_add(n as u32);
         }
@@ -276,8 +435,64 @@ mod tests {
         let payload = r.unwrap_err();
         assert!(matches!(payload.downcast_ref::<Halt>(), Some(Halt::ReadOnlyWrite { addr: 0x0010_1002, width: 1 })));
         assert_eq!(m.read_u32(0x0010_1000), 0x1774, "nothing was written");
+        // A system service with the process's code mapped writable may patch it.
+        m.set_privileged(true);
+        m.write_u32(0x0010_1000, 0x1775);
+        m.set_privileged(false);
+        assert_eq!(m.read_u32(0x0010_1000), 0x1775);
+        assert!(m.is_read_only(0x0010_1000), "still read-only for the guest");
         // A write straddling into the read-only page is refused too.
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.write_u32(0x0010_0FFE, 0)));
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn long_watch_ranges_are_tracked_word_by_word() {
+        let mut m = PageMap::new();
+        m.map_new(0x0800_0000, 0x3000);
+        // 0x0800_0FFE..0x0800_1012: crosses a page and starts/ends off word alignment.
+        m.watch(0x0800_0FFE, 0x14);
+        assert_eq!(m.watches.first(), Some(&(0x0800_0FFE, 2)));
+        assert_eq!(m.watches.last(), Some(&(0x0800_1010, 2)));
+        m.write_u32(0x0800_100C, 0xAABB_CCDD); // inside, second page
+        m.write_u32(0x0800_1014, 1); // just past the end: not logged
+        m.write_u8(0x0800_0FFF, 3); // first piece, first page
+        m.write_bytes(0x0800_1000, &[1; 8]); // one write over two words: two entries
+        let hits: Vec<(u32, u32)> = m.watch_log.iter().map(|h| (h.watch, h.after)).collect();
+        assert_eq!(
+            hits,
+            vec![(0x0800_100C, 0xAABB_CCDD), (0x0800_0FFE, 0x0300), (0x0800_1000, 0x0101_0101), (0x0800_1004, 0x0101_0101)]
+        );
+        // Overlapping requests do not double-log.
+        m.watch(0x0800_1000, 4);
+        m.write_u32(0x0800_1000, 2);
+        assert_eq!(m.watch_log.len(), 5);
+        // Pages mapped after the watch are covered too.
+        m.watch(0x0900_0000, 0x2000);
+        m.map_new(0x0900_0000, 0x2000);
+        m.write_u16(0x0900_1FFE, 7);
+        assert_eq!(m.watch_log.last().map(|h| (h.watch, h.after)), Some((0x0900_1FFC, 0x0007_0000)));
+    }
+
+    #[test]
+    fn watched_writes_are_logged_with_before_and_after() {
+        let mut m = PageMap::new();
+        m.map_new(0x0800_0000, 0x2000);
+        m.write_u32(0x0800_0100, 5);
+        m.watch(0x0800_0100, 4);
+        m.watch_function = 0x0010_2000;
+        m.write_u32(0x0800_0104, 9); // same page, outside the range: not logged
+        m.write_u8(0x0800_0101, 0x12);
+        m.write_u32(0x0800_0100, 0x0000_1205); // no change: not logged
+        m.write_bytes(0x0800_00FE, &[0, 0, 7, 7]);
+        assert_eq!(m.read_u32(0x0800_0104), 9);
+        assert_eq!(m.watch_log.len(), 2);
+        assert_eq!((m.watch_log[0].before, m.watch_log[0].after, m.watch_log[0].function), (5, 0x1205, 0x0010_2000));
+        assert_eq!((m.watch_log[1].addr, m.watch_log[1].width, m.watch_log[1].after), (0x0800_00FE, 4, 0x0707));
+        // Mapping more pages keeps the watch; reads and aliases see the right frames.
+        m.map_new(0x0900_0000, 0x1000);
+        assert!(m.alias(0x0A00_0000, 0x0800_0000, 0x1000));
+        assert_eq!(m.read_u32(0x0A00_0100), 0x0707);
+        assert!(m.shares_frames(0x0A00_0000, 0x0800_0000, 0x1000));
     }
 }

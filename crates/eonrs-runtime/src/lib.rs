@@ -565,6 +565,10 @@ pub struct RuntimeCtx {
     pub os: Option<Box<hle::Os>>,
     /// Print every dispatched call with r0-r3, sp and lr (boot debugging).
     pub trace_calls: bool,
+    /// Tell the page map which function is running, for `--watch-mem` (boot debugging).
+    pub watch_mem: bool,
+    /// Print entries to these functions with r0-r3, sp and lr (boot debugging).
+    pub trace_entries: Vec<u32>,
 }
 
 impl RuntimeCtx {
@@ -575,12 +579,22 @@ impl RuntimeCtx {
                 self.calls += 1;
                 self.last_entered = vaddr;
                 self.entered.insert(vaddr);
-                if self.trace_calls {
+                if self.trace_calls || (!self.trace_entries.is_empty() && self.trace_entries.contains(&vaddr)) {
                     eprintln!("{:>4} call 0x{vaddr:08X} r0-3 {:08X?} sp {:08X} lr {:08X}", self.call_stack.len(), &cpu.r[..4], cpu.r[13], cpu.r[14]);
+                }
+                if self.watch_mem {
+                    if let Some(p) = mem.paged.as_mut() {
+                        p.watch_function = vaddr;
+                    }
                 }
                 self.call_stack.push(vaddr);
                 f(cpu, mem, self);
                 self.call_stack.pop();
+                if self.watch_mem {
+                    if let (Some(p), Some(&back)) = (mem.paged.as_mut(), self.call_stack.last()) {
+                        p.watch_function = back;
+                    }
+                }
                 if self.trace_calls {
                     eprintln!("{:>4} ret  0x{vaddr:08X} r0-1 {:08X?}", self.call_stack.len(), &cpu.r[..2]);
                 }

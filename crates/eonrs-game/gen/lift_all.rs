@@ -8,7 +8,8 @@
 // compiled in parallel.
 //
 // Inputs (first match wins):
-//   dump:      $ORAS_ORIG_DIR, %LOCALAPPDATA%/eonRS/data/as-v1.4, ../oras-decomp/orig/as-v1.4
+//   dump:      $ORAS_ORIG_DIR, <data>/as-v1.4 (eonrs_loader::paths: $EONRS_DATA_DIR or
+//              E:\Temp\eonRS\data), %LOCALAPPDATA%/eonRS/data/as-v1.4, ../oras-decomp/orig/as-v1.4
 //   atlas:     $ORAS_DECOMP_DIR/config/as-v1.4/functions.csv (default ../oras-decomp)
 //   switches:  <repo>/.cache/jump_tables.json (optional)
 //   ISA fixes: <repo>/config/as-v1.4/thumb_atlas_corrections.csv
@@ -16,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use eonrs_atlas::JumpTable;
 use eonrs_lift::{lift_with_options, LiftInput, LiftOptions};
@@ -43,7 +44,7 @@ pub fn repo_root() -> PathBuf {
 }
 
 pub fn find_inputs() -> Option<Inputs> {
-    for v in ["ORAS_ORIG_DIR", "ORAS_DECOMP_DIR", "EONRS_SKIP_LIFT", "LOCALAPPDATA"] {
+    for v in ["ORAS_ORIG_DIR", "ORAS_DECOMP_DIR", "EONRS_SKIP_LIFT", "EONRS_DATA_DIR", "EONRS_WORK_DIR", "LOCALAPPDATA"] {
         println!("cargo:rerun-if-env-changed={v}");
     }
     if std::env::var("EONRS_SKIP_LIFT").is_ok_and(|v| v == "1") {
@@ -55,8 +56,11 @@ pub fn find_inputs() -> Option<Inputs> {
     if let Ok(d) = std::env::var("ORAS_ORIG_DIR") {
         candidates.push(PathBuf::from(d));
     }
-    if let Ok(l) = std::env::var("LOCALAPPDATA") {
-        candidates.push(Path::new(&l).join("eonRS").join("data").join("as-v1.4"));
+    // Same data folder the launcher/bridge prepare into (E:\Temp\eonRS\data by default),
+    // then the pre-move %LOCALAPPDATA%\eonRS\data.
+    candidates.push(eonrs_loader::paths::default_data_dir().join("as-v1.4"));
+    if let Some(l) = eonrs_loader::paths::legacy_data_dir() {
+        candidates.push(l.join("as-v1.4"));
     }
     candidates.push(decomp.join("orig").join("as-v1.4"));
     let orig_dir = candidates.into_iter().find(|d| d.join("exefs").join("code.bin").is_file() || d.join("code.bin").is_file())?;
@@ -92,6 +96,9 @@ pub struct Plan {
     pub jobs: Vec<Job>,
     pub jump_tables: BTreeMap<String, Vec<JumpTable>>,
     pub switch8: Vec<u32>,
+    /// code.bin words ldr:ro rewrites at run time: every `static.crs` external relocation
+    /// target (import veneer literals and literal-pool pointers to CRO symbols). Sorted.
+    pub runtime_literals: Vec<u32>,
     /// Atlas records skipped before lifting (data reclassifications, duplicates, bad bounds).
     pub skipped: Vec<(String, u32, String)>,
 }
@@ -169,17 +176,6 @@ pub fn plan(inputs: &Inputs) -> Plan {
         }
         jobs.push(Job { module, addr, size, thumb, derived: false, extended: 0 });
     }
-    for j in jobs.iter_mut() {
-        extend_fallthrough(&image, j);
-    }
-    let derived = derive_entries(&image, &jobs);
-    jobs.extend(derived);
-    jobs.sort_by(|a, b| {
-        let ia = modules.iter().position(|m| *m == a.module);
-        let ib = modules.iter().position(|m| *m == b.module);
-        (ia, a.addr).cmp(&(ib, b.addr))
-    });
-
     let mut jump_tables: BTreeMap<String, Vec<JumpTable>> = BTreeMap::new();
     if let Some(p) = &inputs.jump_tables {
         println!("cargo:rerun-if-changed={}", p.display());
@@ -193,6 +189,18 @@ pub fn plan(inputs: &Inputs) -> Plan {
         }
     }
 
+    for j in jobs.iter_mut() {
+        extend_fallthrough(&image, j);
+        extend_to_switch_targets(&image, j, jump_tables.get(&j.module).map_or(&[][..], |v| &v[..]));
+    }
+    let derived = derive_entries(&image, &jobs);
+    jobs.extend(derived);
+    jobs.sort_by(|a, b| {
+        let ia = modules.iter().position(|m| *m == a.module);
+        let ib = modules.iter().position(|m| *m == b.module);
+        (ia, a.addr).cmp(&(ib, b.addr))
+    });
+
     let helper_words = [0xe55ec001u32, 0xe153000c, 0x27de300c, 0x37de3003, 0xe08ec083, 0xe12fff1c];
     let signature: Vec<u8> = helper_words.iter().flat_map(|w| w.to_le_bytes()).collect();
     let switch8 = image
@@ -204,7 +212,26 @@ pub fn plan(inputs: &Inputs) -> Plan {
         .map(|(off, _)| image.code_bin.text.vaddr + off as u32)
         .collect();
 
-    Plan { image, modules, jobs, jump_tables, switch8, skipped }
+    let runtime_literals = static_crs_import_targets(&image);
+    Plan { image, modules, jobs, jump_tables, switch8, runtime_literals, skipped }
+}
+
+/// Addresses in code.bin that `static.crs` external relocations patch when modules load.
+fn static_crs_import_targets(image: &GameImage) -> Vec<u32> {
+    let Some(crs) = &image.static_crs else { return Vec::new() };
+    let mut out: Vec<u32> = crs
+        .external_relocations
+        .iter()
+        .filter(|r| r.target.is_valid())
+        .filter_map(|r| {
+            let seg = crs.segments.get(usize::from(r.target.segment_index()))?;
+            // A CRS describes code.bin in place: segment offsets are virtual addresses.
+            Some(seg.offset.wrapping_add(r.target.offset()))
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 fn is_arm_terminator(insn: eonrs_lift::ArmInsn) -> bool {
@@ -268,6 +295,41 @@ fn extend_fallthrough(image: &GameImage, j: &mut Job) {
         if is_arm_terminator(insn) && a >= reach {
             let new_size = a + 4 - j.addr;
             j.extended = new_size - j.size;
+            j.size = new_size;
+            return;
+        }
+        a += 4;
+    }
+}
+
+/// A switch's case blocks belong to the function that dispatches them. When an atlas
+/// record stops before some of its own jump-table targets (the tail was mislabelled as a
+/// separate record, e.g. a bogus Thumb entry inside ARM code), extend the ARM slice past the
+/// furthest target to the next unconditional terminator that no forward branch skips
+/// (at most 16 KiB past the record). Otherwise the lifted dispatch jumps to a block the
+/// function does not contain.
+fn extend_to_switch_targets(image: &GameImage, j: &mut Job, tables: &[JumpTable]) {
+    if j.thumb || j.size < 4 {
+        return;
+    }
+    let end = j.addr + j.size;
+    let furthest = tables
+        .iter()
+        .filter(|t| t.dispatch_address >= j.addr && t.dispatch_address < end)
+        .flat_map(|t| t.targets.iter().map(|&x| x & !1))
+        .filter(|&x| x >= end && x - end < 0x4000)
+        .max();
+    let Some(furthest) = furthest else { return };
+    let word = |a: u32| fn_bytes(image, &j.module, a, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let mut reach = furthest;
+    let mut a = end & !3;
+    while a < end + 0x4000 {
+        let Some(w) = word(a) else { return };
+        let insn = eonrs_lift::decode_arm(a, w);
+        reach = reach.max(forward_target(a, insn));
+        if is_arm_terminator(insn) && a >= reach {
+            let new_size = a + 4 - j.addr;
+            j.extended += new_size - j.size;
             j.size = new_size;
             return;
         }
@@ -370,10 +432,25 @@ fn derive_entries(image: &GameImage, jobs: &[Job]) -> Vec<Job> {
         let mut targets: Vec<(u32, bool)> = Vec::new();
         if j.thumb {
             let mut off = 0usize;
+            // Literal loaded into each low register by `ldr rN, [pc, #imm]`, for the
+            // position-independent code-pointer idiom `ldr rN, =rel; ...; add rN, pc`.
+            let mut pc_literal: [Option<u32>; 8] = [None; 8];
             while off + 2 <= bytes.len() {
                 let pc = j.addr + off as u32;
                 let h = u16::from_le_bytes([bytes[off], bytes[off + 1]]);
                 let suffix = bytes.get(off + 2..off + 4).map(|b| u16::from_le_bytes([b[0], b[1]]));
+                if h & 0xF800 == 0x4800 {
+                    let lit = ((pc + 4) & !3) + u32::from(h & 0xFF) * 4;
+                    pc_literal[usize::from((h >> 8) & 7)] = fn_bytes(image, &j.module, lit, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                } else if h & 0xFF78 == 0x4478 && h & 0x80 == 0 {
+                    // add rN, pc (rN low): rN = rel + pc + 4. Odd results are Thumb code.
+                    if let Some(rel) = pc_literal[usize::from(h & 7)].take() {
+                        let t = rel.wrapping_add(pc + 4);
+                        if t & 1 != 0 {
+                            targets.push((t & !1, true));
+                        }
+                    }
+                }
                 let (insn, width) = decode_thumb(pc, h, suffix);
                 match insn {
                     ArmInsn::Branch { link: true, target, .. } => targets.push((target, true)),
@@ -395,7 +472,57 @@ fn derive_entries(image: &GameImage, jobs: &[Job]) -> Vec<Job> {
         add_targets(&mut found, &by_module, &starts, &j.module, targets);
     }
     add_targets(&mut found, &by_module, &starts, "main", init_array_targets(image));
+    add_targets(&mut found, &by_module, &starts, "main", data_pointer_targets(image, by_module.get("main").map_or(&[][..], |v| &v[..])));
     found.into_values().collect()
+}
+
+/// Functions reached only through pointers in code.bin's `.rodata`/`.data` (vtables,
+/// callback tables) whose atlas record was merged into the function before them. A data
+/// word counts as such a pointer when it addresses the inside of a record of the same ISA
+/// (odd = Thumb) right after an unconditional terminator (`pop {..pc}`, `bx lr`, `b`):
+/// that is where a merged second function starts. Pointers to record starts need nothing.
+fn data_pointer_targets(image: &GameImage, records: &[&Job]) -> Vec<(u32, bool)> {
+    use eonrs_lift::{decode_arm, decode_thumb, ArmInsn};
+    let cb = &image.code_bin;
+    let (text_lo, text_hi) = (cb.text.vaddr, cb.text_end_vaddr());
+    let half = |a: u32| fn_bytes(image, "main", a, 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let word = |a: u32| fn_bytes(image, "main", a, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let thumb_terminator = |at: u32| -> bool {
+        let Some(h) = half(at) else { return false };
+        match decode_thumb(at, h, half(at + 2)).0 {
+            ArmInsn::BlockTransfer { load: true, reg_mask, .. } => reg_mask & 0x8000 != 0,
+            ArmInsn::Bx { link: false, cond: 14, .. } => true,
+            ArmInsn::Branch { link: false, cond: 14, .. } => true,
+            _ => false,
+        }
+    };
+    let mut out = Vec::new();
+    for bytes in [cb.rodata_bytes(), cb.data_bytes()] {
+        for c in bytes.chunks_exact(4) {
+            let w = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            let (t, thumb) = (w & !1, w & 1 != 0);
+            if t < text_lo || t >= text_hi || (!thumb && t & 3 != 0) {
+                continue;
+            }
+            let idx = records.partition_point(|r| r.addr <= t);
+            if idx == 0 {
+                continue;
+            }
+            let r = records[idx - 1];
+            if r.addr == t || t >= r.addr + r.size || r.thumb != thumb {
+                continue;
+            }
+            let after_terminator = if thumb {
+                thumb_terminator(t - 2)
+            } else {
+                word(t - 4).is_some_and(|x| is_arm_terminator(decode_arm(t - 4, x)))
+            };
+            if after_terminator {
+                out.push((t, thumb));
+            }
+        }
+    }
+    out
 }
 
 /// Record each target that starts strictly inside a record as a derived job running
@@ -548,6 +675,7 @@ pub fn generate_shard(plan: &Plan, shard: usize) -> String {
             switch8_helpers: if job.thumb { &plan.switch8 } else { &[] },
             base_slot: (slot != 0).then_some(slot),
             boot: true,
+            runtime_literals: if slot == 0 { &plan.runtime_literals } else { &[] },
         };
         match lift_with_options(&input, &opts) {
             Ok(f) => {

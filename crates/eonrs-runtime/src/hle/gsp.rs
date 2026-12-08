@@ -1,8 +1,10 @@
-//! Just enough of the GSP for a title's graphics initialisation: the interrupt relay
-//! queue and the GX command queue in the GSP shared memory block. Memory operations
-//! (DMA, memory fill) are carried out; rendering commands (command lists, display
-//! transfers, texture copies) are acknowledged with their completion interrupt but do no
-//! GPU work.
+//! The GSP as a title sees it: the interrupt relay queue and the GX command queue in the
+//! GSP shared memory block. GX commands carry process virtual addresses (the GSP converts
+//! them to physical ones for the hardware). Memory operations are carried out: DMA, memory
+//! fills, display transfers (tiled <-> linear, pixel format conversion, flip and
+//! downscale) and texture copies. PICA200 command lists are acknowledged with their
+//! completion interrupt but not rendered (there is no GPU renderer yet). VBlank (PDC0/PDC1)
+//! comes from emulated time ([`Os::run_hardware`]), never from command submission.
 //!
 //! Shared memory layout (per thread index; this HLE gives the title index 0):
 //! - `0x000 + 0x40 * i`: interrupt relay queue: `u8 start`, `u8 count`, `u8 missed`,
@@ -28,22 +30,200 @@ const QUEUE_SLOTS: u32 = 0x34;
 const CMD_BUFFER: u32 = 0x800;
 const CMD_SLOTS: u32 = 15;
 
-/// VRAM: physical 0x18000000, mapped at 0x1F000000 (6 MiB).
-const VRAM_PADDR: u32 = 0x1800_0000;
-const VRAM_VADDR: u32 = 0x1F00_0000;
-const VRAM_SIZE: u32 = 0x60_0000;
+/// Bytes per pixel of a display-transfer colour format (RGBA8, RGB8, RGB565, RGB5A1, RGBA4).
+fn bytes_per_pixel(format: u32) -> u32 {
+    match format {
+        0 => 4,
+        1 => 3,
+        _ => 2,
+    }
+}
+
+/// Decode one pixel to RGBA8.
+fn decode_pixel(format: u32, b: &[u8]) -> [u8; 4] {
+    let x5 = |v: u16| ((v << 3) | (v >> 2)) as u8;
+    let x6 = |v: u16| ((v << 2) | (v >> 4)) as u8;
+    match format {
+        0 => [b[3], b[2], b[1], b[0]],
+        1 => [b[2], b[1], b[0], 0xFF],
+        2 => {
+            let v = u16::from_le_bytes([b[0], b[1]]);
+            [x5(v >> 11), x6((v >> 5) & 0x3F), x5(v & 0x1F), 0xFF]
+        }
+        3 => {
+            let v = u16::from_le_bytes([b[0], b[1]]);
+            [x5(v >> 11), x5((v >> 6) & 0x1F), x5((v >> 1) & 0x1F), if v & 1 != 0 { 0xFF } else { 0 }]
+        }
+        _ => {
+            let v = u16::from_le_bytes([b[0], b[1]]);
+            let n = |s: u16| (((v >> s) & 0xF) as u8) * 0x11;
+            [n(12), n(8), n(4), n(0)]
+        }
+    }
+}
+
+/// Encode an RGBA8 pixel.
+fn encode_pixel(format: u32, p: [u8; 4], out: &mut [u8]) {
+    let [r, g, b, a] = p.map(u16::from);
+    match format {
+        0 => out[..4].copy_from_slice(&[a as u8, b as u8, g as u8, r as u8]),
+        1 => out[..3].copy_from_slice(&[b as u8, g as u8, r as u8]),
+        2 => out[..2].copy_from_slice(&(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)).to_le_bytes()),
+        3 => out[..2].copy_from_slice(&(((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7)).to_le_bytes()),
+        _ => out[..2].copy_from_slice(&(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4)).to_le_bytes()),
+    }
+}
+
+/// Byte offset of pixel (x, y) in an 8x8-tiled (Morton order inside each tile) image.
+pub fn tiled_offset(x: u32, y: u32, width: u32, bpp: u32) -> u32 {
+    let mut m = 0;
+    for i in 0..3 {
+        m |= ((x >> i) & 1) << (2 * i);
+        m |= ((y >> i) & 1) << (2 * i + 1);
+    }
+    ((y & !7) * width + (x & !7) * 8 + m) * bpp
+}
+
+/// Display transfer parameters (GX command 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayTransfer {
+    pub src: u32,
+    pub dst: u32,
+    pub in_w: u32,
+    pub in_h: u32,
+    pub out_w: u32,
+    pub out_h: u32,
+    pub flags: u32,
+}
+
+impl DisplayTransfer {
+    pub fn from_words(p: &[u32; 7]) -> Self {
+        Self { src: p[0], dst: p[1], in_w: p[2] & 0xFFFF, in_h: p[2] >> 16, out_w: p[3] & 0xFFFF, out_h: p[3] >> 16, flags: p[4] }
+    }
+    fn flip(&self) -> bool {
+        self.flags & 1 != 0
+    }
+    /// Input linear, output tiled (otherwise input tiled, output linear).
+    fn linear_to_tiled(&self) -> bool {
+        self.flags & 2 != 0
+    }
+    fn raw_copy(&self) -> bool {
+        self.flags & 0x20 != 0
+    }
+    fn in_format(&self) -> u32 {
+        (self.flags >> 8) & 7
+    }
+    fn out_format(&self) -> u32 {
+        (self.flags >> 12) & 7
+    }
+    /// Horizontal and vertical downscale shifts (none, 2x1, 2x2).
+    fn scale(&self) -> (u32, u32) {
+        match (self.flags >> 24) & 3 {
+            1 => (1, 0),
+            2 => (1, 1),
+            _ => (0, 0),
+        }
+    }
+
+    /// Run the transfer on guest memory. `false` if a buffer is not mapped or the
+    /// parameters are invalid.
+    pub fn run(&self, mem: &mut GuestMemory) -> bool {
+        let (fi, fo) = (self.in_format(), self.out_format());
+        if fi > 4 || fo > 4 || self.out_w == 0 || self.out_h == 0 || self.in_w == 0 || self.in_h == 0 {
+            return false;
+        }
+        let (bi, bo) = (bytes_per_pixel(fi), bytes_per_pixel(fo));
+        let in_size = self.in_w * self.in_h * bi;
+        let out_size = self.out_w * self.out_h * bo;
+        if !mem.pages().is_range_mapped(self.src, in_size) || !mem.pages().is_range_mapped(self.dst, out_size) {
+            return false;
+        }
+        let mut src = vec![0u8; in_size as usize];
+        mem.read_bytes(self.src, &mut src);
+        let mut dst = vec![0u8; out_size as usize];
+        mem.read_bytes(self.dst, &mut dst);
+        let (sx, sy) = self.scale();
+        for y in 0..self.out_h {
+            let oy = if self.flip() { self.out_h - 1 - y } else { y };
+            for x in 0..self.out_w {
+                let (ix, iy) = (x << sx, y << sy);
+                if ix >= self.in_w || iy >= self.in_h {
+                    continue;
+                }
+                let in_off = |px: u32, py: u32| -> usize {
+                    if self.raw_copy() || self.linear_to_tiled() {
+                        ((py * self.in_w + px) * bi) as usize
+                    } else {
+                        tiled_offset(px, py, self.in_w, bi) as usize
+                    }
+                };
+                let out_off = if self.raw_copy() || !self.linear_to_tiled() {
+                    ((oy * self.out_w + x) * bo) as usize
+                } else {
+                    tiled_offset(x, oy, self.out_w, bo) as usize
+                };
+                // Average the 1, 2 or 4 source pixels the output pixel covers.
+                let mut acc = [0u32; 4];
+                let mut n = 0;
+                for dy in 0..=sy {
+                    for dx in 0..=sx {
+                        let (px, py) = ((ix + dx).min(self.in_w - 1), (iy + dy).min(self.in_h - 1));
+                        let o = in_off(px, py);
+                        let p = decode_pixel(fi, &src[o..o + bi as usize]);
+                        for c in 0..4 {
+                            acc[c] += u32::from(p[c]);
+                        }
+                        n += 1;
+                    }
+                }
+                let px = acc.map(|v| (v / n) as u8);
+                encode_pixel(fo, px, &mut dst[out_off..out_off + bo as usize]);
+            }
+        }
+        mem.write_bytes(self.dst, &dst);
+        true
+    }
+}
+
+/// Texture copy (GX command 4): `size` bytes from `src` to `dst`, each side copying
+/// `width` bytes and then skipping `gap` bytes (both in 16-byte units; width 0 = one run).
+pub fn texture_copy(mem: &mut GuestMemory, src: u32, dst: u32, size: u32, in_line: u32, out_line: u32) -> bool {
+    let line = |l: u32| ((l & 0xFFFF) * 16, (l >> 16) * 16);
+    let ((iw, ig), (ow, og)) = (line(in_line), line(out_line));
+    let (iw, ow) = (if iw == 0 { size } else { iw }, if ow == 0 { size } else { ow });
+    if size == 0 || size > 0x0100_0000 {
+        return false;
+    }
+    let mut data = Vec::with_capacity(size as usize);
+    let (mut a, mut left) = (src, size);
+    while left > 0 {
+        let n = iw.min(left);
+        if !mem.pages().is_range_mapped(a, n) {
+            return false;
+        }
+        let mut chunk = vec![0u8; n as usize];
+        mem.read_bytes(a, &mut chunk);
+        data.extend_from_slice(&chunk);
+        a = a.wrapping_add(n + ig);
+        left -= n;
+    }
+    let (mut a, mut rest) = (dst, &data[..]);
+    while !rest.is_empty() {
+        let n = (ow as usize).min(rest.len());
+        if !mem.pages().is_range_mapped(a, n as u32) {
+            return false;
+        }
+        mem.write_bytes(a, &rest[..n]);
+        rest = &rest[n..];
+        a = a.wrapping_add(n as u32 + og);
+    }
+    true
+}
 
 impl Os {
-    /// Physical address (as GX commands give them) to the title's virtual address.
+    /// Physical address (as GPU registers hold them) to the title's virtual address.
     pub fn gsp_phys_to_virt(&self, paddr: u32) -> Option<u32> {
-        if (VRAM_PADDR..VRAM_PADDR + VRAM_SIZE).contains(&paddr) {
-            return Some(paddr - VRAM_PADDR + VRAM_VADDR);
-        }
-        let fcram = super::FCRAM_PADDR;
-        if (fcram..fcram + 0x0800_0000).contains(&paddr) {
-            return Some(paddr - fcram + self.linear_base);
-        }
-        None
+        self.paddr_to_vaddr(paddr)
     }
 
     /// Queue interrupt `id` for the title's interrupt thread and signal its event.
@@ -72,44 +252,65 @@ impl Os {
         let mut done = Vec::new();
         for k in 0..count.min(CMD_SLOTS) {
             let c = buf + 0x20 + 0x20 * ((index + k) % CMD_SLOTS);
-            let w = |i: u32| mem.read_u32(c + 4 * i);
-            let (id, p) = (w(0) & 0xFF, [w(1), w(2), w(3), w(4), w(5), w(6), w(7)]);
-            match id {
+            let words: [u32; 8] = std::array::from_fn(|i| mem.read_u32(c + 4 * i as u32));
+            let (id, p) = (words[0] & 0xFF, [words[1], words[2], words[3], words[4], words[5], words[6], words[7]]);
+            self.gx_commands[(id as usize).min(6)] += 1;
+            let what = match id {
                 0 => {
-                    // RequestDma(src, dst, size): virtual addresses.
+                    // RequestDma(src, dst, size)
                     let (src, dst, size) = (p[0], p[1], p[2]);
-                    if size > 0 && size < 0x0400_0000 && mem.pages().is_range_mapped(src, size) && mem.pages().is_range_mapped(dst, size) {
+                    let ok = size > 0 && size < 0x0400_0000 && mem.pages().is_range_mapped(src, size) && mem.pages().is_range_mapped(dst, size);
+                    if ok {
                         let mut bytes = vec![0u8; size as usize];
                         mem.read_bytes(src, &mut bytes);
                         mem.write_bytes(dst, &bytes);
                     }
                     self.gsp_interrupt(mem, irq::DMA);
-                    done.push(format!("DMA 0x{src:08X}->0x{dst:08X} 0x{size:X}"));
+                    format!("DMA 0x{src:08X}->0x{dst:08X} 0x{size:X}{}", if ok { "" } else { " (unmapped)" })
                 }
                 1 => {
                     self.gsp_interrupt(mem, irq::P3D);
-                    done.push(format!("CmdList 0x{:08X}+0x{:X} (not rendered)", p[0], p[1]));
+                    format!("CmdList 0x{:08X}+0x{:X} (not rendered)", p[0], p[1])
                 }
                 2 => {
-                    // MemoryFill: (start, value, end) x2 in physical addresses, then the
-                    // two 16-bit controls (bit 0 start, bits 8-9 width: 16/24/32 bits).
+                    // MemoryFill: (start, value, end) x2, then the two 16-bit controls
+                    // (bit 0 start, bits 8-9 width: 16/24/32 bits).
+                    let mut parts = Vec::new();
                     for (n, (start, value, end, control)) in
                         [(p[0], p[1], p[2], p[6] & 0xFFFF), (p[3], p[4], p[5], p[6] >> 16)].into_iter().enumerate()
                     {
                         if start == 0 {
                             continue;
                         }
-                        self.gsp_fill(mem, start, end, value, control);
+                        let ok = self.gsp_fill(mem, start, end, value, control);
                         self.gsp_interrupt(mem, if n == 0 { irq::PSC0 } else { irq::PSC1 });
-                        done.push(format!("Fill 0x{start:08X}..0x{end:08X}=0x{value:X}"));
+                        parts.push(format!("Fill 0x{start:08X}..0x{end:08X}=0x{value:X}{}", if ok { "" } else { " (invalid/unmapped)" }));
                     }
+                    parts.join("; ")
                 }
-                3 | 4 => {
+                3 => {
+                    let t = DisplayTransfer::from_words(&p);
+                    let ok = t.run(mem);
                     self.gsp_interrupt(mem, irq::PPF);
-                    done.push(format!("{} (not rendered)", if id == 3 { "DisplayTransfer" } else { "TextureCopy" }));
+                    format!(
+                        "DisplayTransfer 0x{:08X} {}x{} fmt {} -> 0x{:08X} {}x{} fmt {} flags 0x{:X}{}",
+                        t.src, t.in_w, t.in_h, t.in_format(), t.dst, t.out_w, t.out_h, t.out_format(), t.flags,
+                        if ok { "" } else { " (invalid/unmapped)" }
+                    )
                 }
-                5 => done.push("FlushCacheRegions".into()),
-                other => done.push(format!("unknown GX command {other}")),
+                4 => {
+                    let ok = texture_copy(mem, p[0], p[1], p[2], p[3], p[4]);
+                    self.gsp_interrupt(mem, irq::PPF);
+                    format!("TextureCopy 0x{:08X}->0x{:08X} 0x{:X}{}", p[0], p[1], p[2], if ok { "" } else { " (invalid/unmapped)" })
+                }
+                5 => "FlushCacheRegions".into(),
+                other => format!("unknown GX command {other}"),
+            };
+            if self.trace_gx {
+                eprintln!("gx vblank {} cmd {words:08X?}: {what}", self.vblanks);
+            }
+            if !what.is_empty() {
+                done.push(what);
             }
         }
         mem.write_u8(buf, ((index + count) % CMD_SLOTS) as u8);
@@ -121,10 +322,10 @@ impl Os {
         }
     }
 
-    fn gsp_fill(&self, mem: &mut GuestMemory, start: u32, end: u32, value: u32, control: u32) {
-        let (Some(a), Some(b)) = (self.gsp_phys_to_virt(start), self.gsp_phys_to_virt(end)) else { return };
-        if b <= a || b - a > VRAM_SIZE.max(0x0100_0000) || !mem.pages().is_range_mapped(a, b - a) {
-            return;
+    /// Fill `[start, end)` (virtual addresses) with the 16/24/32-bit `value`.
+    fn gsp_fill(&self, mem: &mut GuestMemory, start: u32, end: u32, value: u32, control: u32) -> bool {
+        if end <= start || end - start > 0x0100_0000 || self.vaddr_to_paddr(start).is_none() || !mem.pages().is_range_mapped(start, end - start) {
+            return false;
         }
         let width = match (control >> 8) & 3 {
             0 => 2,
@@ -132,7 +333,31 @@ impl Os {
             _ => 4,
         };
         let pattern = value.to_le_bytes();
-        let bytes: Vec<u8> = (0..(b - a) as usize).map(|i| pattern[i % width]).collect();
-        mem.write_bytes(a, &bytes);
+        let bytes: Vec<u8> = (0..(end - start) as usize).map(|i| pattern[i % width]).collect();
+        mem.write_bytes(start, &bytes);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixel_formats_round_trip() {
+        let px = [0xF8, 0xFC, 0x08, 0xFF];
+        for f in 0..5 {
+            let mut b = [0u8; 4];
+            encode_pixel(f, px, &mut b);
+            let back = decode_pixel(f, &b);
+            let tol = if f == 4 { 0x11 } else { 8 };
+            for c in 0..3 {
+                assert!((i32::from(back[c]) - i32::from(px[c])).abs() < tol, "format {f}: {back:?}");
+            }
+        }
+        assert_eq!(tiled_offset(1, 0, 8, 4), 4);
+        assert_eq!(tiled_offset(0, 1, 8, 4), 8);
+        assert_eq!(tiled_offset(8, 0, 16, 1), 64);
+        assert_eq!(tiled_offset(0, 8, 16, 1), 128);
     }
 }

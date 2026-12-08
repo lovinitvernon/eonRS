@@ -23,6 +23,37 @@ pub struct BootOptions {
     /// System shared font (any form `eonrs_loader::sysfont` accepts); `None` looks for the
     /// prepared `system/shared_font.bin` next to the game folder.
     pub shared_font: Option<PathBuf>,
+    /// Debugging aids. All off by default; none changes what the guest sees.
+    pub debug: DebugOptions,
+}
+
+/// Opt-in boot debugging (`eonrs-boot --watch-mem/--trace-gx/--trace-hle/--trace-calls/
+/// --trace-entry`). These only observe: they never skip waits, fake events, write guest
+/// memory or inject input.
+#[derive(Debug, Clone, Default)]
+pub struct DebugOptions {
+    /// `(address, length)` ranges whose every changing guest write is logged, one entry
+    /// per aligned word changed (length 1..=`PageMap::MAX_WATCH_LEN`, i.e. 1 MiB).
+    pub watch_mem: Vec<(u32, u32)>,
+    /// Print each GX command as the GSP runs it.
+    pub trace_gx: bool,
+    /// Print each SVC / IPC call as it is made.
+    pub trace_hle: bool,
+    /// Print every dispatched guest call (very verbose; also `EONRS_TRACE=1`).
+    pub trace_calls: bool,
+    /// Print entries to these guest functions.
+    pub trace_entries: Vec<u32>,
+}
+
+/// Parse `0xADDR` or `0xADDR:LEN` (hex address, decimal or hex length, default 4).
+pub fn parse_watch(arg: &str) -> Option<(u32, u32)> {
+    let (a, l) = arg.split_once(':').unwrap_or((arg, "4"));
+    let hex = |t: &str| u32::from_str_radix(t.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok();
+    let len = if l.starts_with("0x") || l.starts_with("0X") { hex(l)? } else { l.parse().ok()? };
+    if len == 0 || len > eonrs_runtime::paging::PageMap::MAX_WATCH_LEN {
+        return None;
+    }
+    Some((hex(a)?, len))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +131,14 @@ pub struct BootReport {
     pub hle_calls: u64,
     pub hle_tail: Vec<CallRec>,
     pub modules_loaded: Vec<ModuleRec>,
+    /// Emulated time and periodic hardware: system ticks, VBlanks, DSP audio frames.
+    pub system_ticks: u64,
+    pub vblanks: u64,
+    pub dsp: String,
+    /// GX commands run: DMA, command list, fill, display transfer, texture copy, flush, other.
+    pub gx_commands: [u64; 7],
+    /// `--watch-mem` hits (writes that changed a watched range).
+    pub watch_hits: Vec<String>,
     pub threads_created: Vec<String>,
     /// Guest thread that raised the stop (1 = main thread).
     pub stop_thread: u32,
@@ -346,10 +385,22 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         },
         None => (None, "none (prepare one with the launcher's System font setting)".into()),
     };
-    let cfg = BootConfig { romfs_dir: Some(load.romfs_dir.clone()), log_limit: opts.log_limit, shared_font, kernel_version: read_kernel_version(&load) };
+    let cfg = BootConfig {
+        romfs_dir: Some(load.romfs_dir.clone()),
+        log_limit: opts.log_limit,
+        shared_font,
+        kernel_version: read_kernel_version(&load),
+        trace_gx: opts.debug.trace_gx,
+        trace_hle: opts.debug.trace_hle,
+    };
     let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, modules))), max_blocks: opts.max_blocks, ..Default::default() };
     rt.module_bases = vec![0; modules.len()];
-    rt.trace_calls = std::env::var("EONRS_TRACE").is_ok_and(|v| v == "1");
+    rt.trace_calls = opts.debug.trace_calls || std::env::var("EONRS_TRACE").is_ok_and(|v| v == "1");
+    rt.trace_entries = opts.debug.trace_entries.clone();
+    for &(addr, len) in &opts.debug.watch_mem {
+        mem.pages().watch(addr, len);
+    }
+    rt.watch_mem = mem.pages().watching();
     for &(off, _, f) in modules[0].funcs {
         rt.dispatch.register(off, f);
     }
@@ -447,6 +498,28 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         })
         .collect();
     let backtrace = rt.call_stack.iter().rev().take(24).map(|&v| map.fn_ref(v)).collect();
+    let pages = mem.pages();
+    let mut watch_hits: Vec<String> = pages
+        .watch_log
+        .iter()
+        .map(|h| {
+            let f = map.fn_ref(h.function);
+            format!("0x{:08X}: 0x{:X} -> 0x{:X} ({}-byte write at 0x{:08X}) in {}:{}", h.watch, h.before, h.after, h.width, h.addr, f.module, f.offset)
+        })
+        .collect();
+    if pages.watch_hits > pages.watch_log.len() as u64 {
+        watch_hits.push(format!("... {} more not logged", pages.watch_hits - pages.watch_log.len() as u64));
+    }
+    let d = &os.dsp;
+    let dsp = format!(
+        "component {}, firmware {}, {} audio frames, {} address conversions, interrupt events {:X?}, semaphore event {:X?}",
+        if d.component_loaded { "loaded" } else { "not loaded" },
+        if d.running { "on" } else { "off" },
+        d.frames,
+        d.address_conversions,
+        d.interrupt_events,
+        d.semaphore_event
+    );
     let hle_tail = os.log.iter().rev().take(40).rev().map(|c| call_rec(c, &map)).collect();
     Ok(BootReport {
         orig_dir: opts.orig_dir.display().to_string(),
@@ -469,6 +542,11 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
             .iter()
             .map(|m| ModuleRec { name: m.name.clone(), address: format!("0x{:08X}", m.address), size: format!("0x{:X}", m.size), lifted_functions: m.functions })
             .collect(),
+        system_ticks: os.tick,
+        vblanks: os.vblanks,
+        dsp,
+        gx_commands: os.gx_commands,
+        watch_hits,
         threads_created,
         stop_thread,
         thread_switches: os.sched.switches(),
@@ -517,6 +595,24 @@ pub fn markdown(r: &BootReport) -> String {
         r.thread_switches,
         r.stop_thread
     ));
+    s.push_str(&format!(
+        "- Emulated time: {} ticks ({:.2} s), {} VBlanks; GX commands run (DMA/list/fill/transfer/copy/flush/other): {:?}\n- DSP: {}\n\n",
+        r.system_ticks,
+        r.system_ticks as f64 / eonrs_runtime::hle::ARM11_TICKS_PER_SEC as f64,
+        r.vblanks,
+        r.gx_commands,
+        r.dsp
+    ));
+    if !r.watch_hits.is_empty() {
+        s.push_str("## Watched memory (--watch-mem)\n\n");
+        for h in r.watch_hits.iter().take(200) {
+            s.push_str(&format!("- {h}\n"));
+        }
+        if r.watch_hits.len() > 200 {
+            s.push_str(&format!("- ... {} more entries in boot_report.json\n", r.watch_hits.len() - 200));
+        }
+        s.push('\n');
+    }
     s.push_str("## Backtrace (innermost first)\n\n");
     for f in &r.backtrace {
         s.push_str(&format!("- {}:{} ({})\n", f.module, f.offset, f.vaddr));
@@ -563,6 +659,22 @@ pub fn markdown(r: &BootReport) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn watch_arguments_parse_and_default_off() {
+        assert_eq!(super::parse_watch("0x0068A8EC"), Some((0x0068_A8EC, 4)));
+        assert_eq!(super::parse_watch("68a8ec:2"), Some((0x0068_A8EC, 2)));
+        assert_eq!(super::parse_watch("0x10:0x1"), Some((0x10, 1)));
+        assert_eq!(super::parse_watch("zz"), None);
+        // Ranges longer than a word are accepted, up to 1 MiB.
+        assert_eq!(super::parse_watch("0x19C000:0x200"), Some((0x0019_C000, 0x200)));
+        assert_eq!(super::parse_watch("0x08C70E90:32"), Some((0x08C7_0E90, 32)));
+        assert_eq!(super::parse_watch("0x1000:0x100000"), Some((0x1000, 0x10_0000)));
+        assert_eq!(super::parse_watch("0x1000:0x100001"), None);
+        assert_eq!(super::parse_watch("0x1000:0"), None);
+        let d = super::DebugOptions::default();
+        assert!(d.watch_mem.is_empty() && !d.trace_gx && !d.trace_hle && !d.trace_calls && d.trace_entries.is_empty());
+    }
+
     #[test]
     fn exheader_static_mappings_decode_oras_capabilities() {
         // ORAS v1.4 ARM11 kernel capabilities (unused slots 0xFFFFFFFF).
