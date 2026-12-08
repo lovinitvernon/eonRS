@@ -67,7 +67,17 @@ pub struct CpuState {
 Key conventions:
 - **PC pipelining:** Inside lifted code, reading `r15` (`PC`) evaluates to the compile-time constant `insn_addr + 8` (ARM) or `insn_addr + 4` (Thumb), plus `module_base` for CROs. `cpu.r[15]` is only written on dynamic jumps, returns, or before falling back to the interpreter.
 - **VFPv2 aliasing:** `s(i)` reads/writes `f32::from_bits(cpu.vfp[i])`; `d(k)` reads/writes `f64::from_bits((cpu.vfp[2*k] as u64) | ((cpu.vfp[2*k + 1] as u64) << 32))`. Keeping raw `u32` lanes avoids UB and preserves exact NaN bit patterns across `VMOV` / `VLDM` / `VSTM`.
-- **VFP vector mode (`FPSCR.LEN`/`STRIDE`):** Checked statically/dynamically; if `LEN == 0` (the 99.9% scalar case), emit direct scalar ops; otherwise invoke a small runtime helper.
+- **VFP vector mode (`FPSCR.LEN`/`STRIDE`):** **Approximation:** every VFP data-processing op is lifted (and interpreted in `arm_ref`) as scalar. Non-zero `LEN`/`STRIDE` is not modelled; no matched or atlas function writes them, and the cross-check clears them before `VMSR`.
+- **Float ABI:** the game uses hard-float AAPCS (`s0..s15`/`d0..d7` carry float arguments/results, `s16..s31`/`d8..d15` are callee-saved, e.g. `vpush {d8}` prologues). There is no softfp marshalling in lifted code.
+
+### VFPv2 semantics (Step 6A)
+- All arithmetic goes through one bit-exact softfloat core, `eonrs_runtime::vfp`, which both the lifter output and the independent `arm_ref` decoder call. It never uses host FP, so host rounding mode or FTZ/DAZ cannot leak in.
+- Semantics match the ARM ARM / QEMU softfloat: FPSCR `RMode` (all 4 modes), `FZ` (denormal inputs flushed with `IDC`; tiny results flushed before rounding with `UFC`), `DN` default NaN, and NaN propagation priority (SNaN op1, SNaN op2, QNaN op1, QNaN op2, quietened).
+- `VMLA`/`VMLS`/`VNMLA`/`VNMLS` round twice (multiply, then add), as VFPv2 does — they are not fused. `VMOV`/`VABS`/`VNEG` are pure bit operations.
+- `VCMP` raises `IOC` only on SNaN; `VCMPE` on any NaN. `VCVT` float→int honours `RMode` or round-to-zero (the `R`/`Z` bit), saturates with `IOC`, and maps NaN to 0 with `IOC`.
+- PC-relative `VLDR` literals are folded into the lifted function as constants.
+- Supported: `VLDR/VSTR`, `VLDM/VSTM` (IA/DB, writeback, `VPUSH`/`VPOP`), `VMOV` (immediate excluded as VFPv3; register, core↔single, 2 core↔2 singles, 2 core↔double, core↔scalar), `VADD/VSUB/VMUL/VDIV/VNMUL/VMLA/VMLS/VNMLA/VNMLS`, `VNEG/VABS/VSQRT`, `VCMP/VCMPE` (incl. `#0`), `VMRS` (incl. `APSR_nzcv`), `VMSR`, `VCVT` f32↔f64, int↔float (signed/unsigned, `R`/`Z` rounding). VFPv3-only forms decode as `Unknown`.
+- Unicorn note: the ARM1176 model rejects every VFP instruction until `FPEXC.EN` (`0x40000000`) is written.
 
 ---
 
@@ -222,3 +232,4 @@ During CFG construction and Rust codegen:
 1. **Instruction-level unit tests:** Exhaustive flag/edge-case tests (`ADDS`/`SUBS`/`RSBS`/`ADCS`/`SBCS`, barrel shifter carry-out for `LSL`/`LSR`/`ASR`/`ROR`/`RRX`, `LDM`/`STM` writeback, VFPv2 NaN/rounding/conversions).
 2. **Differential lockstep against ARMv6 reference:** Run lifted Rust functions and a minimal ARMv6K reference interpreter on identical `(CpuState, GuestMemory)` snapshots and assert bit-exact register/flag/memory equality.
 3. **Differential lockstep against `oras-decomp`:** Once Step 4 lifts a module, run the same snapshots against `oras-decomp` C++ overrides as specified in [docs/plan.md](plan.md).
+4. **VFP (Step 6A):** `scripts/verify_arm_ref_unicorn.py --parts vfp` runs 200 random VFP sequences (including NaN/SNaN, ±inf, denormals, −0, and random RMode/FZ/DN) through `arm_ref` and Unicorn, comparing d0–d15 and FPSCR bit-for-bit. `tests/diff_vfp_50.rs` runs 50 VFP functions (every matched VFP function plus atlas functions picked for op coverage) lifted vs `arm_ref`. Lifted runs get B blocks and `arm_ref` gets B×(insn count) steps, so a one-sided timeout is only reported as a disagreement when it is provable.

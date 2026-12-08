@@ -109,6 +109,9 @@ fn main() {
     // 2. Lift 200 matched non-VFP ARM functions + 5 jump-table functions into `lifted_200.rs`.
     generate_lifted_200(&decomp_dir, &repo_root, &image, &out_dir);
 
+    // 3. Lift every matched VFP function plus atlas VFP functions (op-diverse) into `lifted_vfp50.rs`.
+    generate_lifted_vfp50(&decomp_dir, &image, &out_dir);
+
     println!("cargo:rustc-cfg=has_diff_targets");
 }
 
@@ -300,6 +303,208 @@ fn generate_lifted_200(
     .unwrap();
 
     fs::write(out_dir.join("lifted_200.rs"), out).expect("write lifted_200.rs");
+}
+
+/// VFP feature tags of an ARM function (instruction form + precision, conditional VFP,
+/// PC-relative VLDR, ARM->Thumb `BLX`), used to pick an op-diverse VFP test set.
+fn vfp_features(entry: u32, bytes: &[u8]) -> std::collections::BTreeSet<String> {
+    use eonrs_lift::{decode_arm, ArmInsn, VfpInsn};
+    let mut set = std::collections::BTreeSet::new();
+    for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
+        let pc = entry + (idx as u32) * 4;
+        let w = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        match decode_arm(pc, w) {
+            ArmInsn::Vfp { cond, op } => {
+                let p = |d: bool| if d { "f64" } else { "f32" };
+                let tag = match op {
+                    VfpInsn::LoadStore { load, double, rn, .. } => {
+                        if load && rn == 15 {
+                            set.insert("vldr_literal".to_string());
+                        }
+                        format!("{}.{}", if load { "vldr" } else { "vstr" }, p(double))
+                    }
+                    VfpInsn::Block { load, double, .. } => format!("{}.{}", if load { "vldm" } else { "vstm" }, p(double)),
+                    VfpInsn::Arith { op, double, .. } => format!("{op:?}.{}", p(double)),
+                    VfpInsn::Unary { op, double, .. } => format!("{op:?}.{}", p(double)),
+                    VfpInsn::Cmp { double, signalling, m, .. } => {
+                        format!("cmp{}{}.{}", if signalling { "e" } else { "" }, if m.is_none() { "z" } else { "" }, p(double))
+                    }
+                    VfpInsn::CvtFloat { to_double, .. } => format!("cvt.{}", if to_double { "f64.f32" } else { "f32.f64" }),
+                    VfpInsn::CvtFromInt { double, signed, .. } => format!("cvt.{}.{}", p(double), if signed { "s32" } else { "u32" }),
+                    VfpInsn::CvtToInt { double, signed, round_zero, .. } => format!(
+                        "cvt{}.{}.{}",
+                        if round_zero { "" } else { "r" },
+                        if signed { "s32" } else { "u32" },
+                        p(double)
+                    ),
+                    VfpInsn::CoreSingle { .. } => "vmov.core_s".to_string(),
+                    VfpInsn::CorePairSingles { .. } => "vmov.core_ss".to_string(),
+                    VfpInsn::CorePairDouble { .. } => "vmov.core_d".to_string(),
+                    VfpInsn::CoreScalar { .. } => "vmov.core_scalar".to_string(),
+                    VfpInsn::Vmrs { rt } => if rt == 15 { "vmrs.apsr".to_string() } else { "vmrs".to_string() },
+                    VfpInsn::Vmsr { .. } => "vmsr".to_string(),
+                };
+                set.insert(tag);
+                if cond != 0xE {
+                    set.insert("vfp_conditional".to_string());
+                }
+            }
+            ArmInsn::BlxImm { .. } => {
+                set.insert("blx_imm".to_string());
+            }
+            _ => {}
+        }
+    }
+    set
+}
+
+fn generate_lifted_vfp50(decomp_dir: &PathBuf, image: &GameImage, out_dir: &PathBuf) {
+    const TOTAL: usize = 50;
+    const MAX_BODY: usize = 768;
+
+    let mut arm_fns: Vec<(String, u32, usize)> = Vec::new();
+    let fns_csv = fs::read_to_string(decomp_dir.join("config/as-v1.4/functions.csv"))
+        .expect("read functions.csv");
+    for line in fns_csv.lines().skip(1) {
+        let parts: Vec<&str> = line.split(',').collect();
+        if parts.len() < 5 || parts[4] != "arm" {
+            continue;
+        }
+        let (Ok(start), Ok(body)) = (u32::from_str_radix(parts[1], 16), parts[3].parse::<usize>()) else {
+            continue;
+        };
+        if body >= 8 && body % 4 == 0 {
+            arm_fns.push((parts[0].to_string(), start, body));
+        }
+    }
+
+    let matched_csv = fs::read_to_string(decomp_dir.join("config/as-v1.4/matched.csv"))
+        .expect("read matched.csv");
+    let mut matched_names: HashMap<(String, u32), String> = HashMap::new();
+    for line in matched_csv.lines().skip(1) {
+        let parts: Vec<&str> = line.split(',').collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let Some((m, hx)) = parts[0].split_once(':') else { continue };
+        let Ok(addr) = u32::from_str_radix(hx.trim_start_matches("0x"), 16) else { continue };
+        matched_names.insert((m.to_string(), addr), parts[1].trim().to_string());
+    }
+
+    struct Pick {
+        module: String,
+        addr: u32,
+        body: usize,
+        symbol: String,
+        matched: bool,
+        features: Vec<String>,
+        source: String,
+    }
+    let mut picks: Vec<Pick> = Vec::new();
+    let mut lift_errors = String::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut atlas_cands: Vec<(String, u32, usize, std::collections::BTreeSet<String>)> = Vec::new();
+
+    let try_lift = |module: &str, addr: u32, body: usize, symbol: &str| -> Result<String, String> {
+        let bytes = get_fn_bytes(image, module, addr, body).ok_or("bytes out of range")?;
+        lift_arm_function(&LiftInput { module, symbol, entry_addr: addr, bytes, jump_tables: &[] })
+            .map(|l| l.rust_source)
+            .map_err(|e| e.to_string())
+    };
+
+    for (module, addr, body) in &arm_fns {
+        let Some(bytes) = get_fn_bytes(image, module, *addr, *body) else { continue };
+        let feats = vfp_features(*addr, bytes);
+        if !feats.iter().any(|f| f != "blx_imm") {
+            continue;
+        }
+        if let Some(raw) = matched_names.get(&(module.clone(), *addr)) {
+            let symbol = format!("{}_vfp", sanitize_ident(raw, module, *addr));
+            if !seen.insert(symbol.clone()) {
+                continue;
+            }
+            match try_lift(module, *addr, *body, &symbol) {
+                Ok(source) => picks.push(Pick {
+                    module: module.clone(),
+                    addr: *addr,
+                    body: *body,
+                    symbol,
+                    matched: true,
+                    features: feats.into_iter().collect(),
+                    source,
+                }),
+                Err(e) => writeln!(lift_errors, "    ({symbol:?}, {e:?}),").unwrap(),
+            }
+        } else if *body <= MAX_BODY && !calls_without_saving_lr(bytes) {
+            atlas_cands.push((module.clone(), *addr, *body, feats));
+        }
+    }
+
+    // Greedy op-coverage selection over unmatched atlas VFP functions.
+    let atlas_target = TOTAL.saturating_sub(picks.len());
+    let mut covered: std::collections::BTreeSet<String> =
+        picks.iter().flat_map(|p| p.features.iter().cloned()).collect();
+    let mut atlas_picked = 0usize;
+    while atlas_picked < atlas_target && !atlas_cands.is_empty() {
+        let (best_idx, _) = atlas_cands
+            .iter()
+            .enumerate()
+            .map(|(i, (m, a, b, f))| {
+                let new = f.iter().filter(|x| !covered.contains(*x)).count() as i64;
+                (i, (new * 1000 + f.len().min(12) as i64 * 10 - (*b as i64) / 64, std::cmp::Reverse((m.clone(), *a))))
+            })
+            .max_by(|x, y| x.1.cmp(&y.1))
+            .unwrap();
+        let (module, addr, body, feats) = atlas_cands.swap_remove(best_idx);
+        let symbol = format!("f_{}_{addr:08X}_vfp", module.replace('.', "_"));
+        if !seen.insert(symbol.clone()) {
+            continue;
+        }
+        if let Ok(source) = try_lift(&module, addr, body, &symbol) {
+            covered.extend(feats.iter().cloned());
+            picks.push(Pick { module, addr, body, symbol, matched: false, features: feats.into_iter().collect(), source });
+            atlas_picked += 1;
+        }
+    }
+
+    let mut out = String::from("// AUTO-GENERATED by eonrs-diff/build.rs — DO NOT COMMIT.\n\n");
+    out.push_str("pub struct DiffCaseVfp {\n    pub module: &'static str,\n    pub addr: u32,\n    pub size: usize,\n");
+    out.push_str("    pub symbol: &'static str,\n    pub matched: bool,\n    pub features: &'static str,\n");
+    out.push_str("    pub lifted: eonrs_runtime::LiftedFn,\n}\n\n");
+    let mut entries = String::new();
+    for p in &picks {
+        out.push_str(&p.source);
+        out.push('\n');
+        writeln!(
+            entries,
+            "    DiffCaseVfp {{ module: {:?}, addr: 0x{:08X}, size: {}, symbol: {:?}, matched: {}, features: {:?}, lifted: {} }},",
+            p.module, p.addr, p.body, p.symbol, p.matched, p.features.join(" "), p.symbol
+        )
+        .unwrap();
+    }
+    writeln!(out, "pub const CASES_VFP: &[DiffCaseVfp] = &[\n{entries}];\n").unwrap();
+    writeln!(out, "pub const LIFT_ERRORS_VFP: &[(&'static str, &'static str)] = &[\n{lift_errors}];").unwrap();
+    fs::write(out_dir.join("lifted_vfp50.rs"), out).expect("write lifted_vfp50.rs");
+}
+
+/// True when the function makes a call (`BL`/`BLX`) but never spills LR. Such code only
+/// calls noreturn helpers (e.g. assert/abort thunks), which a returning mock callee cannot
+/// model faithfully (the final `bx lr` would re-enter the function), so atlas picks skip it.
+fn calls_without_saving_lr(bytes: &[u8]) -> bool {
+    let mut calls = false;
+    let mut saves_lr = false;
+    for c in bytes.chunks_exact(4) {
+        let w = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        let cond = w >> 28;
+        if (w >> 24) & 0xF == 0b1011 && cond != 0xF || (w >> 25) == 0b1111_101 || (w & 0x0FFF_FFF0) == 0x012F_FF30 {
+            calls = true;
+        }
+        // STMDB SP!, {..., lr} or STR lr, [sp, #-imm]!
+        if (w & 0x0FFF_4000) == 0x092D_4000 || (w & 0x0FFF_F000) == 0x052D_E000 {
+            saves_lr = true;
+        }
+    }
+    calls && !saves_lr
 }
 
 fn get_fn_bytes<'a>(image: &'a GameImage, module: &str, addr: u32, size: usize) -> Option<&'a [u8]> {

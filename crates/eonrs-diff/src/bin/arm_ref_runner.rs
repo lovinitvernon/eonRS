@@ -18,6 +18,10 @@ struct CaseIn {
     v: bool,
     mem_base: u32,
     mem_hex: String,
+    #[serde(default)]
+    vfp: [u32; 32],
+    #[serde(default)]
+    fpscr: u32,
 }
 
 #[derive(Serialize)]
@@ -30,6 +34,8 @@ struct CaseOut {
     c: bool,
     v: bool,
     mem_hex: String,
+    vfp: [u32; 32],
+    fpscr: u32,
 }
 
 fn decode_hex(s: &str) -> Vec<u8> {
@@ -79,6 +85,8 @@ fn main() {
         cpu.z = inp.z;
         cpu.c = inp.c;
         cpu.v = inp.v;
+        cpu.vfp = inp.vfp;
+        cpu.fpscr = inp.fpscr;
 
         let res = run_arm_ref(inp.entry_addr, &code, &mut cpu, &mut mem, 4096);
         let mut r_out = [0u32; 15];
@@ -93,6 +101,8 @@ fn main() {
             c: cpu.c,
             v: cpu.v,
             mem_hex: encode_hex(&mem.data),
+            vfp: cpu.vfp,
+            fpscr: cpu.fpscr,
         };
         writeln!(stdout, "{}", serde_json::to_string(&out).unwrap()).unwrap();
         stdout.flush().unwrap();

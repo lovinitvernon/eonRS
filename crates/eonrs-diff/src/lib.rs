@@ -15,6 +15,11 @@ pub mod lifted_200 {
 }
 
 #[cfg(has_diff_targets)]
+pub mod lifted_vfp50 {
+    include!(concat!(env!("OUT_DIR"), "/lifted_vfp50.rs"));
+}
+
+#[cfg(has_diff_targets)]
 #[link(name = "oras_matched_20", kind = "static")]
 extern "C" {
     pub fn cpp_f_DllBattle_000502EC(value: u32) -> u32;

@@ -3,9 +3,14 @@
   1. The 20 matched leaf ARM functions from Alpha Sapphire v1.4 (10 trials each = 200 runs)
   2. 200 random ARMv6K instruction sequences (data-processing, shifts, MUL/MLA, LDR/STR/H/B/SB/SH,
      LDM/STM, CLZ, SXTH/UXTH/SXTB/UXTB, conditionals).
+  3. 200 random VFPv2 sequences (every supported VFP form, NaN/inf/denormal/-0 inputs,
+     random FPSCR RMode/FZ/DN), comparing d0..d15 and FPSCR bit-for-bit as well.
 Compares ALL r0..r14 registers, N/Z/C/V CPSR flags, and guest memory.
+
+Usage: verify_arm_ref_unicorn.py [--parts arm,vfp]
 """
 
+import argparse
 import json
 import os
 import random
@@ -20,7 +25,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
     UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
     UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
-    UC_ARM_REG_CPSR, UC_CPU_ARM_1176,
+    UC_ARM_REG_CPSR, UC_ARM_REG_D0, UC_ARM_REG_FPEXC, UC_ARM_REG_FPSCR, UC_CPU_ARM_1176,
 )
 
 UC_REGS = [
@@ -60,7 +65,8 @@ MATCHED_20 = [
 ]
 
 
-def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool, bool, bool, bool], mem_bytes: bytes):
+def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool, bool, bool, bool], mem_bytes: bytes,
+                vfp: list[int] | None = None, fpscr: int = 0):
     mu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     mu.ctl_set_cpu_model(UC_CPU_ARM_1176)
     code_page = entry_addr & ~0xFFF
@@ -80,6 +86,11 @@ def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool
     base_cpsr = mu.reg_read(UC_ARM_REG_CPSR) & 0x0FFFFFFF
     cpsr = base_cpsr | (int(n) << 31) | (int(z) << 30) | (int(c) << 29) | (int(v) << 28)
     mu.reg_write(UC_ARM_REG_CPSR, cpsr)
+    if vfp is not None:
+        mu.reg_write(UC_ARM_REG_FPEXC, 0x40000000)  # FPEXC.EN, otherwise every VFP op UNDEFs
+        for i in range(16):
+            mu.reg_write(UC_ARM_REG_D0 + i, vfp[2 * i] | (vfp[2 * i + 1] << 32))
+        mu.reg_write(UC_ARM_REG_FPSCR, fpscr)
 
     mu.emu_start(entry_addr, RETURN_SENTINEL, count=4096)
 
@@ -92,6 +103,12 @@ def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool
         bool((out_cpsr >> 28) & 1),
     )
     out_mem = bytes(mu.mem_read(RAM_BASE, RAM_SIZE))
+    if vfp is not None:
+        out_vfp = []
+        for i in range(16):
+            d = mu.reg_read(UC_ARM_REG_D0 + i)
+            out_vfp += [d & 0xFFFFFFFF, d >> 32]
+        return out_r, out_flags, out_mem, out_vfp, mu.reg_read(UC_ARM_REG_FPSCR) & 0xFFFFFFFF
     return out_r, out_flags, out_mem
 
 
@@ -169,6 +186,181 @@ def gen_random_arm_seq(rng: random.Random, length: int = 8) -> bytes:
     return b"".join(struct.pack("<I", w) for w in words)
 
 
+F32_SPECIALS = [
+    0x00000000, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00000, 0xFFC00000, 0x3F800000, 0xBF800000,
+    0x3F000000, 0xBF000000, 0x3FC00000, 0x40200000, 0x00800000, 0x80800000, 0x7F7FFFFF, 0xFF7FFFFF,
+    0x4F000000, 0xCF000000, 0x4F800000, 0x4EFFFFFF, 0xCF000001, 0x00000001, 0x807FFFFF, 0x34000000,
+]
+F64_SPECIALS = [
+    0x0000000000000000, 0x8000000000000000, 0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000000,
+    0x3FF0000000000000, 0xBFF0000000000000, 0x3FE0000000000000, 0x3FF8000000000000, 0x0010000000000000,
+    0x7FEFFFFFFFFFFFFF, 0x41E0000000000000, 0xC1E0000000000000, 0x41F0000000000000, 0x41DFFFFFFFC00000,
+    0x0000000000000001, 0x800FFFFFFFFFFFFF, 0x47EFFFFFE0000000, 0x3810000000000000, 0x36A0000000000000,
+]
+
+
+def rand_f32(rng: random.Random) -> int:
+    k = rng.random()
+    if k < 0.30:
+        return rng.choice(F32_SPECIALS)
+    sign = rng.getrandbits(1) << 31
+    if k < 0.40:
+        return sign | 0x7F800000 | rng.randint(1, 0x3FFFFF)  # signalling NaN
+    if k < 0.48:
+        return sign | 0x7FC00000 | rng.getrandbits(22)  # quiet NaN with payload
+    if k < 0.60:
+        return sign | rng.randint(1, 0x7FFFFF)  # denormal
+    if k < 0.75:
+        return struct.unpack("<I", struct.pack("<f", float(rng.randint(-3000, 3000)) / rng.choice([1, 2, 4, 3])))[0]
+    return sign | (rng.randint(1, 254) << 23) | rng.getrandbits(23)
+
+
+def rand_f64(rng: random.Random) -> int:
+    k = rng.random()
+    if k < 0.30:
+        return rng.choice(F64_SPECIALS) ^ (rng.getrandbits(1) << 63)
+    sign = rng.getrandbits(1) << 63
+    if k < 0.40:
+        return sign | 0x7FF0000000000000 | rng.randint(1, (1 << 51) - 1)
+    if k < 0.48:
+        return sign | 0x7FF8000000000000 | rng.getrandbits(51)
+    if k < 0.60:
+        return sign | rng.randint(1, (1 << 52) - 1)
+    if k < 0.75:
+        return struct.unpack("<Q", struct.pack("<d", float(rng.randint(-3_000_000, 3_000_000)) / rng.choice([1, 2, 4, 3])))[0]
+    return sign | (rng.randint(1, 2046) << 52) | rng.getrandbits(52)
+
+
+def rand_vfp_bank(rng: random.Random) -> list[int]:
+    bank = []
+    for _ in range(16):
+        if rng.random() < 0.5:
+            d = rand_f64(rng)
+            bank += [d & 0xFFFFFFFF, d >> 32]
+        else:
+            bank += [rand_f32(rng), rand_f32(rng)]
+    return bank
+
+
+def vfp_dp(cond: int, opc1: int, o6: int, sz: int, d: int, n: int, m: int, o7: int | None = None) -> int:
+    """VFP data-processing word; d/n/m are s-indices for sz=0 or d-indices for sz=1 (n may be an opc2 field)."""
+    def split(x):
+        return (x, 0) if sz else (x >> 1, x & 1)
+    vd, bd = split(d)
+    vm, bm = split(m)
+    vn, bn = split(n)
+    if o7 is not None:
+        bn = o7
+    return ((cond << 28) | (0b1110 << 24) | ((opc1 >> 2) << 23) | (bd << 22) | ((opc1 & 3) << 20) | (vn << 16)
+            | (vd << 12) | (0b101 << 9) | (sz << 8) | (bn << 7) | (o6 << 6) | (bm << 5) | vm)
+
+
+def vfp_other(cond: int, opc2: int, o7: int, sz: int, d: int, m: int, d_sz: int | None = None, m_sz: int | None = None) -> int:
+    d_sz = sz if d_sz is None else d_sz
+    m_sz = sz if m_sz is None else m_sz
+    vd, bd = (d, 0) if d_sz else (d >> 1, d & 1)
+    vm, bm = (m, 0) if m_sz else (m >> 1, m & 1)
+    return ((cond << 28) | 0x0EB00A40 | (bd << 22) | (opc2 << 16) | (vd << 12) | (sz << 8) | (o7 << 7)
+            | (bm << 5) | vm)
+
+
+def gen_random_vfp_seq(rng: random.Random, length: int) -> bytes:
+    """Random VFPv2 program; r9 = OBJ_ADDR data base, r10 = OBJ_ADDR+0x400 block base, r0..r8 scratch."""
+    words: list[int] = []
+    literals: list[tuple[int, int]] = []  # (word index of vldr, literal slot)
+    for _ in range(length):
+        cond = 0xE if rng.random() < 0.75 else rng.randint(0, 0xD)
+        sz = rng.randint(0, 1)
+        nregs = 16 if sz else 32
+        r = lambda: rng.randrange(nregs)
+        kind = rng.choice(["arith", "arith", "arith", "unary", "cmp", "cmpz", "cvtf", "cvtfi", "cvtif", "vmov_core",
+                           "vmov_pair", "vmov_scalar", "vmrs", "vmsr", "ldst", "ldst_lit", "block", "pushpop",
+                           "vmrs_apsr"])
+        if kind == "arith":
+            opc1, o6 = rng.choice([(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1), (4, 0)])
+            words.append(vfp_dp(cond, opc1, o6, sz, r(), r(), r()))
+        elif kind == "unary":
+            opc2, o7 = rng.choice([(0, 0), (0, 1), (1, 0), (1, 1)])
+            words.append(vfp_other(cond, opc2, o7, sz, r(), r()))
+        elif kind == "cmp":
+            words.append(vfp_other(cond, 0b0100, rng.randint(0, 1), sz, r(), r()))
+        elif kind == "cmpz":
+            words.append(vfp_other(cond, 0b0101, rng.randint(0, 1), sz, r(), 0))
+        elif kind == "cvtf":
+            # sz = source precision; destination is the other one.
+            words.append(vfp_other(cond, 0b0111, 1, sz, rng.randrange(32 if sz else 16), r(), d_sz=1 - sz))
+        elif kind == "cvtfi":
+            words.append(vfp_other(cond, 0b1000, rng.randint(0, 1), sz, r(), rng.randrange(32), m_sz=0))
+        elif kind == "cvtif":
+            opc2 = rng.choice([0b1100, 0b1101])
+            words.append(vfp_other(cond, opc2, rng.randint(0, 1), sz, rng.randrange(32), r(), d_sz=0))
+        elif kind == "vmov_core":
+            s, rt, l = rng.randrange(32), rng.randint(0, 8), rng.randint(0, 1)
+            words.append((cond << 28) | 0x0E000A10 | (l << 20) | ((s >> 1) << 16) | (rt << 12) | ((s & 1) << 7))
+        elif kind == "vmov_pair":
+            l = rng.randint(0, 1)
+            rt, rt2 = rng.sample(range(9), 2)
+            if sz:
+                m, bm = rng.randrange(16), 0
+            else:
+                s = rng.randrange(31)
+                m, bm = s >> 1, s & 1
+            words.append((cond << 28) | 0x0C400A10 | (l << 20) | (rt2 << 16) | (rt << 12) | (sz << 8) | (bm << 5) | m)
+        elif kind == "vmov_scalar":
+            l, h, dn, rt = rng.randint(0, 1), rng.randint(0, 1), rng.randrange(16), rng.randint(0, 8)
+            words.append((cond << 28) | 0x0E000B10 | (h << 21) | (l << 20) | (dn << 16) | (rt << 12))
+        elif kind == "vmrs":
+            words.append((cond << 28) | 0x0EF10A10 | (rng.randint(0, 8) << 12))
+        elif kind == "vmrs_apsr":
+            words.append(0xEEF1FA10)
+            words.append((rng.randint(0, 0xD) << 28) | 0x02800001 | (rng.randint(0, 8) << 12) | (rng.randint(0, 8) << 16))
+        elif kind == "vmsr":
+            # Keep LEN/STRIDE zero: build the source in r8 first (bic r8, r8, #0x370000).
+            words.append(0xE3C88837)
+            words.append((cond << 28) | 0x0EE10A10 | (8 << 12))
+        elif kind == "ldst":
+            l, u = rng.randint(0, 1), 1
+            dd = r()
+            vd, bd = (dd, 0) if sz else (dd >> 1, dd & 1)
+            imm8 = rng.randint(0, 0x7E)
+            words.append((cond << 28) | 0x0D000A00 | (u << 23) | (bd << 22) | (l << 20) | (9 << 16) | (vd << 12)
+                         | (sz << 8) | imm8)
+        elif kind == "ldst_lit":
+            dd = r()
+            vd, bd = (dd, 0) if sz else (dd >> 1, dd & 1)
+            literals.append((len(words), rng.randrange(4)))
+            words.append((cond << 28) | 0x0D9F0A00 | (bd << 22) | (vd << 12) | (sz << 8))  # offset patched below
+        elif kind == "block":
+            l, wb = rng.randint(0, 1), rng.randint(0, 1)
+            cnt = rng.randint(1, 6)
+            first = rng.randrange(nregs - cnt + 1)
+            vd, bd = (first, 0) if sz else (first >> 1, first & 1)
+            imm8 = cnt * 2 if sz else cnt
+            words.append((cond << 28) | 0x0C800A00 | (bd << 22) | (wb << 21) | (l << 20) | (10 << 16) | (vd << 12)
+                         | (sz << 8) | imm8)
+            if wb:
+                words.append(0xE1A0A009)  # mov r10, r9 (restore base)
+                words.append(0xE28AAB01)  # add r10, r10, #0x400
+        else:  # vpush / vpop pair (cond AL so SP stays balanced)
+            cnt = rng.randint(1, 4)
+            first = rng.randrange(nregs - cnt + 1)
+            vd, bd = (first, 0) if sz else (first >> 1, first & 1)
+            imm8 = cnt * 2 if sz else cnt
+            words.append(0xED2D0A00 | (bd << 22) | (vd << 12) | (sz << 8) | imm8)  # vpush
+            first2 = rng.randrange(nregs - cnt + 1)
+            vd2, bd2 = (first2, 0) if sz else (first2 >> 1, first2 & 1)
+            words.append(0xECBD0A00 | (bd2 << 22) | (vd2 << 12) | (sz << 8) | imm8)  # vpop
+    words.append(0xE12FFF1E)  # bx lr
+    lit_base = len(words)
+    for idx, slot in literals:
+        pc8 = idx * 4 + 8
+        off = (lit_base + slot) * 4 - pc8
+        words[idx] |= off // 4
+    for _ in range(5):
+        words.append(rand_f32(rng))
+    return b"".join(struct.pack("<I", w) for w in words)
+
+
 def main():
     repo = Path(__file__).resolve().parents[1]
     runner = repo / "target" / "debug" / "arm_ref_runner.exe"
@@ -178,6 +370,10 @@ def main():
         print("Build arm_ref_runner first: cargo build -p eonrs-diff --bin arm_ref_runner")
         sys.exit(1)
 
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--parts", default="arm,vfp")
+    parts = set(ap.parse_args().parts.split(","))
+
     orig_dir = Path(os.environ.get("ORAS_ORIG_DIR", r"e:\Projects\oras-decomp\orig\as-v1.4"))
     proc = subprocess.Popen(
         [str(runner)],
@@ -186,7 +382,7 @@ def main():
         text=True,
     )
 
-    def run_ref(entry_addr, code, regs, flags, mem_bytes):
+    def run_ref(entry_addr, code, regs, flags, mem_bytes, vfp=None, fpscr=0):
         req = {
             "entry_addr": entry_addr,
             "code_hex": code.hex(),
@@ -195,9 +391,17 @@ def main():
             "mem_base": RAM_BASE,
             "mem_hex": mem_bytes.hex(),
         }
+        if vfp is not None:
+            req["vfp"] = vfp
+            req["fpscr"] = fpscr
         proc.stdin.write(json.dumps(req) + "\n")
         proc.stdin.flush()
         resp = json.loads(proc.stdout.readline())
+        if vfp is not None:
+            if not resp["ok"]:
+                return None
+            return (resp["r"], (resp["n"], resp["z"], resp["c"], resp["v"]), bytes.fromhex(resp["mem_hex"]),
+                    resp["vfp"], resp["fpscr"])
         assert resp["ok"], f"arm_ref error: {resp['error']}"
         return resp["r"], (resp["n"], resp["z"], resp["c"], resp["v"]), bytes.fromhex(resp["mem_hex"])
 
@@ -207,7 +411,7 @@ def main():
     cro_cache = {}
     fn_agreed = 0
     fn_mismatches = []
-    for mod, addr, sz, sym, kind in MATCHED_20:
+    for mod, addr, sz, sym, kind in (MATCHED_20 if "arm" in parts else []):
         if mod not in cro_cache:
             cro_cache[mod] = (orig_dir / "romfs" / f"{mod}.cro").read_bytes()
         code = cro_cache[mod][addr:addr + sz]
@@ -236,7 +440,7 @@ def main():
     # Part 2: 200 random ARMv6K instruction sequences
     seq_agreed = 0
     seq_mismatches = []
-    for s_idx in range(200):
+    for s_idx in range(200 if "arm" in parts else 0):
         code = gen_random_arm_seq(rng, length=rng.randint(6, 12))
         entry = 0x00100000
         regs = [rng.getrandbits(32) for _ in range(9)] + [OBJ_ADDR, 0, 0, 0, SP_ADDR, RETURN_SENTINEL]
@@ -249,17 +453,54 @@ def main():
         else:
             seq_agreed += 1
 
+    # Part 3: 200 random VFPv2 sequences (separate RNG so parts stay reproducible independently)
+    vrng = random.Random(0x5EED_0006)
+    vfp_agreed = 0
+    vfp_mismatches = []
+    for s_idx in range(200 if "vfp" in parts else 0):
+        code = gen_random_vfp_seq(vrng, length=vrng.randint(8, 16))
+        entry = 0x00100000
+        regs = ([vrng.getrandbits(32) for _ in range(9)] + [OBJ_ADDR, OBJ_ADDR + 0x400, 0, 0, SP_ADDR,
+                                                             RETURN_SENTINEL])
+        flags = tuple(bool(vrng.getrandbits(1)) for _ in range(4))
+        mem = vrng.randbytes(RAM_SIZE)
+        vfp = rand_vfp_bank(vrng)
+        # Random RMode (23:22), FZ (24), DN (25), NZCV and cumulative flags; LEN/STRIDE stay zero.
+        fpscr = (vrng.getrandbits(32) & 0xF3C0009F) if vrng.random() < 0.8 else 0
+        ref = run_ref(entry, code, regs, flags, mem, vfp, fpscr)
+        uc = run_unicorn(entry, code, regs, flags, mem, vfp, fpscr)
+        if ref is not None and tuple(ref) == tuple(uc):
+            vfp_agreed += 1
+            continue
+        detail = {"idx": s_idx, "code": code.hex(), "fpscr_in": hex(fpscr)}
+        if ref is None:
+            detail["arm_ref_error"] = True
+        else:
+            names = ["r", "flags", "mem", "vfp", "fpscr"]
+            detail["differs"] = [n for n, a, b in zip(names, ref, uc) if a != b]
+            detail["vfp_diff"] = [(i, hex(a), hex(b)) for i, (a, b) in enumerate(zip(ref[3], uc[3])) if a != b][:4]
+            detail["fpscr"] = (hex(ref[4]), hex(uc[4]))
+        vfp_mismatches.append(detail)
+
     proc.stdin.close()
     proc.wait()
 
-    print(f"=== Step 5(a): arm_ref vs Unicorn 2.1.4 (ARM1176) ===")
-    print(f"  20 matched leaf functions (10 trials each): {fn_agreed} / {len(MATCHED_20)} agreed")
-    print(f"  200 random ARMv6K instruction sequences   : {seq_agreed} / 200 agreed")
-    if fn_mismatches:
-        print("  Function mismatches:", fn_mismatches[:5])
-    if seq_mismatches:
-        print("  Sequence mismatches (first 5):", seq_mismatches[:5])
-    sys.exit(0 if fn_agreed == len(MATCHED_20) and seq_agreed == 200 else 1)
+    print(f"=== arm_ref vs Unicorn 2.1.4 (ARM1176) ===")
+    ok = True
+    if "arm" in parts:
+        print(f"  20 matched leaf functions (10 trials each): {fn_agreed} / {len(MATCHED_20)} agreed")
+        print(f"  200 random ARMv6K instruction sequences   : {seq_agreed} / 200 agreed")
+        if fn_mismatches:
+            print("  Function mismatches:", fn_mismatches[:5])
+        if seq_mismatches:
+            print("  Sequence mismatches (first 5):", seq_mismatches[:5])
+        ok &= fn_agreed == len(MATCHED_20) and seq_agreed == 200
+    if "vfp" in parts:
+        print(f"  200 random VFPv2 sequences (bit-exact d0-d15 + FPSCR): {vfp_agreed} / 200 agreed")
+        for m in vfp_mismatches[:8]:
+            print("   ", m)
+        ok &= vfp_agreed == 200
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

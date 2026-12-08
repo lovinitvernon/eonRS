@@ -1,6 +1,8 @@
 //! Runtime primitives shared by lifted ARMv6K Rust code and `oras-decomp` overrides
 //! (following `docs/translator.md`).
 
+pub mod vfp;
+
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
@@ -21,7 +23,7 @@ impl<T> GuestPtr<T> {
     }
 }
 
-/// ARMv6K CPU register file and unpacked CPSR flags (ARM-only subset for Step 4).
+/// ARMv6K CPU register file, unpacked CPSR flags, and the VFPv2 register bank.
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuState {
@@ -35,6 +37,12 @@ pub struct CpuState {
     pub thumb: bool,
     pub tpidruro: u32,
     pub exclusive_addr: Option<u32>,
+    /// VFPv2 single-precision view `s0..s31`; `d[n]` is `s[2n+1]:s[2n]` (`d0..d15`).
+    /// The game uses the hard-float AAPCS variant: float/double arguments and results
+    /// travel in `s0..s15` / `d0..d7`, and `s16..s31` (`d8..d15`) are callee-saved.
+    pub vfp: [u32; 32],
+    /// FPSCR including its own NZCV (bits 31:28), copied to CPSR by `VMRS APSR_nzcv, FPSCR`.
+    pub fpscr: u32,
 }
 
 impl Default for CpuState {
@@ -49,11 +57,40 @@ impl Default for CpuState {
             thumb: false,
             tpidruro: 0,
             exclusive_addr: None,
+            vfp: [0; 32],
+            fpscr: 0,
         }
     }
 }
 
 impl CpuState {
+    /// Read double-precision register `d[i]` (`i < 16`).
+    #[inline]
+    pub fn d(&self, i: usize) -> u64 {
+        u64::from(self.vfp[2 * i]) | (u64::from(self.vfp[2 * i + 1]) << 32)
+    }
+
+    /// Write double-precision register `d[i]` (`i < 16`).
+    #[inline]
+    pub fn set_d(&mut self, i: usize, val: u64) {
+        self.vfp[2 * i] = val as u32;
+        self.vfp[2 * i + 1] = (val >> 32) as u32;
+    }
+
+    /// `VMRS APSR_nzcv, FPSCR`.
+    #[inline]
+    pub fn fpscr_to_apsr(&mut self) {
+        self.n = self.fpscr & (1 << 31) != 0;
+        self.z = self.fpscr & (1 << 30) != 0;
+        self.c = self.fpscr & (1 << 29) != 0;
+        self.v = self.fpscr & (1 << 28) != 0;
+    }
+
+    /// Store a VFP compare result nibble into FPSCR.NZCV.
+    #[inline]
+    pub fn set_fpscr_nzcv(&mut self, nzcv: u32) {
+        self.fpscr = (self.fpscr & 0x0FFF_FFFF) | (nzcv << 28);
+    }
     /// Evaluate a 4-bit ARM condition code (`0x0..=0xE`).
     #[inline]
     pub fn cond(&self, cond: u8) -> bool {

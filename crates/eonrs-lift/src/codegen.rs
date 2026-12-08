@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 use eonrs_atlas::JumpTable;
 
 use crate::arm_decode::{
-    decode_arm, AddrOffset, ArmInsn, DataOp, HalfOffset, ShiftedOperand,
+    decode_arm, AddrOffset, ArmInsn, DataOp, HalfOffset, ShiftedOperand, VfpArith, VfpInsn,
+    VfpUnary,
 };
 use crate::{LiftError, Result};
 
@@ -104,6 +105,24 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
             if let Some(val) = read_word(lit_addr) {
                 lit_pool_values.insert(lit_addr, val);
                 data_addrs.insert(lit_addr);
+            }
+        }
+
+        // PC-relative VLDR literals (single = one word, double = two words).
+        if let ArmInsn::Vfp {
+            op: VfpInsn::LoadStore { load: true, double, add, rn: 15, imm, .. },
+            ..
+        } = insn
+        {
+            let base = (pc.wrapping_add(8)) & !3;
+            let lit_addr = if add { base.wrapping_add(imm) } else { base.wrapping_sub(imm) };
+            let words = if double { 2 } else { 1 };
+            for i in 0..words {
+                let a = lit_addr.wrapping_add(4 * i);
+                if let Some(val) = read_word(a) {
+                    lit_pool_values.insert(a, val);
+                    data_addrs.insert(a);
+                }
             }
         }
 
@@ -750,10 +769,219 @@ fn emit_insn(
             Ok(false)
         }
 
+        ArmInsn::BlxImm { target } => {
+            writeln!(out, "{indent}cpu.r[14] = 0x{:08X};", pc_addr.wrapping_add(4)).unwrap();
+            writeln!(out, "{indent}cpu.thumb = true;").unwrap();
+            writeln!(out, "{indent}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
+            Ok(false)
+        }
+
+        ArmInsn::Vfp { cond, op } => {
+            let ind = wrap_cond(out, cond);
+            emit_vfp(out, &ind, pc_addr, op, lit_pool);
+            close_cond(out, cond);
+            Ok(false)
+        }
+
         ArmInsn::Unknown(w) => Err(LiftError::UnsupportedInstruction {
             module: module.to_string(),
             addr: pc_addr,
             word: w,
         }),
+    }
+}
+
+/// Read/write expressions for a VFP operand register of the given precision.
+fn vreg_get(double: bool, i: u8) -> String {
+    if double {
+        format!("cpu.d({i})")
+    } else {
+        format!("cpu.vfp[{i}]")
+    }
+}
+
+fn vreg_set(double: bool, i: u8, val: &str) -> String {
+    if double {
+        format!("cpu.set_d({i}, {val});")
+    } else {
+        format!("cpu.vfp[{i}] = {val};")
+    }
+}
+
+/// Emit one VFPv2 instruction (scalar only; FPSCR.LEN/STRIDE are assumed zero).
+fn emit_vfp(out: &mut String, ind: &str, pc_addr: u32, op: VfpInsn, lit_pool: &BTreeMap<u32, u32>) {
+    const V: &str = "eonrs_runtime::vfp";
+    let base_expr = |rn: u8| -> String {
+        if rn == 15 {
+            format!("0x{:08X}u32", pc_addr.wrapping_add(8) & !3)
+        } else {
+            format!("cpu.r[{rn}]")
+        }
+    };
+    match op {
+        VfpInsn::LoadStore { load, double, add, rn, vd, imm } => {
+            if load && rn == 15 {
+                let base = pc_addr.wrapping_add(8) & !3;
+                let a = if add { base.wrapping_add(imm) } else { base.wrapping_sub(imm) };
+                let lo = lit_pool.get(&a).copied();
+                let hi = lit_pool.get(&a.wrapping_add(4)).copied();
+                match (double, lo, hi) {
+                    (false, Some(v), _) => {
+                        writeln!(out, "{ind}cpu.vfp[{vd}] = 0x{v:08X}; // literal pool @ 0x{a:08X}").unwrap();
+                        return;
+                    }
+                    (true, Some(l), Some(h)) => {
+                        writeln!(out, "{ind}cpu.set_d({vd}, 0x{h:08X}_{l:08X}); // literal pool @ 0x{a:08X}").unwrap();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            let op_fn = if add { "wrapping_add" } else { "wrapping_sub" };
+            writeln!(out, "{ind}let ea = {}.{op_fn}(0x{imm:X});", base_expr(rn)).unwrap();
+            match (load, double) {
+                (true, false) => writeln!(out, "{ind}cpu.vfp[{vd}] = mem.read_u32(ea);").unwrap(),
+                (true, true) => {
+                    writeln!(out, "{ind}cpu.vfp[{}] = mem.read_u32(ea);", 2 * vd).unwrap();
+                    writeln!(out, "{ind}cpu.vfp[{}] = mem.read_u32(ea.wrapping_add(4));", 2 * vd + 1).unwrap();
+                }
+                (false, false) => writeln!(out, "{ind}mem.write_u32(ea, cpu.vfp[{vd}]);").unwrap(),
+                (false, true) => {
+                    writeln!(out, "{ind}mem.write_u32(ea, cpu.vfp[{}]);", 2 * vd).unwrap();
+                    writeln!(out, "{ind}mem.write_u32(ea.wrapping_add(4), cpu.vfp[{}]);", 2 * vd + 1).unwrap();
+                }
+            }
+        }
+        VfpInsn::Block { load, double, inc, writeback, rn, vd, count, words } => {
+            let bytes = u32::from(words) * 4;
+            writeln!(out, "{ind}let base = {};", base_expr(rn)).unwrap();
+            if inc {
+                writeln!(out, "{ind}let mut ea = base;").unwrap();
+            } else {
+                writeln!(out, "{ind}let mut ea = base.wrapping_sub(0x{bytes:X});").unwrap();
+            }
+            let (first, n) = if double {
+                (2 * u32::from(vd), 2 * u32::from(count))
+            } else {
+                (u32::from(vd), u32::from(count))
+            };
+            for s in first..first + n {
+                if load {
+                    writeln!(out, "{ind}cpu.vfp[{s}] = mem.read_u32(ea); ea = ea.wrapping_add(4);").unwrap();
+                } else {
+                    writeln!(out, "{ind}mem.write_u32(ea, cpu.vfp[{s}]); ea = ea.wrapping_add(4);").unwrap();
+                }
+            }
+            if writeback {
+                let wb = if inc { "wrapping_add" } else { "wrapping_sub" };
+                writeln!(out, "{ind}cpu.r[{rn}] = base.{wb}(0x{bytes:X});").unwrap();
+            }
+        }
+        VfpInsn::Arith { op, double, d, n, m } => {
+            let w = if double { "64" } else { "32" };
+            writeln!(out, "{ind}{{").unwrap();
+            writeln!(out, "{ind}    let vn = {}; let vm = {}; let vd = {};", vreg_get(double, n), vreg_get(double, m), vreg_get(double, d)).unwrap();
+            let f = "&mut cpu.fpscr";
+            let expr = match op {
+                VfpArith::Add => format!("{V}::add{w}(vn, vm, {f})"),
+                VfpArith::Sub => format!("{V}::sub{w}(vn, vm, {f})"),
+                VfpArith::Mul => format!("{V}::mul{w}(vn, vm, {f})"),
+                VfpArith::Div => format!("{V}::div{w}(vn, vm, {f})"),
+                VfpArith::Nmul => format!("{V}::neg{w}({V}::mul{w}(vn, vm, {f}))"),
+                VfpArith::Mla => format!("{{ let p = {V}::mul{w}(vn, vm, {f}); {V}::add{w}(vd, p, {f}) }}"),
+                VfpArith::Mls => format!("{{ let p = {V}::mul{w}(vn, vm, {f}); {V}::add{w}(vd, {V}::neg{w}(p), {f}) }}"),
+                VfpArith::Nmls => format!("{{ let p = {V}::mul{w}(vn, vm, {f}); {V}::add{w}({V}::neg{w}(vd), p, {f}) }}"),
+                VfpArith::Nmla => format!("{{ let p = {V}::mul{w}(vn, vm, {f}); {V}::add{w}({V}::neg{w}(vd), {V}::neg{w}(p), {f}) }}"),
+            };
+            writeln!(out, "{ind}    let r = {expr};").unwrap();
+            writeln!(out, "{ind}    {}", vreg_set(double, d, "r")).unwrap();
+            writeln!(out, "{ind}}}").unwrap();
+        }
+        VfpInsn::Unary { op, double, d, m } => {
+            let w = if double { "64" } else { "32" };
+            let src = vreg_get(double, m);
+            let expr = match op {
+                VfpUnary::Mov => src,
+                VfpUnary::Abs => format!("{V}::abs{w}({src})"),
+                VfpUnary::Neg => format!("{V}::neg{w}({src})"),
+                VfpUnary::Sqrt => format!("{{ let vm = {src}; {V}::sqrt{w}(vm, &mut cpu.fpscr) }}"),
+            };
+            writeln!(out, "{ind}{{ let r = {expr}; {} }}", vreg_set(double, d, "r")).unwrap();
+        }
+        VfpInsn::Cmp { double, signalling, d, m } => {
+            let w = if double { "64" } else { "32" };
+            let b = m.map_or_else(|| "0".to_string(), |m| vreg_get(double, m));
+            writeln!(
+                out,
+                "{ind}{{ let a = {}; let b = {b}; let nzcv = {V}::cmp{w}(a, b, {signalling}, &mut cpu.fpscr); cpu.set_fpscr_nzcv(nzcv); }}",
+                vreg_get(double, d)
+            )
+            .unwrap();
+        }
+        VfpInsn::CvtFloat { to_double, d, m } => {
+            if to_double {
+                writeln!(out, "{ind}{{ let a = cpu.vfp[{m}]; let r = {V}::f32_to_f64(a, &mut cpu.fpscr); cpu.set_d({d}, r); }}").unwrap();
+            } else {
+                writeln!(out, "{ind}{{ let a = cpu.d({m}); cpu.vfp[{d}] = {V}::f64_to_f32(a, &mut cpu.fpscr); }}").unwrap();
+            }
+        }
+        VfpInsn::CvtFromInt { double, signed, d, m } => {
+            let f = if double { "f64_from_int" } else { "f32_from_int" };
+            writeln!(
+                out,
+                "{ind}{{ let a = cpu.vfp[{m}]; let r = {V}::{f}(a, {signed}, &mut cpu.fpscr); {} }}",
+                vreg_set(double, d, "r")
+            )
+            .unwrap();
+        }
+        VfpInsn::CvtToInt { double, signed, round_zero, d, m } => {
+            let f = if double { "to_int32_from_f64" } else { "to_int32_from_f32" };
+            writeln!(
+                out,
+                "{ind}{{ let a = {}; cpu.vfp[{d}] = {V}::{f}(a, {signed}, {round_zero}, &mut cpu.fpscr); }}",
+                vreg_get(double, m)
+            )
+            .unwrap();
+        }
+        VfpInsn::CoreSingle { to_core, rt, sn } => {
+            if to_core {
+                writeln!(out, "{ind}cpu.r[{rt}] = cpu.vfp[{sn}];").unwrap();
+            } else {
+                writeln!(out, "{ind}cpu.vfp[{sn}] = cpu.r[{rt}];").unwrap();
+            }
+        }
+        VfpInsn::CorePairSingles { to_core, rt, rt2, sm } => {
+            if to_core {
+                writeln!(out, "{ind}{{ let (a, b) = (cpu.vfp[{sm}], cpu.vfp[{}]); cpu.r[{rt}] = a; cpu.r[{rt2}] = b; }}", sm + 1).unwrap();
+            } else {
+                writeln!(out, "{ind}{{ let (a, b) = (cpu.r[{rt}], cpu.r[{rt2}]); cpu.vfp[{sm}] = a; cpu.vfp[{}] = b; }}", sm + 1).unwrap();
+            }
+        }
+        VfpInsn::CorePairDouble { to_core, rt, rt2, dm } => {
+            let (lo, hi) = (2 * dm, 2 * dm + 1);
+            if to_core {
+                writeln!(out, "{ind}{{ let (a, b) = (cpu.vfp[{lo}], cpu.vfp[{hi}]); cpu.r[{rt}] = a; cpu.r[{rt2}] = b; }}").unwrap();
+            } else {
+                writeln!(out, "{ind}{{ let (a, b) = (cpu.r[{rt}], cpu.r[{rt2}]); cpu.vfp[{lo}] = a; cpu.vfp[{hi}] = b; }}").unwrap();
+            }
+        }
+        VfpInsn::CoreScalar { to_core, rt, dn, high } => {
+            let s = 2 * dn + u8::from(high);
+            if to_core {
+                writeln!(out, "{ind}cpu.r[{rt}] = cpu.vfp[{s}];").unwrap();
+            } else {
+                writeln!(out, "{ind}cpu.vfp[{s}] = cpu.r[{rt}];").unwrap();
+            }
+        }
+        VfpInsn::Vmrs { rt } => {
+            if rt == 15 {
+                writeln!(out, "{ind}cpu.fpscr_to_apsr();").unwrap();
+            } else {
+                writeln!(out, "{ind}cpu.r[{rt}] = cpu.fpscr;").unwrap();
+            }
+        }
+        VfpInsn::Vmsr { rt } => {
+            writeln!(out, "{ind}cpu.fpscr = cpu.r[{rt}] & {V}::FPSCR_WRITE_MASK;").unwrap();
+        }
     }
 }

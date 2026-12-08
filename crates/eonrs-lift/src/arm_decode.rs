@@ -140,13 +140,246 @@ pub enum ArmInsn {
         cond: u8,
         imm: u32,
     },
+    /// `BLX <imm>` (ARM -> Thumb call; unconditional space `1111 101H`).
+    BlxImm {
+        target: u32,
+    },
+    Vfp {
+        cond: u8,
+        op: VfpInsn,
+    },
     Unknown(u32),
+}
+
+/// VFP three-operand arithmetic (`VMLA` family uses two roundings, matching VFP11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VfpArith {
+    Mla,
+    Mls,
+    Nmla,
+    Nmls,
+    Mul,
+    Nmul,
+    Add,
+    Sub,
+    Div,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VfpUnary {
+    Mov,
+    Abs,
+    Neg,
+    Sqrt,
+}
+
+/// Decoded VFPv2 instruction. Register fields are indices into `s0..s31` when the
+/// operand is single precision and into `d0..d15` when it is double precision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VfpInsn {
+    /// `VLDR` / `VSTR` (`imm` already scaled by 4).
+    LoadStore { load: bool, double: bool, add: bool, rn: u8, vd: u8, imm: u32 },
+    /// `VLDM` / `VSTM` / `VPUSH` / `VPOP` (incl. `FLDMX`/`FSTMX`); `words` = imm8.
+    Block { load: bool, double: bool, inc: bool, writeback: bool, rn: u8, vd: u8, count: u8, words: u8 },
+    Arith { op: VfpArith, double: bool, d: u8, n: u8, m: u8 },
+    Unary { op: VfpUnary, double: bool, d: u8, m: u8 },
+    /// `VCMP{E}`; `m == None` compares with `+0.0`.
+    Cmp { double: bool, signalling: bool, d: u8, m: Option<u8> },
+    /// `VCVT.F64.F32` (`to_double`) or `VCVT.F32.F64`.
+    CvtFloat { to_double: bool, d: u8, m: u8 },
+    /// `VCVT.F32/F64.S32/U32 <d>, Sm`.
+    CvtFromInt { double: bool, signed: bool, d: u8, m: u8 },
+    /// `VCVT{R}.S32/U32.F32/F64 Sd, <m>`.
+    CvtToInt { double: bool, signed: bool, round_zero: bool, d: u8, m: u8 },
+    /// `VMOV Rt, Sn` / `VMOV Sn, Rt`.
+    CoreSingle { to_core: bool, rt: u8, sn: u8 },
+    /// `VMOV Rt, Rt2, Sm, Sm1` / reverse.
+    CorePairSingles { to_core: bool, rt: u8, rt2: u8, sm: u8 },
+    /// `VMOV Rt, Rt2, Dm` / reverse (`Rt` = low word).
+    CorePairDouble { to_core: bool, rt: u8, rt2: u8, dm: u8 },
+    /// `VMOV Rt, Dn[x]` / `VMOV Dn[x], Rt`.
+    CoreScalar { to_core: bool, rt: u8, dn: u8, high: bool },
+    /// `VMRS Rt, FPSCR`; `rt == 15` is `VMRS APSR_nzcv, FPSCR`.
+    Vmrs { rt: u8 },
+    /// `VMSR FPSCR, Rt`.
+    Vmsr { rt: u8 },
+}
+
+/// Decode the VFPv2 coprocessor-10/11 space; `None` for anything else (incl. VFPv3).
+fn decode_vfp(w: u32) -> Option<VfpInsn> {
+    if (w >> 9) & 7 != 0b101 {
+        return None;
+    }
+    let double = (w >> 8) & 1 == 1;
+    let bit = |n: u32| ((w >> n) & 1) as u8;
+    let vd4 = ((w >> 12) & 0xF) as u8;
+    let vn4 = ((w >> 16) & 0xF) as u8;
+    let vm4 = (w & 0xF) as u8;
+    let (d_bit, n_bit, m_bit) = (bit(22), bit(7), bit(5));
+    let sreg = |v: u8, b: u8| (v << 1) | b;
+    // VFPv2 has only d0..d15, so the extra register bit must be zero for doubles.
+    let dreg = |v: u8, b: u8| if b == 0 { Some(v) } else { None };
+    let reg = |dbl: bool, v: u8, b: u8| if dbl { dreg(v, b) } else { Some(sreg(v, b)) };
+    let rt = ((w >> 12) & 0xF) as u8;
+
+    match (w >> 25) & 7 {
+        0b110 => {
+            let (p, u, wb, l) = (bit(24) == 1, bit(23) == 1, bit(21) == 1, bit(20) == 1);
+            let rn = vn4;
+            if !p && !u && !wb {
+                if d_bit == 0 || (w >> 6) & 3 != 0 || bit(4) != 1 {
+                    return None;
+                }
+                let rt2 = vn4;
+                if rt == 15 || rt2 == 15 || (l && rt == rt2) {
+                    return None;
+                }
+                return if double {
+                    Some(VfpInsn::CorePairDouble { to_core: l, rt, rt2, dm: dreg(vm4, m_bit)? })
+                } else {
+                    let sm = sreg(vm4, m_bit);
+                    if sm == 31 {
+                        return None;
+                    }
+                    Some(VfpInsn::CorePairSingles { to_core: l, rt, rt2, sm })
+                };
+            }
+            let vd = reg(double, vd4, d_bit)?;
+            let imm8 = (w & 0xFF) as u8;
+            if p && !wb {
+                return Some(VfpInsn::LoadStore { load: l, double, add: u, rn, vd, imm: u32::from(imm8) * 4 });
+            }
+            if (p && u) || (!p && !u) {
+                return None;
+            }
+            let count = if double { imm8 / 2 } else { imm8 };
+            let limit = if double { 16 } else { 32 };
+            if count == 0 || u32::from(vd) + u32::from(count) > limit || (rn == 15 && wb) {
+                return None;
+            }
+            Some(VfpInsn::Block { load: l, double, inc: u, writeback: wb, rn, vd, count, words: imm8 })
+        }
+        0b111 if (w >> 24) & 1 == 0 => {
+            if bit(4) == 1 {
+                let l = bit(20) == 1;
+                let opc1 = (w >> 21) & 7;
+                if !double {
+                    if opc1 == 0 && (w >> 5) & 3 == 0 && vm4 == 0 {
+                        if rt == 15 {
+                            return None;
+                        }
+                        return Some(VfpInsn::CoreSingle { to_core: l, rt, sn: sreg(vn4, n_bit) });
+                    }
+                    if opc1 == 7 && (w & 0xFF) == 0x10 && vn4 == 1 {
+                        return Some(if l { VfpInsn::Vmrs { rt } } else {
+                            if rt == 15 {
+                                return None;
+                            }
+                            VfpInsn::Vmsr { rt }
+                        });
+                    }
+                    return None;
+                }
+                if opc1 & 0b110 == 0 && (w >> 5) & 3 == 0 && vm4 == 0 && rt != 15 {
+                    return Some(VfpInsn::CoreScalar { to_core: l, rt, dn: dreg(vn4, n_bit)?, high: opc1 & 1 == 1 });
+                }
+                return None;
+            }
+            let opc1 = (bit(23) << 2) | (bit(21) << 1) | bit(20);
+            let op = bit(6) == 1;
+            if opc1 != 0b111 {
+                let arith = match (opc1, op) {
+                    (0b000, false) => VfpArith::Mla,
+                    (0b000, true) => VfpArith::Mls,
+                    (0b001, false) => VfpArith::Nmls,
+                    (0b001, true) => VfpArith::Nmla,
+                    (0b010, false) => VfpArith::Mul,
+                    (0b010, true) => VfpArith::Nmul,
+                    (0b011, false) => VfpArith::Add,
+                    (0b011, true) => VfpArith::Sub,
+                    (0b100, false) => VfpArith::Div,
+                    _ => return None,
+                };
+                return Some(VfpInsn::Arith {
+                    op: arith,
+                    double,
+                    d: reg(double, vd4, d_bit)?,
+                    n: reg(double, vn4, n_bit)?,
+                    m: reg(double, vm4, m_bit)?,
+                });
+            }
+            // "Other" VFP data-processing: bit 6 clear is VMOV immediate (VFPv3 only).
+            if !op {
+                return None;
+            }
+            let top = bit(7) == 1;
+            match vn4 {
+                0b0000 | 0b0001 => {
+                    let un = match (vn4, top) {
+                        (0, false) => VfpUnary::Mov,
+                        (0, true) => VfpUnary::Abs,
+                        (_, false) => VfpUnary::Neg,
+                        (_, true) => VfpUnary::Sqrt,
+                    };
+                    Some(VfpInsn::Unary { op: un, double, d: reg(double, vd4, d_bit)?, m: reg(double, vm4, m_bit)? })
+                }
+                0b0100 => Some(VfpInsn::Cmp {
+                    double,
+                    signalling: top,
+                    d: reg(double, vd4, d_bit)?,
+                    m: Some(reg(double, vm4, m_bit)?),
+                }),
+                0b0101 if vm4 == 0 && m_bit == 0 => Some(VfpInsn::Cmp {
+                    double,
+                    signalling: top,
+                    d: reg(double, vd4, d_bit)?,
+                    m: None,
+                }),
+                0b0111 if top => Some(if double {
+                    VfpInsn::CvtFloat { to_double: false, d: sreg(vd4, d_bit), m: dreg(vm4, m_bit)? }
+                } else {
+                    VfpInsn::CvtFloat { to_double: true, d: dreg(vd4, d_bit)?, m: sreg(vm4, m_bit) }
+                }),
+                0b1000 => Some(VfpInsn::CvtFromInt {
+                    double,
+                    signed: top,
+                    d: reg(double, vd4, d_bit)?,
+                    m: sreg(vm4, m_bit),
+                }),
+                0b1100 | 0b1101 => Some(VfpInsn::CvtToInt {
+                    double,
+                    signed: vn4 & 1 == 1,
+                    round_zero: top,
+                    d: sreg(vd4, d_bit),
+                    m: reg(double, vm4, m_bit)?,
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Decode one 32-bit ARMv6K instruction at `pc_addr`.
 pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
     let cond = (w >> 28) as u8;
     if cond == 0xF {
+        // BLX <imm>: 1111 101H imm24 (switches to Thumb; H supplies bit 1 of the target).
+        if (w >> 25) & 7 == 0b101 {
+            let imm24 = w & 0x00FF_FFFF;
+            let signed = ((imm24 << 8) as i32) >> 6;
+            let h = ((w >> 24) & 1) << 1;
+            let target = pc_addr.wrapping_add(8).wrapping_add(signed as u32).wrapping_add(h);
+            return ArmInsn::BlxImm { target };
+        }
+        return ArmInsn::Unknown(w);
+    }
+
+    if let Some(op) = decode_vfp(w) {
+        return ArmInsn::Vfp { cond, op };
+    }
+    if (w >> 26) & 3 == 0b11 && (w >> 24) & 0xF != 0xF {
+        // Any other coprocessor instruction (incl. MRC p15 and unsupported VFP forms).
         return ArmInsn::Unknown(w);
     }
 

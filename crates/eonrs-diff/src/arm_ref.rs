@@ -61,6 +61,16 @@ where
 
         let cond = ((w >> 28) & 0xF) as u8;
         if cond == 0xF {
+            // BLX <imm>: 1111 101H imm24 -> call Thumb code at pc+8+(imm24<<2)+(H<<1).
+            if (w >> 25) & 7 == 0b101 {
+                let off = (((w & 0x00FF_FFFF) << 8) as i32 >> 6) as u32 | (((w >> 24) & 1) << 1);
+                let target = pc_plus_8.wrapping_add(off);
+                cpu.r[14] = next_pc;
+                cpu.thumb = true;
+                on_external_call(target, cpu, mem);
+                cpu.r[15] = next_pc;
+                continue;
+            }
             return Err(format!("unconditional-space opcode 0x{w:08X} at 0x{pc:08X}"));
         }
         if !eval_cond(cond, cpu) {
@@ -101,6 +111,12 @@ where
 
         let op27_25 = (w >> 25) & 7;
 
+        // VFPv2 (coprocessor 10/11): independent decode/execute in `exec_vfp`.
+        if (op27_25 == 0b110 || (op27_25 == 0b111 && (w >> 24) & 1 == 0)) && (w >> 9) & 7 == 0b101 {
+            exec_vfp(w, pc, cpu, mem, &read_code_u32)?;
+            cpu.r[15] = next_pc;
+            continue;
+        }
         // B / BL: cond 101 L imm24
         if op27_25 == 0b101 {
             let link = ((w >> 24) & 1) != 0;
@@ -536,4 +552,271 @@ fn shift_reg(val: u32, stype: u8, rs: u32, c_in: bool) -> (u32, bool) {
             else { let r = val.rotate_right(rot); (r, (r >> 31) != 0) }
         }
     }
+}
+
+/// Read a VFP register as a raw bit pattern: `sz == 1` selects `d[idx]`, else `s[idx]`.
+fn vget(cpu: &CpuState, sz: u32, idx: u32) -> u64 {
+    if sz == 1 {
+        let i = (idx * 2) as usize;
+        (cpu.vfp[i] as u64) | ((cpu.vfp[i + 1] as u64) << 32)
+    } else {
+        cpu.vfp[idx as usize] as u64
+    }
+}
+
+fn vset(cpu: &mut CpuState, sz: u32, idx: u32, val: u64) {
+    if sz == 1 {
+        let i = (idx * 2) as usize;
+        cpu.vfp[i] = val as u32;
+        cpu.vfp[i + 1] = (val >> 32) as u32;
+    } else {
+        cpu.vfp[idx as usize] = val as u32;
+    }
+}
+
+/// Execute one VFPv2 instruction (ARM encoding, condition already passed).
+/// Register numbering per ARM ARM: single = `Vx:X`, double = `X:Vx` (X must be 0 on VFPv2).
+fn exec_vfp<R>(w: u32, pc: u32, cpu: &mut CpuState, mem: &mut GuestMemory, read_code: &R) -> Result<(), String>
+where
+    R: Fn(u32) -> Option<u32>,
+{
+    use eonrs_runtime::vfp as fp;
+    let undef = || Err(format!("unsupported VFP opcode 0x{w:08X} at 0x{pc:08X}"));
+    let sz = (w >> 8) & 1;
+    let field = |hi: u32, lo: u32| (w >> lo) & ((1 << (hi - lo + 1)) - 1);
+    let (vd, vn, vm) = (field(15, 12), field(19, 16), field(3, 0));
+    let (bd, bn, bm) = (field(22, 22), field(7, 7), field(5, 5));
+    let reg_num = |is_double: u32, v: u32, x: u32| -> Option<u32> {
+        if is_double == 1 {
+            if x != 0 { None } else { Some(v) }
+        } else {
+            Some(v * 2 + x)
+        }
+    };
+
+    let op27_24 = field(27, 24);
+    if op27_24 == 0b1100 || op27_24 == 0b1101 {
+        let (p, u, wbit, l) = (field(24, 24), field(23, 23), field(21, 21), field(20, 20));
+        let rn = field(19, 16) as usize;
+        if field(24, 21) == 0b0010 {
+            // VMOV between two core registers and two singles / one double (MCRR/MRRC 10/11).
+            if field(7, 4) & 0b1101 != 0b0001 {
+                return undef();
+            }
+            let (rt, rt2) = (vd as usize, vn as usize);
+            if rt == 15 || rt2 == 15 || (l == 1 && rt == rt2) {
+                return undef();
+            }
+            let first = if sz == 1 {
+                if bm != 0 { return undef(); }
+                vm * 2
+            } else {
+                let s = vm * 2 + bm;
+                if s == 31 { return undef(); }
+                s
+            };
+            if l == 1 {
+                cpu.r[rt] = cpu.vfp[first as usize];
+                cpu.r[rt2] = cpu.vfp[first as usize + 1];
+            } else {
+                cpu.vfp[first as usize] = cpu.r[rt];
+                cpu.vfp[first as usize + 1] = cpu.r[rt2];
+            }
+            return Ok(());
+        }
+        let Some(first) = reg_num(sz, vd, bd) else { return undef(); };
+        let imm8 = field(7, 0);
+        let base = if rn == 15 { pc.wrapping_add(8) & !3 } else { cpu.r[rn] };
+        let load_word = |mem: &mut GuestMemory, a: u32| read_code(a).unwrap_or_else(|| mem.read_u32(a));
+        if p == 1 && wbit == 0 {
+            // VLDR / VSTR
+            let ea = if u == 1 { base.wrapping_add(imm8 << 2) } else { base.wrapping_sub(imm8 << 2) };
+            let words = sz + 1;
+            for k in 0..words {
+                let slot = (if sz == 1 { first * 2 } else { first } + k) as usize;
+                let a = ea.wrapping_add(4 * k);
+                if l == 1 {
+                    cpu.vfp[slot] = load_word(mem, a);
+                } else {
+                    mem.write_u32(a, cpu.vfp[slot]);
+                }
+            }
+            return Ok(());
+        }
+        // VLDM / VSTM: IA (P=0,U=1) or DB with writeback (P=1,U=0,W=1).
+        let ia = p == 0 && u == 1;
+        let db = p == 1 && u == 0 && wbit == 1;
+        if !(ia || db) {
+            return undef();
+        }
+        let nregs = if sz == 1 { imm8 / 2 } else { imm8 };
+        let bank = if sz == 1 { 16 } else { 32 };
+        if nregs == 0 || first + nregs > bank || (rn == 15 && wbit == 1) {
+            return undef();
+        }
+        let span = imm8 * 4;
+        let mut addr = if ia { base } else { base.wrapping_sub(span) };
+        let (slot0, nslots) = if sz == 1 { (first * 2, nregs * 2) } else { (first, nregs) };
+        for slot in slot0..slot0 + nslots {
+            if l == 1 {
+                cpu.vfp[slot as usize] = load_word(mem, addr);
+            } else {
+                mem.write_u32(addr, cpu.vfp[slot as usize]);
+            }
+            addr = addr.wrapping_add(4);
+        }
+        if wbit == 1 {
+            cpu.r[rn] = if ia { base.wrapping_add(span) } else { base.wrapping_sub(span) };
+        }
+        return Ok(());
+    }
+
+    if op27_24 != 0b1110 {
+        return undef();
+    }
+
+    if field(4, 4) == 1 {
+        // Core <-> extension register transfers (MCR/MRC cp10/cp11).
+        let rt = vd as usize;
+        let l = field(20, 20) == 1;
+        let opc1 = field(23, 21);
+        if field(6, 5) != 0 || vm != 0 {
+            return undef();
+        }
+        if sz == 0 && opc1 == 0 {
+            if rt == 15 { return undef(); }
+            let s = (vn * 2 + bn) as usize;
+            if l { cpu.r[rt] = cpu.vfp[s]; } else { cpu.vfp[s] = cpu.r[rt]; }
+            return Ok(());
+        }
+        if sz == 0 && opc1 == 0b111 && vn == 0b0001 && bn == 0 {
+            if l {
+                if rt == 15 {
+                    cpu.n = cpu.fpscr >> 31 & 1 == 1;
+                    cpu.z = cpu.fpscr >> 30 & 1 == 1;
+                    cpu.c = cpu.fpscr >> 29 & 1 == 1;
+                    cpu.v = cpu.fpscr >> 28 & 1 == 1;
+                } else {
+                    cpu.r[rt] = cpu.fpscr;
+                }
+            } else {
+                if rt == 15 { return undef(); }
+                cpu.fpscr = cpu.r[rt] & fp::FPSCR_WRITE_MASK;
+            }
+            return Ok(());
+        }
+        if sz == 1 && opc1 >> 1 == 0 && bn == 0 && rt != 15 {
+            let s = (vn * 2 + (opc1 & 1)) as usize;
+            if l { cpu.r[rt] = cpu.vfp[s]; } else { cpu.vfp[s] = cpu.r[rt]; }
+            return Ok(());
+        }
+        return undef();
+    }
+
+    // Data processing: opc1 = bits 23,21,20; opc3 bit 6.
+    let opc1 = (field(23, 23) << 2) | field(21, 20);
+    let o6 = field(6, 6);
+    if opc1 != 0b111 {
+        let (Some(d), Some(n), Some(m)) = (reg_num(sz, vd, bd), reg_num(sz, vn, bn), reg_num(sz, vm, bm)) else {
+            return undef();
+        };
+        let a = vget(cpu, sz, n);
+        let b = vget(cpu, sz, m);
+        let acc = vget(cpu, sz, d);
+        let neg = |x: u64| x ^ if sz == 1 { 1u64 << 63 } else { 1u64 << 31 };
+        let f = &mut cpu.fpscr;
+        let mul = |f: &mut u32| -> u64 {
+            if sz == 1 { fp::mul64(a, b, f) } else { fp::mul32(a as u32, b as u32, f) as u64 }
+        };
+        let add = |x: u64, y: u64, f: &mut u32| -> u64 {
+            if sz == 1 { fp::add64(x, y, f) } else { fp::add32(x as u32, y as u32, f) as u64 }
+        };
+        let r = match (opc1, o6) {
+            (0b000, 0) => { let p = mul(f); add(acc, p, f) }
+            (0b000, 1) => { let p = mul(f); add(acc, neg(p), f) }
+            (0b001, 0) => { let p = mul(f); add(neg(acc), p, f) }
+            (0b001, 1) => { let p = mul(f); add(neg(acc), neg(p), f) }
+            (0b010, 0) => mul(f),
+            (0b010, 1) => neg(mul(f)),
+            (0b011, 0) => add(a, b, f),
+            (0b011, 1) => if sz == 1 { fp::sub64(a, b, f) } else { fp::sub32(a as u32, b as u32, f) as u64 },
+            (0b100, 0) => if sz == 1 { fp::div64(a, b, f) } else { fp::div32(a as u32, b as u32, f) as u64 },
+            _ => return undef(),
+        };
+        vset(cpu, sz, d, r);
+        return Ok(());
+    }
+    if o6 == 0 {
+        return undef(); // VMOV immediate is VFPv3.
+    }
+    let o7 = field(7, 7);
+    match vn {
+        0b0000 | 0b0001 => {
+            let (Some(d), Some(m)) = (reg_num(sz, vd, bd), reg_num(sz, vm, bm)) else { return undef(); };
+            let x = vget(cpu, sz, m);
+            let sign = if sz == 1 { 1u64 << 63 } else { 1u64 << 31 };
+            let r = match (vn, o7) {
+                (0, 0) => x,
+                (0, _) => x & !sign,
+                (_, 0) => x ^ sign,
+                _ => {
+                    let f = &mut cpu.fpscr;
+                    if sz == 1 { fp::sqrt64(x, f) } else { fp::sqrt32(x as u32, f) as u64 }
+                }
+            };
+            vset(cpu, sz, d, r);
+        }
+        0b0100 | 0b0101 => {
+            let Some(d) = reg_num(sz, vd, bd) else { return undef(); };
+            let b = if vn == 0b0101 {
+                if vm != 0 || bm != 0 { return undef(); }
+                0
+            } else {
+                let Some(m) = reg_num(sz, vm, bm) else { return undef(); };
+                vget(cpu, sz, m)
+            };
+            let a = vget(cpu, sz, d);
+            let e = o7 == 1;
+            let f = &mut cpu.fpscr;
+            let nzcv = if sz == 1 { fp::cmp64(a, b, e, f) } else { fp::cmp32(a as u32, b as u32, e, f) };
+            cpu.fpscr = (cpu.fpscr & 0x0FFF_FFFF) | (nzcv << 28);
+        }
+        0b0111 if o7 == 1 => {
+            if sz == 1 {
+                if bm != 0 { return undef(); }
+                let x = vget(cpu, 1, vm);
+                cpu.vfp[(vd * 2 + bd) as usize] = fp::f64_to_f32(x, &mut cpu.fpscr);
+            } else {
+                if bd != 0 { return undef(); }
+                let x = cpu.vfp[(vm * 2 + bm) as usize];
+                let r = fp::f32_to_f64(x, &mut cpu.fpscr);
+                vset(cpu, 1, vd, r);
+            }
+        }
+        0b1000 => {
+            let Some(d) = reg_num(sz, vd, bd) else { return undef(); };
+            let x = cpu.vfp[(vm * 2 + bm) as usize];
+            let signed = o7 == 1;
+            let r = if sz == 1 {
+                fp::f64_from_int(x, signed, &mut cpu.fpscr)
+            } else {
+                fp::f32_from_int(x, signed, &mut cpu.fpscr) as u64
+            };
+            vset(cpu, sz, d, r);
+        }
+        0b1100 | 0b1101 => {
+            let Some(m) = reg_num(sz, vm, bm) else { return undef(); };
+            let x = vget(cpu, sz, m);
+            let signed = vn & 1 == 1;
+            let rz = o7 == 1;
+            let r = if sz == 1 {
+                fp::to_int32_from_f64(x, signed, rz, &mut cpu.fpscr)
+            } else {
+                fp::to_int32_from_f32(x as u32, signed, rz, &mut cpu.fpscr)
+            };
+            cpu.vfp[(vd * 2 + bd) as usize] = r;
+        }
+        _ => return undef(),
+    }
+    Ok(())
 }
