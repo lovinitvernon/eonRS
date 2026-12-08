@@ -167,6 +167,10 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
 
         writeln!(out, "    let mut pc: u32 = 0x{entry:08X};").unwrap();
         writeln!(out, "    loop {{").unwrap();
+        writeln!(out, "        if rt.max_blocks != 0 {{").unwrap();
+        writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.timed_out = true; return; }}").unwrap();
+        writeln!(out, "            rt.blocks_executed += 1;").unwrap();
+        writeln!(out, "        }}").unwrap();
         writeln!(out, "        match pc {{").unwrap();
 
         let leader_vec: Vec<u32> = leaders.into_iter().collect();
@@ -319,7 +323,7 @@ fn emit_insn(
                 writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
                 writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", pc_addr.saturating_add(4)).unwrap();
                 writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
-                writeln!(out, "{ind}rt.dispatch.call_vaddr(tgt & !1, cpu, mem, rt);").unwrap();
+                writeln!(out, "{ind}rt.call_vaddr(tgt & !1, cpu, mem);").unwrap();
                 close_cond(out, cond);
                 Ok(false)
             } else {
@@ -328,7 +332,7 @@ fn emit_insn(
                 } else {
                     writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
                     writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
-                    writeln!(out, "{ind}rt.dispatch.call_vaddr(tgt & !1, cpu, mem, rt);").unwrap();
+                    writeln!(out, "{ind}rt.call_vaddr(tgt & !1, cpu, mem);").unwrap();
                     writeln!(out, "{ind}return;").unwrap();
                 }
                 close_cond(out, cond);
@@ -340,7 +344,7 @@ fn emit_insn(
             let ind = wrap_cond(out, cond);
             if link {
                 writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", pc_addr.saturating_add(4)).unwrap();
-                writeln!(out, "{ind}rt.dispatch.call_vaddr(0x{target:08X}, cpu, mem, rt);").unwrap();
+                writeln!(out, "{ind}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
                 close_cond(out, cond);
                 Ok(false)
             } else if target >= fn_start && target < fn_end && in_loop {
@@ -348,7 +352,7 @@ fn emit_insn(
                 close_cond(out, cond);
                 Ok(cond == 0xE)
             } else {
-                writeln!(out, "{ind}rt.dispatch.call_vaddr(0x{target:08X}, cpu, mem, rt);").unwrap();
+                writeln!(out, "{ind}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
                 writeln!(out, "{ind}return;").unwrap();
                 close_cond(out, cond);
                 Ok(cond == 0xE)
@@ -685,7 +689,8 @@ fn emit_insn(
                     if load {
                         if r == 15 {
                             loads_pc = true;
-                            writeln!(out, "{ind}let _popped_pc = mem.read_u32(ea);").unwrap();
+                            writeln!(out, "{ind}let popped_pc = mem.read_u32(ea);").unwrap();
+                            writeln!(out, "{ind}cpu.thumb = (popped_pc & 1) != 0;").unwrap();
                         } else {
                             writeln!(out, "{ind}cpu.r[{r}] = mem.read_u32(ea);").unwrap();
                         }
@@ -722,9 +727,9 @@ fn emit_insn(
             };
             let expr = match (signed, half) {
                 (true, true) => format!("(({src} as u16) as i16) as i32 as u32"),
-                (false, true) => format!("({src} & 0xFFFF)"),
+                (false, true) => format!("{src} & 0xFFFF"),
                 (true, false) => format!("(({src} as u8) as i8) as i32 as u32"),
-                (false, false) => format!("({src} & 0xFF)"),
+                (false, false) => format!("{src} & 0xFF"),
             };
             writeln!(out, "{ind}cpu.r[{rd}] = {expr};").unwrap();
             close_cond(out, cond);

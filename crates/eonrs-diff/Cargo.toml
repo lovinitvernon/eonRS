@@ -7,11 +7,14 @@ description = "Differential test harness comparing lifted ARMv6K Rust against ma
 
 [dependencies]
 eonrs-runtime = { path = "../eonrs-runtime" }
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 eonrs-loader = { path = "../eonrs-loader" }
 
 [build-dependencies]
 cc = "1"
+eonrs-atlas = { path = "../eonrs-atlas" }
 eonrs-lift = { path = "../eonrs-lift" }
 eonrs-loader = { path = "../eonrs-loader" }

@@ -211,7 +211,7 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
         // Check for ARMv6 media instructions (op27_25 == 0b011 && bit 4 == 1)
         if is_reg && ((w >> 4) & 1) == 1 {
             // SXTH / SXTB / UXTH / UXTB: cond 0110 1U1H 1111 Rd rot 00 0111 Rm
-            if (w & 0x0FB0_F3F0) == 0x06A0_F070 {
+            if (w & 0x0FAF_03F0) == 0x06AF_0070 {
                 let signed = ((w >> 22) & 1) == 0;
                 let half = ((w >> 20) & 1) == 1;
                 return ArmInsn::Extend {

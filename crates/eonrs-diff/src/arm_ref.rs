@@ -18,6 +18,24 @@ pub fn run_arm_ref(
     mem: &mut GuestMemory,
     max_steps: usize,
 ) -> Result<usize, String> {
+    run_arm_ref_with_calls(entry_addr, code_bytes, cpu, mem, max_steps, &mut |tgt, _, _| {
+        panic!("unexpected external call to 0x{tgt:08X} in leaf run_arm_ref");
+    })
+}
+
+/// Execute raw ARMv6K function bytes mapped at `entry_addr` until `PC == RETURN_SENTINEL`,
+/// routing external `BL`, `BLX Rm`, and external tail-call `B` through `on_external_call`.
+pub fn run_arm_ref_with_calls<F>(
+    entry_addr: u32,
+    code_bytes: &[u8],
+    cpu: &mut CpuState,
+    mem: &mut GuestMemory,
+    max_steps: usize,
+    on_external_call: &mut F,
+) -> Result<usize, String>
+where
+    F: FnMut(u32, &mut CpuState, &mut GuestMemory),
+{
     let code_end = entry_addr.wrapping_add(code_bytes.len() as u32);
     cpu.r[15] = entry_addr;
 
@@ -50,12 +68,25 @@ pub fn run_arm_ref(
             continue;
         }
 
-        // BX Rm: cond 0001 0010 1111 1111 1111 0001 Rm
-        if (w & 0x0FFF_FFF0) == 0x012F_FF10 {
+        // BX / BLX Rm: cond 0001 0010 1111 1111 1111 00L1 Rm
+        if (w & 0x0FFF_FFD0) == 0x012F_FF10 {
+            let link = ((w >> 5) & 1) != 0;
             let rm = (w & 0xF) as usize;
             let target = if rm == 15 { pc_plus_8 } else { cpu.r[rm] };
             cpu.thumb = (target & 1) != 0;
-            cpu.r[15] = target & !1;
+            let aligned = target & !1;
+            if link {
+                cpu.r[14] = next_pc;
+                on_external_call(aligned, cpu, mem);
+                cpu.r[15] = next_pc;
+            } else if aligned == RETURN_SENTINEL {
+                cpu.r[15] = RETURN_SENTINEL;
+            } else if aligned >= entry_addr && aligned < code_end {
+                cpu.r[15] = aligned;
+            } else {
+                on_external_call(aligned, cpu, mem);
+                cpu.r[15] = RETURN_SENTINEL;
+            }
             continue;
         }
 
@@ -73,16 +104,24 @@ pub fn run_arm_ref(
         // B / BL: cond 101 L imm24
         if op27_25 == 0b101 {
             let link = ((w >> 24) & 1) != 0;
-            if link {
-                cpu.r[14] = next_pc;
-            }
             let imm24 = w & 0x00FF_FFFF;
             let signed = if (imm24 & 0x0080_0000) != 0 {
                 (imm24 | 0xFF00_0000) as i32
             } else {
                 imm24 as i32
             };
-            cpu.r[15] = ((pc_plus_8 as i64) + ((signed as i64) << 2)) as u32;
+            let target = ((pc_plus_8 as i64) + ((signed as i64) << 2)) as u32;
+            if link {
+                cpu.r[14] = next_pc;
+                on_external_call(target, cpu, mem);
+                cpu.r[15] = next_pc;
+            } else if target >= entry_addr && target < code_end {
+                cpu.r[15] = target;
+            } else {
+                // External tail-call B
+                on_external_call(target, cpu, mem);
+                cpu.r[15] = RETURN_SENTINEL;
+            }
             continue;
         }
 
@@ -138,8 +177,8 @@ pub fn run_arm_ref(
         if op27_25 == 0b010 || op27_25 == 0b011 {
             let is_reg = op27_25 == 0b011;
             if is_reg && ((w >> 4) & 1) != 0 {
-                // SXTH/SXTB/UXTH/UXTB
-                if (w & 0x0FB0_F3F0) == 0x06A0_F070 {
+                // SXTH/SXTB/UXTH/UXTB: cond 0110 1U1H 1111 Rd rot 00 0111 Rm
+                if (w & 0x0FAF_03F0) == 0x06AF_0070 {
                     let signed = ((w >> 22) & 1) == 0;
                     let half = ((w >> 20) & 1) == 1;
                     let rd = ((w >> 12) & 0xF) as usize;

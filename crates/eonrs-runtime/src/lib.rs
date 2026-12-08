@@ -247,6 +247,10 @@ impl CpuState {
 pub struct GuestMemory {
     pub base_vaddr: u32,
     pub data: Vec<u8>,
+    /// When true (used in randomized differential fuzzing), any 32-bit address wraps
+    /// cleanly into `data` (requires `data.len()` to be a power of 2) so arbitrary
+    /// pointer chains in random RAM never panic on OOB.
+    pub wrap_addresses: bool,
 }
 
 impl GuestMemory {
@@ -254,11 +258,29 @@ impl GuestMemory {
         Self {
             base_vaddr,
             data: vec![0u8; size],
+            wrap_addresses: false,
+        }
+    }
+
+    pub fn new_wrapping(base_vaddr: u32, size_pow2: usize) -> Self {
+        assert!(size_pow2.is_power_of_two() && size_pow2 >= 16);
+        Self {
+            base_vaddr,
+            data: vec![0u8; size_pow2],
+            wrap_addresses: true,
         }
     }
 
     #[inline]
     fn offset(&self, addr: u32, width: usize) -> usize {
+        if self.wrap_addresses {
+            let mask = self.data.len() - 1;
+            let off = (addr.wrapping_sub(self.base_vaddr) as usize) & mask;
+            if off + width <= self.data.len() {
+                return off;
+            }
+            return off & !(width - 1);
+        }
         let off = addr
             .checked_sub(self.base_vaddr)
             .unwrap_or_else(|| panic!("guest memory underflow: 0x{addr:08X} < 0x{:08X}", self.base_vaddr))
@@ -316,15 +338,23 @@ impl GuestMemory {
 /// Canonical lifted function signature (see `docs/translator.md`).
 pub type LiftedFn = fn(&mut CpuState, &mut GuestMemory, &mut RuntimeCtx);
 
+/// Optional fallback handler for unregistered dispatch targets (used for differential call stubbing).
+pub type FallbackCallFn = fn(u32, &mut CpuState, &mut GuestMemory, &mut RuntimeCtx);
+
 /// Priority-ordered dispatch table for direct and indirect guest calls.
 #[derive(Default)]
 pub struct FunctionDispatchTable {
     by_vaddr: HashMap<u32, LiftedFn>,
+    fallback: Option<FallbackCallFn>,
 }
 
 impl FunctionDispatchTable {
     pub fn register(&mut self, vaddr: u32, func: LiftedFn) {
         self.by_vaddr.insert(vaddr, func);
+    }
+
+    pub fn set_fallback(&mut self, func: FallbackCallFn) {
+        self.fallback = Some(func);
     }
 
     pub fn call_vaddr(
@@ -334,12 +364,13 @@ impl FunctionDispatchTable {
         mem: &mut GuestMemory,
         rt: &mut RuntimeCtx,
     ) {
-        let f = self
-            .by_vaddr
-            .get(&vaddr)
-            .copied()
-            .unwrap_or_else(|| panic!("unregistered dispatch target 0x{vaddr:08X}"));
-        f(cpu, mem, rt);
+        if let Some(&f) = self.by_vaddr.get(&vaddr) {
+            f(cpu, mem, rt);
+        } else if let Some(fb) = self.fallback {
+            fb(vaddr, cpu, mem, rt);
+        } else {
+            panic!("unregistered dispatch target 0x{vaddr:08X}");
+        }
     }
 }
 
@@ -347,9 +378,26 @@ impl FunctionDispatchTable {
 #[derive(Default)]
 pub struct RuntimeCtx {
     pub dispatch: FunctionDispatchTable,
+    /// Optional call trace `(target_vaddr, [r0, r1, r2, r3])` recorded by fallback stubs.
+    pub call_log: Vec<(u32, [u32; 4])>,
+    /// Optional basic-block execution cap for fuzzing loops (0 = unlimited).
+    pub max_blocks: u32,
+    pub blocks_executed: u32,
+    pub timed_out: bool,
 }
 
 impl RuntimeCtx {
+    #[inline]
+    pub fn call_vaddr(&mut self, vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
+        if let Some(&f) = self.dispatch.by_vaddr.get(&vaddr) {
+            f(cpu, mem, self);
+        } else if let Some(fb) = self.dispatch.fallback {
+            fb(vaddr, cpu, mem, self);
+        } else {
+            panic!("unregistered dispatch target 0x{vaddr:08X}");
+        }
+    }
+
     pub fn trap_oob_switch(&mut self, module: &str, dispatch_addr: u32, index: u32) -> ! {
         panic!("out-of-bounds switch in {module} @ 0x{dispatch_addr:08X}: index={index}");
     }
