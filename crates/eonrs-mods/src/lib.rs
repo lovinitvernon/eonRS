@@ -293,6 +293,13 @@ pub fn check(mods: &[InstalledMod], state: &ModState) -> CheckReport {
 /// Copy a mod .zip into the mods folder after checking it. Refuses invalid mods (including
 /// ones that ship unmodified original files) and ids that are already installed.
 pub fn install_zip(zip: &Path, mods_dir: &Path, originals: Option<&OriginalIndex>) -> Result<InstalledMod> {
+    install_zip_with(zip, mods_dir, originals, false)
+}
+
+/// Like [`install_zip`]; with `replace`, a mod of the same id that is installed as a `.zip`
+/// (an update from the hub) is removed once the new package has passed every check.
+/// Mods installed as folders are never removed.
+pub fn install_zip_with(zip: &Path, mods_dir: &Path, originals: Option<&OriginalIndex>, replace: bool) -> Result<InstalledMod> {
     if !source::is_zip(zip) {
         return Err(Error::Invalid(format!("{} is not a .zip file", zip.display())));
     }
@@ -301,17 +308,40 @@ pub fn install_zip(zip: &Path, mods_dir: &Path, originals: Option<&OriginalIndex
         return Err(Error::Invalid(m.errors.join("; ")));
     }
     let existing = scan(mods_dir, None)?;
-    if let Some(other) = existing.iter().find(|x| x.id == m.id) {
-        return Err(Error::Invalid(format!(
-            "a mod with id `{}` is already installed ({}); remove it first",
-            m.id, other.entry_name
-        )));
+    let same: Vec<&InstalledMod> = existing.iter().filter(|x| x.id == m.id).collect();
+    if let Some(other) = same.first() {
+        let all_zips = same.iter().all(|x| matches!(x.source, Some(ModSource::Zip { .. })));
+        if !replace {
+            return Err(Error::Invalid(format!(
+                "a mod with id `{}` is already installed ({}); remove it first",
+                m.id, other.entry_name
+            )));
+        }
+        if !all_zips {
+            return Err(Error::Invalid(format!(
+                "`{}` is installed as a folder ({}); remove it yourself before updating",
+                m.id, other.entry_name
+            )));
+        }
     }
     std::fs::create_dir_all(mods_dir).map_err(|e| Error::Io(mods_dir.display().to_string(), e))?;
     let dest = mods_dir.join(format!("{}.zip", m.id));
-    if dest.exists() {
+    let staged = mods_dir.join(format!(".{}.zip.part", m.id));
+    std::fs::copy(zip, &staged).map_err(|e| Error::Io(staged.display().to_string(), e))?;
+    if replace {
+        for old in &same {
+            let p = mods_dir.join(&old.entry_name);
+            std::fs::remove_file(&p).map_err(|e| Error::Io(p.display().to_string(), e))?;
+        }
+    } else if dest.exists() {
+        let _ = std::fs::remove_file(&staged);
         return Err(Error::Invalid(format!("{} already exists", dest.display())));
     }
-    std::fs::copy(zip, &dest).map_err(|e| Error::Io(dest.display().to_string(), e))?;
+    if dest.exists() {
+        // a non-mod file squatting on <id>.zip
+        let _ = std::fs::remove_file(&staged);
+        return Err(Error::Invalid(format!("{} already exists", dest.display())));
+    }
+    std::fs::rename(&staged, &dest).map_err(|e| Error::Io(dest.display().to_string(), e))?;
     Ok(load_mod(&dest, originals))
 }

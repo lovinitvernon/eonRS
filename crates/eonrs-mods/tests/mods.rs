@@ -174,6 +174,36 @@ fn install_zip_copies_and_refuses_duplicates() {
     assert!(err.contains("already installed"), "{err}");
 }
 
+#[test]
+fn install_zip_with_replace_updates_zips_but_not_folders() {
+    let dir = tmp("replace");
+    let mods_dir = dir.join("mods");
+    let v1 = dir.join("v1.zip");
+    let v2 = dir.join("v2.zip");
+    let m1 = manifest("upd", "\"data\"", &[]);
+    let m2 = m1.replace("1.0.0", "1.1.0");
+    zip_mod(&v1, "", &[("mod.toml", m1.as_bytes()), ("data/x.toml", b"[move.Ember]\npower = 60\n")]);
+    zip_mod(&v2, "", &[("mod.toml", m2.as_bytes()), ("data/x.toml", b"[move.Ember]\npower = 70\n")]);
+    install_zip(&v1, &mods_dir, None).unwrap();
+    let m = eonrs_mods::install_zip_with(&v2, &mods_dir, None, true).unwrap();
+    assert_eq!(m.manifest.as_ref().unwrap().version, "1.1.0");
+    let left: Vec<_> = std::fs::read_dir(&mods_dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, vec![std::ffi::OsString::from("upd.zip")]);
+
+    // A broken update leaves the installed version alone.
+    let bad = dir.join("bad.zip");
+    zip_mod(&bad, "", &[("mod.toml", b"id = \"upd\"\n")]);
+    assert!(eonrs_mods::install_zip_with(&bad, &mods_dir, None, true).is_err());
+    assert!(mods_dir.join("upd.zip").is_file());
+
+    // Folders are never replaced.
+    let folders = dir.join("folders");
+    folder_mod(&folders, "upd", "\"data\"", &[], &[("data/x.toml", b"[move.Ember]\npower = 60\n")]);
+    let err = eonrs_mods::install_zip_with(&v2, &folders, None, true).unwrap_err().to_string();
+    assert!(err.contains("as a folder"), "{err}");
+    assert!(folders.join("upd").is_dir());
+}
+
 /// Indexes the player's own dump when ORAS_BASE and ORAS_UPDATE point at it; skipped otherwise.
 #[test]
 fn indexes_real_romfs_when_dump_given() {

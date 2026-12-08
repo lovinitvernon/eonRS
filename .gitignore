@@ -34,3 +34,5 @@ exefs/
 *.swp
 .DS_Store
 Thumbs.db
+launcher-tests/bin/
+launcher-tests/obj/

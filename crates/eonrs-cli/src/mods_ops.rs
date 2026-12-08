@@ -207,10 +207,37 @@ pub fn check_conflicts(payload: &Value, data_dir: &Path) -> OpResult {
     }))
 }
 
+/// Largest package the hub lists and the launcher downloads (oras-modkit tools/hub.py MAX_PACKAGE).
+pub const MAX_HUB_PACKAGE: u64 = 64 * 1024 * 1024;
+
+/// Check a downloaded package against the size cap and the SHA-256 the hub list gave for it.
+pub fn verify_package(path: &Path, sha256: &str, max_bytes: u64) -> Result<(), (String, String)> {
+    let want = sha256.trim().to_ascii_lowercase();
+    if want.len() != 64 || !want.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(err("invalid_request", "sha256 must be 64 hex digits"));
+    }
+    let len = std::fs::metadata(path).map_err(|e| err("install_refused", format!("{}: {e}", path.display())))?.len();
+    if len > max_bytes {
+        return Err(err("too_large", format!("the package is {len} bytes, over the {max_bytes}-byte limit")));
+    }
+    let data = std::fs::read(path).map_err(|e| err("install_refused", format!("{}: {e}", path.display())))?;
+    let got = eonrs_loader::sha256_hex(&data);
+    if got != want {
+        return Err(err("hash_mismatch", format!("the package's SHA-256 is {got}, the hub list says {want}")));
+    }
+    Ok(())
+}
+
+/// payload: `path` (a .zip); optional `sha256` (checked, with the 64 MB cap, before anything
+/// else: hub installs) and `replace` (an installed .zip of the same id is swapped out: updates).
 pub fn install_mod(payload: &Value, data_dir: &Path) -> OpResult {
     let ctx = context(payload, data_dir)?;
     let zip = s(payload, "path").ok_or_else(|| err("invalid_request", "path to a .zip is required"))?;
-    let m = eonrs_mods::install_zip(Path::new(zip), &ctx.mods_dir, ctx.originals.as_ref())
+    if let Some(sha) = s(payload, "sha256") {
+        verify_package(Path::new(zip), sha, MAX_HUB_PACKAGE)?;
+    }
+    let replace = payload.get("replace").and_then(Value::as_bool).unwrap_or(false);
+    let m = eonrs_mods::install_zip_with(Path::new(zip), &ctx.mods_dir, ctx.originals.as_ref(), replace)
         .map_err(|e| err("install_refused", e))?;
     let mods = scan(&ctx)?;
     let mut v = list_value(&ctx, &mods);
@@ -227,4 +254,40 @@ pub fn apply_enabled(payload: &Value, data_dir: &Path) -> Result<eonrs_mods::App
         .filter(|m| ctx.state.is_enabled(&m.id) && m.is_valid())
         .collect();
     eonrs_mods::apply_mods(&ctx.prepared_dir, &enabled).map_err(|e| err("apply_failed", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_file(name: &str, data: &[u8]) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("eonrs-cli-verify-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join(name);
+        std::fs::write(&p, data).unwrap();
+        p
+    }
+
+    #[test]
+    fn verify_package_accepts_matching_hash() {
+        let p = tmp_file("ok.zip", b"abc");
+        let sha = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+        verify_package(&p, sha, 1024).unwrap();
+    }
+
+    #[test]
+    fn verify_package_refuses_hash_mismatch() {
+        let p = tmp_file("bad.zip", b"abd");
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(verify_package(&p, sha, 1024).unwrap_err().0, "hash_mismatch");
+        assert_eq!(verify_package(&p, "1234", 1024).unwrap_err().0, "invalid_request");
+    }
+
+    #[test]
+    fn verify_package_refuses_too_large() {
+        let p = tmp_file("big.zip", &[0u8; 2048]);
+        let sha = eonrs_loader::sha256_hex(&[0u8; 2048]);
+        assert_eq!(verify_package(&p, &sha, 1024).unwrap_err().0, "too_large");
+        verify_package(&p, &sha, 2048).unwrap();
+    }
 }

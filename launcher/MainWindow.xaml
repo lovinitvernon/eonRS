@@ -367,6 +367,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
@@ -378,7 +379,8 @@
                         <StackPanel>
                             <TextBlock Text="Mods" FontSize="24" FontWeight="Bold" Margin="0,0,0,6" />
                             <TextBlock Text="{Binding ModsSummary}" Foreground="{DynamicResource Launcher.TextMuted}" TextWrapping="Wrap" />
-                            <TextBlock Foreground="{DynamicResource Launcher.TextSubtle}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap">
+                            <TextBlock Foreground="{DynamicResource Launcher.TextSubtle}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                       Visibility="{Binding IsInstalledView, Converter={StaticResource BooleanVisibility}}">
                                 <Run Text="Drag a mod by its handle to change the load order: lower in the list loads later and wins conflicts. Drop a .zip anywhere here to install it." />
                             </TextBlock>
                         </StackPanel>
@@ -389,13 +391,22 @@
                         </StackPanel>
                     </Grid>
 
-                    <Border Grid.Row="1" Style="{StaticResource GlassCard}" Padding="14,10" Margin="0,0,0,12"
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Height="36" Margin="0,0,0,12" MaxWidth="980"
+                                HorizontalAlignment="Stretch">
+                        <RadioButton GroupName="ModsView" Style="{StaticResource TopNavTab}" Content="Installed"
+                                     IsChecked="{Binding IsInstalledView, Mode=OneWay}" Command="{Binding ShowInstalledModsCommand}" />
+                        <RadioButton GroupName="ModsView" Style="{StaticResource TopNavTab}" Content="Browse community mods"
+                                     IsChecked="{Binding IsBrowseView, Mode=OneWay}" Command="{Binding ShowBrowseModsCommand}" />
+                    </StackPanel>
+
+                    <Border Grid.Row="2" Style="{StaticResource GlassCard}" Padding="14,10" Margin="0,0,0,12"
                             MaxWidth="980" HorizontalAlignment="Stretch"
                             Visibility="{Binding HasModsFeedback, Converter={StaticResource BooleanVisibility}}">
                         <TextBlock Text="{Binding ModsFeedback}" Foreground="{DynamicResource Launcher.Warn}" TextWrapping="Wrap" FontSize="12.5" />
                     </Border>
 
-                    <Border Grid.Row="2" Style="{StaticResource GlassCard}" Padding="26" MaxWidth="980" HorizontalAlignment="Stretch"
+                    <Grid Grid.Row="3" Visibility="{Binding IsInstalledView, Converter={StaticResource BooleanVisibility}}">
+                    <Border Style="{StaticResource GlassCard}" Padding="26" MaxWidth="980" HorizontalAlignment="Stretch"
                             VerticalAlignment="Top"
                             Visibility="{Binding HasNoMods, Converter={StaticResource BooleanVisibility}}">
                         <StackPanel>
@@ -407,7 +418,7 @@
                         </StackPanel>
                     </Border>
 
-                    <ListBox Grid.Row="2" x:Name="ModsList" ItemsSource="{Binding Mods}"
+                    <ListBox x:Name="ModsList" ItemsSource="{Binding Mods}"
                              MaxWidth="980" HorizontalAlignment="Stretch" VerticalAlignment="Top"
                              AllowDrop="True" Padding="4"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -526,6 +537,144 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+                    </Grid>
+
+                    <!-- Browse: the oras-modkit community hub -->
+                    <Grid Grid.Row="3" MaxWidth="980" HorizontalAlignment="Stretch"
+                          Visibility="{Binding IsBrowseView, Converter={StaticResource BooleanVisibility}}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" CornerRadius="10" Padding="14,10" Margin="0,0,0,10" BorderThickness="1"
+                                Background="{DynamicResource Launcher.AccentTint}" BorderBrush="{DynamicResource Launcher.Warn}">
+                            <TextBlock TextWrapping="Wrap" FontSize="12.5">
+                                <Run Text="Community mods are not reviewed by anyone." FontWeight="SemiBold" />
+                                <Run Text="They come from the oras-modkit hub list. Read the warnings on each card and install only mods whose author you trust." Foreground="{DynamicResource Launcher.TextMuted}" />
+                            </TextBlock>
+                        </Border>
+
+                        <Grid Grid.Row="1" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="340" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="HubSearchBox" Text="{Binding HubSearch, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Search by name, author, description or repository" VerticalContentAlignment="Center" />
+                                <TextBlock Text="Search mods…" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                           Foreground="{DynamicResource Launcher.TextSubtle}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HubSearch}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                            <ComboBox Grid.Column="1" Width="130" Margin="10,0,0,0" ItemsSource="{Binding HubTypeFilters}"
+                                      SelectedItem="{Binding HubTypeFilter}" ToolTip="What the mod changes" />
+                            <ComboBox Grid.Column="2" Width="150" Margin="10,0,0,0" ItemsSource="{Binding HubGameFilters}"
+                                      SelectedItem="{Binding HubGameFilter}" ToolTip="Game" />
+                            <TextBlock Grid.Column="3" Text="{Binding HubStatus}" Margin="14,0,0,0" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Launcher.TextMuted}" />
+                        </Grid>
+
+                        <TextBlock Grid.Row="2" Text="{Binding HubEmptyText}" Margin="4,8" Foreground="{DynamicResource Launcher.TextMuted}"
+                                   Visibility="{Binding HasNoHubMods, Converter={StaticResource BooleanVisibility}}" />
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding HubMods}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="16,12" Margin="0,0,0,8">
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource GlassCard}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsAvailable}" Value="False">
+                                                            <Setter Property="Opacity" Value="0.5" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <WrapPanel>
+                                                        <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{Binding Byline}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Bottom"
+                                                                   Foreground="{DynamicResource Launcher.TextMuted}" />
+                                                    </WrapPanel>
+                                                    <TextBlock Text="{Binding Description}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"
+                                                               Foreground="{DynamicResource Launcher.TextMuted}" />
+                                                    <TextBlock Text="{Binding InstalledLabel}" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0"
+                                                               Visibility="{Binding IsInstalled, Converter={StaticResource BooleanVisibility}}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Launcher.Ok}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasUpdate}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Launcher.Accent}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding StatusNote}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                               Foreground="{DynamicResource Launcher.TextMuted}"
+                                                               Visibility="{Binding HasStatusNote, Converter={StaticResource BooleanVisibility}}" />
+                                                    <ItemsControl ItemsSource="{Binding WarningLines}" Margin="0,4,0,0">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding StringFormat='⚠ {0}'}" FontSize="12" TextWrapping="Wrap"
+                                                                           Foreground="{DynamicResource Launcher.Warn}" Margin="0,1" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Top">
+                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                        <Border Style="{StaticResource BadgePill}" Margin="0,0,6,0" ToolTip="Game">
+                                                            <TextBlock Text="{Binding GameLabel}" FontSize="11" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource BadgePill}" ToolTip="What the mod changes"
+                                                                Visibility="{Binding HasTypes, Converter={StaticResource BooleanVisibility}}">
+                                                            <TextBlock Text="{Binding TypesLabel}" FontSize="11" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <Button Content="{Binding ActionLabel}" Command="{Binding InstallCommand}" Margin="0,10,0,0"
+                                                            HorizontalAlignment="Right" Padding="16,7"
+                                                            Visibility="{Binding IsAvailable, Converter={StaticResource BooleanVisibility}}">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                                                                <Setter Property="Padding" Value="16,7" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding CanInstall}" Value="False">
+                                                                        <Setter Property="Opacity" Value="0.55" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
                 </Grid>
 
                 <!-- ========================================================= -->

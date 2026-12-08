@@ -16,6 +16,33 @@ The enabled list and the order are saved in the launcher's settings.json
 (`%LOCALAPPDATA%\eonRS\Launcher\settings.json`) as `EnabledMods` and `ModOrder`, next to
 `ModsFolder`.
 
+## Browsing community mods
+
+**Mods → Browse community mods** lists the mods on the
+[oras-modkit hub](https://github.com/lovinitvernon/oras-modkit/tree/main/hub), read from
+`https://lovinitvernon.github.io/oras-modkit/hub/resolved.json`. The list is fetched only when
+you open Browse or press **Refresh**; nothing else is sent, and there are no ratings or
+telemetry. **Community mods are not reviewed by anyone.**
+
+![Browse view](screenshots/mods-browse.png)
+
+Each card shows the name, author, version, game, types and the hub's warnings (patches code,
+carries its own machine code, replaces files, no licence, new repository). Mods you have
+installed (same id) are marked, and so are ones with a newer version on the hub. Entries the
+hub could not resolve (*coming soon*, broken package) are greyed out.
+
+**Install** asks first and shows the warnings again. The launcher then downloads the release
+`.zip` over https only (every redirect too), with no cookies or credentials and a 64 MB cap,
+checks its SHA-256 against the hub list, and hands it to `install_mod` with that `sha256`,
+which checks the hash again and runs the same checks as a dropped `.zip` (manifest, original
+game files). **Update** does the same with `replace`, which swaps out the installed `<id>.zip`
+only once the new package has passed; mods installed as folders are never replaced.
+
+For screenshots and testing, `EonRS.Launcher.exe --page mods --hub-list <resolved.json>
+--mods-dir <folder> --screenshot out.png` reads the list from a file and the mods from a
+folder for that run only (`docs/screenshots/hub-sample-resolved.json` is a sample list).
+The download path is tested in `launcher-tests` (`dotnet test`).
+
 ## mod.toml
 
 ```toml
@@ -59,7 +86,7 @@ list-returning ones answer with `{ mods, conflicts, dependency_problems, origina
 | `set_mod_enabled` | `id`, `enabled` | refuses mods with errors |
 | `set_mod_order` | `order: [ids]` | first loads first |
 | `check_conflicts` | | `{ conflicts, dependency_problems, ok }` |
-| `install_mod` | `path` (a .zip) | refuses invalid mods and duplicate ids |
+| `install_mod` | `path` (a .zip), optional `sha256`, `replace` | refuses invalid mods and duplicate ids; with `sha256`, refuses a hash mismatch or a package over 64 MB; with `replace`, updates an installed `.zip` of the same id |
 
 ## Applying mods (not yet)
 

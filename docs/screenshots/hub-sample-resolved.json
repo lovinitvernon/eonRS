@@ -1,0 +1,53 @@
+{
+ "version": 1,
+ "updated": "2026-12-07T09:00:00Z",
+ "warnings": {
+  "patches_code": "It patches the game's code (code/).",
+  "custom_code": "It carries its own machine code (a blob in code/) that runs on your 3DS.",
+  "replaces_files": "It replaces game files or adds files (assets/).",
+  "no_license": "Its repository names no licence.",
+  "new_repo": "Its repository or its owner's account is less than 30 days old."
+ },
+ "mods": [
+  {
+   "key": "example-modder/torchic-buff", "repo": "example-modder/torchic-buff", "url": "https://github.com/example-modder/torchic-buff",
+   "status": "ok", "id": "torchic-buff", "name": "Torchic buff", "author": "example-modder", "version": "1.0.0", "game": "both",
+   "types": ["data"], "description": "Raises Torchic's base Speed to 70.", "dependencies": [], "license": "MIT",
+   "release": "v1.0.0", "release_url": "https://github.com/example-modder/torchic-buff/releases/tag/v1.0.0",
+   "download": "https://github.com/example-modder/torchic-buff/releases/download/v1.0.0/torchic-buff.zip",
+   "size": 2048, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "warnings": []
+  },
+  {
+   "key": "example-modder/faster-text", "repo": "example-modder/faster-text", "url": "https://github.com/example-modder/faster-text",
+   "status": "ok", "id": "faster-text", "name": "Faster text", "author": "example-modder", "version": "1.2.0", "game": "both",
+   "types": ["code"], "description": "Prints dialogue at the fastest speed.", "dependencies": [], "license": "MIT",
+   "release": "v1.2.0", "release_url": "https://github.com/example-modder/faster-text/releases/tag/v1.2.0",
+   "download": "https://github.com/example-modder/faster-text/releases/download/v1.2.0/faster-text.zip",
+   "size": 5120, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "warnings": ["patches_code"]
+  },
+  {
+   "key": "sample-author/hoenn-hd-sprites", "repo": "sample-author/hoenn-hd-sprites", "url": "https://github.com/sample-author/hoenn-hd-sprites",
+   "status": "ok", "id": "hoenn-hd-sprites", "name": "Hoenn HD sprites", "author": "sample-author", "version": "0.3.1", "game": "as",
+   "types": ["assets"], "description": "Redrawn overworld sprites for Alpha Sapphire.", "dependencies": [], "license": null,
+   "release": "v0.3.1", "release_url": "https://github.com/sample-author/hoenn-hd-sprites/releases/tag/v0.3.1",
+   "download": "https://github.com/sample-author/hoenn-hd-sprites/releases/download/v0.3.1/hoenn-hd-sprites.zip",
+   "size": 18874368, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "warnings": ["replaces_files", "no_license"]
+  },
+  {
+   "key": "new-dev/instant-hatch", "repo": "new-dev/instant-hatch", "url": "https://github.com/new-dev/instant-hatch",
+   "status": "ok", "id": "instant-hatch", "name": "Instant hatch", "author": "new-dev", "version": "1.0.0", "game": "or",
+   "types": ["data", "code"], "description": "Eggs hatch after one step.", "dependencies": [], "license": "GPL-3.0",
+   "release": "v1.0.0", "release_url": "https://github.com/new-dev/instant-hatch/releases/tag/v1.0.0",
+   "download": "https://github.com/new-dev/instant-hatch/releases/download/v1.0.0/instant-hatch.zip",
+   "size": 9216, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "warnings": ["patches_code", "custom_code", "new_repo"]
+  },
+  {
+   "key": "sample-author/battle-frontier", "repo": "sample-author/battle-frontier", "url": "https://github.com/sample-author/battle-frontier",
+   "status": "coming_soon", "warnings": []
+  },
+  {
+   "key": "someone/broken-mod", "repo": "someone/broken-mod", "url": "https://github.com/someone/broken-mod",
+   "status": "bad_package", "reason": "the release has no .zip", "warnings": []
+  }
+ ]
+}

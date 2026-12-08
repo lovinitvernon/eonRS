@@ -21,9 +21,17 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        var startArgs = Environment.GetCommandLineArgs();
+        for (int i = 0; i < startArgs.Length - 1; i++)
+            if (startArgs[i] == "--mods-dir")
+                MainViewModel.ModsDirOverride = startArgs[i + 1]; // this run only, not saved
         await ViewModel.InitializeAsync();
 
         var args = Environment.GetCommandLineArgs();
+        string? hubList = null;
+        for (int i = 0; i < args.Length - 1; i++)
+            if (args[i] == "--hub-list")
+                hubList = args[i + 1];
         for (int i = 0; i < args.Length - 1; i++)
         {
             if (args[i] == "--page")
@@ -32,6 +40,13 @@ public partial class MainWindow : Window
                 if (args[i + 1] == "mods")
                     await ViewModel.RefreshModsAsync();
             }
+        }
+        if (hubList is not null)
+        {
+            // --hub-list <file or https url>: read the hub list from there and open Browse.
+            MainViewModel.HubListSource = hubList;
+            await ViewModel.RefreshHubAsync();
+            ViewModel.IsBrowseView = true;
         }
         for (int i = 0; i < args.Length - 1; i++)
         {

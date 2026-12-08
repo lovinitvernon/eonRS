@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Input;
 using EonRS.Launcher.Properties;
 using EonRS.Launcher.Services;
@@ -37,6 +38,22 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     private string _modsFeedback = "";
     private bool _modsHaveIssues;
 
+    private readonly ModHubClient _hub = new();
+    private HubList? _hubList;
+    private bool _isBrowseView;
+    private bool _hubBusy;
+    private string _hubStatus = "";
+    private string _hubSearch = "";
+    private string _hubTypeFilter = "All types";
+    private string _hubGameFilter = "All games";
+
+    /// <summary>Where the hub list comes from: the published resolved.json, or a local file
+    /// given with --hub-list (screenshots, testing).</summary>
+    public static string HubListSource { get; set; } = ModHubClient.DefaultListUrl;
+
+    /// <summary>--mods-dir: read mods from this folder for this run only (not saved).</summary>
+    public static string? ModsDirOverride { get; set; }
+
     public MainViewModel()
     {
         ThemePalette.Apply(_themeId);
@@ -47,7 +64,9 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         SelectSettingsCommand = new RelayCommand(() => SelectedPage = "settings");
         SelectModsCommand = new RelayCommand(() => SelectedPage = "mods");
         OpenModsFolderCommand = new RelayCommand(OpenModsFolder);
-        RefreshModsCommand = new RelayCommand(() => _ = RefreshModsAsync());
+        RefreshModsCommand = new RelayCommand(() => _ = IsBrowseView ? RefreshHubAsync() : RefreshModsAsync());
+        ShowInstalledModsCommand = new RelayCommand(() => IsBrowseView = false);
+        ShowBrowseModsCommand = new RelayCommand(() => IsBrowseView = true);
         BrowseModsFolderCommand = new RelayCommand(BrowseModsFolder);
         ResetModsFolderCommand = new RelayCommand(() => ModsFolder = "");
 
@@ -74,6 +93,8 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public ICommand SelectModsCommand { get; }
     public ICommand OpenModsFolderCommand { get; }
     public ICommand RefreshModsCommand { get; }
+    public ICommand ShowInstalledModsCommand { get; }
+    public ICommand ShowBrowseModsCommand { get; }
     public ICommand BrowseModsFolderCommand { get; }
     public ICommand ResetModsFolderCommand { get; }
     public ICommand SelectAlphaSapphireCommand { get; }
@@ -88,6 +109,10 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
 
     public ObservableCollection<ReleaseNoteCard> Releases { get; } = [];
     public ObservableCollection<ModItemViewModel> Mods { get; } = [];
+    public ObservableCollection<HubModItemViewModel> HubMods { get; } = [];
+    private readonly List<HubModItemViewModel> _hubAll = [];
+    public IReadOnlyList<string> HubTypeFilters { get; } = ["All types", "data", "assets", "code"];
+    public IReadOnlyList<string> HubGameFilters { get; } = ["All games", "Alpha Sapphire", "Omega Ruby"];
 
     public IReadOnlyList<string> ResolutionScales { get; } = ["1x", "2x", "3x", "4x"];
     public IReadOnlyList<string> ScreenLayouts { get; } = ["large_top", "side_by_side", "stacked", "top_only", "bottom_only"];
@@ -294,7 +319,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             }
         }
     }
-    public string EffectiveModsFolder => SettingsStore.EffectiveModsFolder;
+    public string EffectiveModsFolder => ModsDirOverride ?? SettingsStore.EffectiveModsFolder;
     public string ModsSummary
     {
         get => _modsSummary;
@@ -322,7 +347,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         var d = new Dictionary<string, object?>
         {
             ["settings_path"] = SettingsStore.FilePath,
-            ["mods_dir"] = SettingsStore.EffectiveModsFolder,
+            ["mods_dir"] = ModsDirOverride ?? SettingsStore.EffectiveModsFolder,
             ["edition"] = _selectedEdition,
         };
         if (!string.IsNullOrWhiteSpace(_dumpFolder))
@@ -349,6 +374,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         }
         ModsHaveIssues = issues;
         RaisePropertyChanged(nameof(HasNoMods));
+        MarkInstalledHubMods();
         var summary = res.TryGetProperty("summary", out var s) ? s.GetString() ?? "" : "";
         if (res.TryGetProperty("originals", out var o) && !(o.TryGetProperty("complete", out var c) && c.GetBoolean()))
             summary += " Prepare your game in Setup to check mods against every original file.";
@@ -428,9 +454,169 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         ModsFeedback = string.Join("\n", messages);
     }
 
+    // ------------------------------------------------------------------ mod hub (Browse)
+
+    public bool IsBrowseView
+    {
+        get => _isBrowseView;
+        set
+        {
+            if (!SetProperty(ref _isBrowseView, value)) return;
+            RaisePropertyChanged(nameof(IsInstalledView));
+            // The list is fetched only when the player opens Browse (or presses Refresh).
+            if (value && _hubList is null && !_hubBusy)
+                _ = RefreshHubAsync();
+        }
+    }
+    public bool IsInstalledView => !_isBrowseView;
+
+    public bool HubBusy
+    {
+        get => _hubBusy;
+        private set => SetProperty(ref _hubBusy, value);
+    }
+    public string HubStatus
+    {
+        get => _hubStatus;
+        private set => SetProperty(ref _hubStatus, value);
+    }
+    public string HubSearch
+    {
+        get => _hubSearch;
+        set { if (SetProperty(ref _hubSearch, value ?? "")) ApplyHubFilter(); }
+    }
+    public string HubTypeFilter
+    {
+        get => _hubTypeFilter;
+        set { if (SetProperty(ref _hubTypeFilter, value ?? "All types")) ApplyHubFilter(); }
+    }
+    public string HubGameFilter
+    {
+        get => _hubGameFilter;
+        set { if (SetProperty(ref _hubGameFilter, value ?? "All games")) ApplyHubFilter(); }
+    }
+    public bool HasNoHubMods => HubMods.Count == 0;
+    public string HubEmptyText => _hubList is null ? "" : _hubAll.Count == 0
+        ? "The hub lists no mods yet."
+        : "No mods match the search and filters.";
+
+    public async Task RefreshHubAsync()
+    {
+        if (HubBusy) return;
+        HubBusy = true;
+        HubStatus = "Loading the community mod list…";
+        try
+        {
+            _hubList = await _hub.FetchListAsync(HubListSource);
+            _hubAll.Clear();
+            foreach (var m in _hubList.Mods)
+                _hubAll.Add(new HubModItemViewModel(m, _hubList.WarningTexts, InstallHubModAsync));
+            // installable first, then by name
+            _hubAll.Sort((a, b) => a.IsAvailable != b.IsAvailable ? (a.IsAvailable ? -1 : 1)
+                : string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
+            MarkInstalledHubMods();
+            ApplyHubFilter();
+            var ok = _hubAll.Count(m => m.IsAvailable);
+            var updated = _hubList.Updated is { } u ? $" · list updated {u.ToLocalTime():d MMM yyyy, HH:mm}" : "";
+            HubStatus = $"{ok} mod{(ok == 1 ? "" : "s")} available{updated}";
+        }
+        catch (Exception ex)
+        {
+            HubStatus = $"Could not load the community mod list: {ex.Message}";
+        }
+        finally
+        {
+            HubBusy = false;
+            RaisePropertyChanged(nameof(HubEmptyText));
+        }
+    }
+
+    private void MarkInstalledHubMods()
+    {
+        var installed = Mods
+            .GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First().Version);
+        foreach (var h in _hubAll)
+            h.SetInstalled(installed.TryGetValue(h.Id, out var v), v ?? "");
+    }
+
+    private void ApplyHubFilter()
+    {
+        var q = _hubSearch.Trim();
+        var game = _hubGameFilter switch { "Alpha Sapphire" => "as", "Omega Ruby" => "or", _ => "" };
+        HubMods.Clear();
+        foreach (var h in _hubAll)
+        {
+            if (q.Length > 0 && !h.SearchText.Contains(q, StringComparison.CurrentCultureIgnoreCase)) continue;
+            if (_hubTypeFilter != "All types" && !h.Mod.Types.Contains(_hubTypeFilter)) continue;
+            if (game.Length > 0 && h.Mod.Game != game && h.Mod.Game != "both") continue;
+            HubMods.Add(h);
+        }
+        RaisePropertyChanged(nameof(HasNoHubMods));
+        RaisePropertyChanged(nameof(HubEmptyText));
+    }
+
+    private static string ConfirmText(HubModItemViewModel h)
+    {
+        var m = h.Mod;
+        var lines = new List<string>
+        {
+            h.HasUpdate
+                ? $"Update {h.Name} from v{h.InstalledVersion} to v{m.Version}?"
+                : $"Install {h.Name} v{m.Version} by {m.Author}?",
+            "",
+            "Community mods are not reviewed by anyone. Install only mods whose author you trust.",
+        };
+        if (h.HasWarnings)
+        {
+            lines.Add("");
+            lines.Add("Warnings:");
+            lines.AddRange(h.WarningLines.Select(w => $"  •  {w}"));
+        }
+        lines.Add("");
+        lines.Add($"Source: {m.Url}");
+        lines.Add($"Download: {HubModItemViewModel.SizeLabel(m.Size)} from {(Uri.TryCreate(m.Download, UriKind.Absolute, out var u) ? u.Host : m.Download)}");
+        lines.Add("The download is checked against the SHA-256 in the hub list, then by the same checks as a dropped .zip.");
+        return string.Join("\n", lines);
+    }
+
+    private async Task InstallHubModAsync(HubModItemViewModel h)
+    {
+        if (!h.CanInstall) return;
+        var answer = MessageBox.Show(ConfirmText(h), h.HasUpdate ? "Update mod" : "Install community mod",
+            MessageBoxButton.YesNo, h.HasWarnings ? MessageBoxImage.Warning : MessageBoxImage.Question, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+
+        h.IsInstalling = true;
+        var dir = Path.Combine(Path.GetTempPath(), "eonRS-hub", Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"{h.Id}.zip");
+            ModsFeedback = $"Downloading {h.Name}…";
+            await _hub.DownloadVerifiedAsync(h.Mod.Download, h.Mod.Sha256, file);
+            var res = await _bridge.RequestAsync("install_mod", ModPayload(new
+            {
+                path = file,
+                sha256 = h.Mod.Sha256,
+                replace = h.HasUpdate,
+            }));
+            ApplyModList(res);
+            ModsFeedback = $"Installed {h.Name} v{h.Version}. Turn it on under Installed.";
+        }
+        catch (Exception ex)
+        {
+            ModsFeedback = $"{h.Name} was not installed: {ex.Message}";
+        }
+        finally
+        {
+            h.IsInstalling = false;
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
     private void OpenModsFolder()
     {
-        var dir = SettingsStore.EffectiveModsFolder;
+        var dir = EffectiveModsFolder;
         try
         {
             Directory.CreateDirectory(dir);
@@ -614,7 +800,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
                 filter = _presentationFilter.ToLowerInvariant(),
                 widescreen = _experimentalWidescreen,
                 settings_path = SettingsStore.FilePath,
-                mods_dir = SettingsStore.EffectiveModsFolder,
+                mods_dir = ModsDirOverride ?? SettingsStore.EffectiveModsFolder,
                 prepared_dir = _dumpFolder,
             });
         }
@@ -634,5 +820,9 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         }
     }
 
-    public ValueTask DisposeAsync() => _bridge.DisposeAsync();
+    public ValueTask DisposeAsync()
+    {
+        _hub.Dispose();
+        return _bridge.DisposeAsync();
+    }
 }

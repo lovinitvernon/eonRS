@@ -129,3 +129,98 @@ public sealed class ModItemViewModel : BindableBase
         return list;
     }
 }
+
+/// <summary>One card of the Mods page's Browse view, built from a hub resolved.json entry.</summary>
+public sealed class HubModItemViewModel : BindableBase
+{
+    private string _installedVersion = "";
+    private bool _isInstalling;
+
+    public HubModItemViewModel(Services.HubMod m, IReadOnlyDictionary<string, string> warningTexts, Func<HubModItemViewModel, Task> install)
+    {
+        Mod = m;
+        InstallCommand = new RelayCommand(() => _ = install(this), () => CanInstall);
+        var types = m.Types.ToList();
+        TypesLabel = string.Join(" · ", types);
+        GameLabel = m.Game switch
+        {
+            "as" => "Alpha Sapphire",
+            "or" => "Omega Ruby",
+            "both" => "AS + OR",
+            _ => "—",
+        };
+        WarningLines = m.Warnings
+            .Select(k => warningTexts.TryGetValue(k, out var t) && t.Length > 0 ? t : k.Replace('_', ' '))
+            .ToList();
+        StatusNote = m.Status switch
+        {
+            "ok" => "",
+            "coming_soon" => "Coming soon: no release has been published yet.",
+            "bad_package" => $"Not installable: {(string.IsNullOrEmpty(m.Reason) ? "the release package is broken" : m.Reason)}",
+            _ => $"Not installable ({m.Status}).",
+        };
+    }
+
+    public Services.HubMod Mod { get; }
+    public RelayCommand InstallCommand { get; }
+    public string Id => Mod.Id;
+    public string Name => string.IsNullOrEmpty(Mod.Name) ? Mod.Repo : Mod.Name;
+    public string Author => Mod.Author;
+    public string Version => Mod.Version;
+    public string Description => Mod.Description;
+    public string Repo => Mod.Repo;
+    public string GameLabel { get; }
+    public string TypesLabel { get; }
+    public bool HasTypes => TypesLabel.Length > 0;
+    public IReadOnlyList<string> WarningLines { get; }
+    public bool HasWarnings => WarningLines.Count > 0;
+    public bool IsAvailable => Mod.IsOk;
+    public string StatusNote { get; }
+    public bool HasStatusNote => StatusNote.Length > 0;
+    public string Byline => string.Join(" · ", new[]
+    {
+        string.IsNullOrEmpty(Author) ? "" : $"by {Author}",
+        string.IsNullOrEmpty(Version) ? "" : $"v{Version}",
+        Mod.Size > 0 ? SizeLabel(Mod.Size) : "",
+        string.IsNullOrEmpty(Mod.License) || Mod.License == "NOASSERTION" ? "" : Mod.License,
+    }.Where(x => x.Length > 0));
+    public string SearchText => $"{Name} {Author} {Description} {Id} {Repo}";
+
+    private bool _isInstalled;
+
+    /// <summary>Version of the installed mod with the same id ("" when unknown or not installed).</summary>
+    public string InstalledVersion => _installedVersion;
+    public bool IsInstalled => _isInstalled;
+
+    public void SetInstalled(bool installed, string version)
+    {
+        _isInstalled = installed;
+        _installedVersion = installed ? version : "";
+        RaisePropertyChanged(nameof(InstalledVersion));
+        RaisePropertyChanged(nameof(IsInstalled));
+        RaisePropertyChanged(nameof(HasUpdate));
+        RaisePropertyChanged(nameof(InstalledLabel));
+        RaiseActionChanged();
+    }
+    public bool HasUpdate => IsAvailable && _installedVersion.Length > 0 && Version.Length > 0
+        && Services.ModHubClient.CompareVersions(Version, _installedVersion) > 0;
+    public string InstalledLabel => !IsInstalled ? "" : HasUpdate ? $"Installed v{_installedVersion} · update available" : "Installed";
+
+    public bool IsInstalling
+    {
+        get => _isInstalling;
+        set { if (SetProperty(ref _isInstalling, value)) RaiseActionChanged(); }
+    }
+    public bool CanInstall => IsAvailable && !_isInstalling && (!IsInstalled || HasUpdate);
+    public string ActionLabel => _isInstalling ? "Installing…" : HasUpdate ? $"Update to v{Version}" : IsInstalled ? "Installed" : "Install";
+
+    private void RaiseActionChanged()
+    {
+        RaisePropertyChanged(nameof(CanInstall));
+        RaisePropertyChanged(nameof(ActionLabel));
+        InstallCommand.RaiseCanExecuteChanged();
+    }
+
+    public static string SizeLabel(long bytes) =>
+        bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024.0):0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+}
