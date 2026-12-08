@@ -60,7 +60,27 @@ version = "0.1.0"
 dependencies = [
  "eonrs-atlas",
  "eonrs-loader",
+ "serde",
  "serde_json",
+]
+
+[[package]]
+name = "eonrs-diff"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-lift"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-loader",
+ "thiserror",
 ]
 
 [[package]]
@@ -70,6 +90,10 @@ dependencies = [
  "serde",
  "thiserror",
 ]
+
+[[package]]
+name = "eonrs-runtime"
+version = "0.1.0"
 
 [[package]]
 name = "fallible-iterator"

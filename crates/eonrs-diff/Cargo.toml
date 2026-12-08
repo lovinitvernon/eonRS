@@ -1,0 +1,14 @@
+[package]
+name = "eonrs-diff"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Differential test harness comparing lifted ARMv6K Rust against matched oras-decomp C++."
+
+[dependencies]
+eonrs-runtime = { path = "../eonrs-runtime" }
+
+[build-dependencies]
+cc = "1"
+eonrs-lift = { path = "../eonrs-lift" }
+eonrs-loader = { path = "../eonrs-loader" }

@@ -1,0 +1,8 @@
+[package]
+name = "eonrs-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core runtime state for lifted ARMv6K code: CpuState, GuestPtr, GuestMemory, and FunctionDispatchTable."
+
+[dependencies]

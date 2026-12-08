@@ -1,6 +1,9 @@
-# Build artifacts
+# Build & release artifacts
 /target/
+/dist/
 **/*.rs.bk
+launcher/bin/
+launcher/obj/
 
 # NEVER commit game files, dumps, ROMs, or extracted binaries
 orig/

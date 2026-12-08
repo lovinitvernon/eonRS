@@ -1,0 +1,183 @@
+<UserControl x:Class="EonRS.Launcher.Views.SoaringBackdrop"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             IsHitTestVisible="False">
+    <Grid ClipToBounds="True" Background="{DynamicResource Launcher.Window}">
+        <Viewbox Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Canvas Width="1600" Height="900" ClipToBounds="True">
+                <!-- Lighter Hoenn Dusk Sky -->
+                <Rectangle Width="1600" Height="620" Fill="{DynamicResource Sky.Gradient}" />
+
+                <!-- Warm Dusk Sun & Atmospheric Horizon Glow -->
+                <Ellipse Canvas.Left="460" Canvas.Top="280" Width="1100" Height="640"
+                         Fill="{DynamicResource Sky.HorizonGlow}" Opacity="0.92" />
+                <Ellipse Canvas.Left="960" Canvas.Top="490" Width="260" Height="220"
+                         Fill="#66FDE68A" Opacity="0.52" />
+
+                <!-- High Dusk Cloud Ribbons -->
+                <Path Data="M 100,145 C 490,45 960,175 1540,55 L 1600,175 C 1060,285 560,155 100,245 Z"
+                      Fill="{DynamicResource Latios.Stream}" Opacity="0.14" />
+                <Path Data="M 240,260 C 660,165 1100,295 1600,170 L 1600,285 C 1120,395 680,255 240,340 Z"
+                      Fill="{DynamicResource Latias.Stream}" Opacity="0.13" />
+
+                <!-- Subtle Early-Evening Stars in Upper Twilight -->
+                <Canvas Opacity="0.58">
+                    <Ellipse Canvas.Left="190" Canvas.Top="78" Width="2.5" Height="2.5" Fill="#DDFFFFFF" />
+                    <Ellipse Canvas.Left="415" Canvas.Top="112" Width="2" Height="2" Fill="#BBE0F2FE" />
+                    <Ellipse Canvas.Left="640" Canvas.Top="64" Width="3" Height="3" Fill="#EEFFFFFF" />
+                    <Ellipse Canvas.Left="860" Canvas.Top="96" Width="2.5" Height="2.5" Fill="#CCBAE6FD" />
+                    <Ellipse Canvas.Left="1120" Canvas.Top="58" Width="2.5" Height="2.5" Fill="#DDFFFFFF" />
+                    <Ellipse Canvas.Left="1395" Canvas.Top="82" Width="3" Height="3" Fill="#EEFFE4E6" />
+                    <Path Data="M 980,74 L 983,83 L 992,86 L 983,89 L 980,98 L 977,89 L 968,86 L 977,83 Z"
+                          Fill="#EEBAE6FD" />
+                    <Path Data="M 1458,118 L 1460.5,125 L 1467.5,127.5 L 1460.5,130 L 1458,137 L 1455.5,130 L 1448.5,127.5 L 1455.5,125 Z"
+                          Fill="#EEFFE4E6" />
+                </Canvas>
+
+                <!-- Soft Dusk Cloud Banks Along the Sea Horizon -->
+                <Path Data="M 0,555 C 140,522 290,530 430,552 C 540,518 690,516 830,548 C 960,515 1130,512 1280,545 C 1400,525 1510,530 1600,548 L 1600,612 L 0,612 Z"
+                      Fill="#3DFDA4AF" />
+                <Path Data="M 160,578 C 310,548 480,556 640,574 C 790,544 960,546 1120,572 C 1270,550 1440,554 1600,576 L 1600,614 L 0,614 Z"
+                      Fill="#443B2F63" />
+
+                <!-- ========================================================= -->
+                <!-- PROMINENT HOENN SEA HORIZON & WATER REFLECTIONS           -->
+                <!-- ========================================================= -->
+                <Rectangle Canvas.Top="606" Width="1600" Height="294" Fill="{DynamicResource Ocean.Gradient}" />
+
+                <!-- Distant Hoenn Island Silhouettes on the Horizon -->
+                <Path Data="M 620,608 C 685,590 745,584 810,592 C 865,570 935,562 1005,582 C 1060,555 1135,552 1205,578 C 1265,568 1335,582 1395,596 C 1465,584 1530,590 1600,608 Z"
+                      Fill="#FF1D2447" Opacity="0.82" />
+                <Path Data="M 80,608 C 145,594 210,588 280,598 C 330,590 385,594 440,608 Z"
+                      Fill="#FF232B52" Opacity="0.65" />
+
+                <!-- Luminous Dusk Sea Horizon Line -->
+                <Rectangle Canvas.Left="0" Canvas.Top="605" Width="1600" Height="2.5" Fill="#99FDE68A" />
+                <Rectangle Canvas.Left="300" Canvas.Top="607" Width="1100" Height="2" Fill="#66BAE6FD" />
+
+                <!-- Specular Dusk & Sapphire Shimmer Across the Sea -->
+                <Ellipse Canvas.Left="850" Canvas.Top="614" Width="460" Height="8" Fill="#66FDE68A" />
+                <Ellipse Canvas.Left="905" Canvas.Top="629" Width="350" Height="6" Fill="#55FDBA74" />
+                <Ellipse Canvas.Left="950" Canvas.Top="646" Width="260" Height="5" Fill="#44FDA4AF" />
+                <Ellipse Canvas.Left="990" Canvas.Top="666" Width="180" Height="4" Fill="#38BAE6FD" />
+                <Ellipse Canvas.Left="1020" Canvas.Top="688" Width="120" Height="3" Fill="#2EBAE6FD" />
+
+                <!-- Subtle Wide Ocean Wave Ripples -->
+                <Rectangle Canvas.Left="140" Canvas.Top="642" Width="180" Height="1.5" Fill="#28E0F2FE" />
+                <Rectangle Canvas.Left="460" Canvas.Top="672" Width="220" Height="1.5" Fill="#26FDE68A" />
+                <Rectangle Canvas.Left="1280" Canvas.Top="655" Width="210" Height="1.5" Fill="#28FDA4AF" />
+                <Rectangle Canvas.Left="240" Canvas.Top="715" Width="260" Height="1.5" Fill="#20BAE6FD" />
+                <Rectangle Canvas.Left="1180" Canvas.Top="728" Width="240" Height="1.5" Fill="#22E0F2FE" />
+
+                <!-- Intertwining Soaring Slipstreams (Scaled for Bigger Jets) -->
+                <Path Data="M 120,760 C 460,655 785,445 1175,205"
+                      Stroke="{DynamicResource Latios.Stream}" StrokeThickness="24"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.26" />
+                <Path Data="M 210,825 C 535,715 765,535 965,335"
+                      Stroke="{DynamicResource Latias.Stream}" StrokeThickness="20"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.26" />
+
+                <Path Data="M 165,745 C 495,640 805,435 1175,205"
+                      Stroke="{DynamicResource Latios.Stream}" StrokeThickness="6"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.92" />
+                <Path Data="M 295,710 C 595,605 865,410 1148,238"
+                      Stroke="#88E0F2FE" StrokeThickness="2.2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.72" />
+
+                <Path Data="M 255,810 C 565,702 780,524 965,335"
+                      Stroke="{DynamicResource Latias.Stream}" StrokeThickness="5"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.92" />
+                <Path Data="M 365,776 C 630,670 815,500 945,365"
+                      Stroke="#88FFE4E6" StrokeThickness="2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.68" />
+
+                <!-- ========================================================= -->
+                <!-- LATIOS — Bigger Jet-Dragon Silhouette (1.45x Scale)       -->
+                <!-- ========================================================= -->
+                <Canvas Canvas.Left="1040" Canvas.Top="105">
+                    <Canvas.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform ScaleX="1.45" ScaleY="1.45" CenterX="130" CenterY="90" />
+                            <RotateTransform Angle="-17" CenterX="130" CenterY="90" />
+                        </TransformGroup>
+                    </Canvas.RenderTransform>
+
+                    <Ellipse Canvas.Left="15" Canvas.Top="10" Width="250" Height="140"
+                             Fill="{DynamicResource Sky.HorizonGlow}" Opacity="0.46" />
+                    <Path Data="M 116,78 C 94,54 66,26 42,8 C 56,5 70,6 82,12 C 106,30 132,52 154,70 Z"
+                          Fill="#FF1E3A8A" Opacity="0.92" />
+                    <Path Data="M 8,92 C 22,84 36,78 48,74 L 30,58 C 44,58 58,64 70,71 C 106,68 146,63 182,55 C 206,49 230,41 254,41 C 248,50 232,59 212,66 C 194,74 170,82 142,87 C 104,93 68,96 42,97 L 20,111 C 22,102 28,96 34,93 Z"
+                          Fill="{DynamicResource Latios.Body}" />
+                    <Path Data="M 150,70 C 174,63 200,52 232,43 C 242,40 250,40 254,41 C 246,51 228,60 206,67 C 188,72 168,75 150,70 Z"
+                          Fill="#FFEFF6FF" Opacity="0.98" />
+                    <Path Data="M 196,52 C 190,38 188,26 194,18 C 202,26 208,36 212,47 Z"
+                          Fill="#FFDBEAFE" Opacity="0.95" />
+                    <Path Data="M 206,50 C 204,34 206,20 215,12 C 220,23 222,35 222,46 Z"
+                          Fill="#FFF8FAFC" />
+                    <Path Data="M 156,82 C 166,92 178,96 190,94 C 182,88 172,83 164,80 Z"
+                          Fill="#FF93C5FD" Opacity="0.88" />
+                    <Path Data="M 222,47 L 231,45 L 226,50 Z" Fill="#FFFB7185" />
+                    <Path Data="M 164,74 L 177,70 L 172,80 Z" Fill="#FFFB7185" />
+                    <Path Data="M 128,76 C 96,104 62,130 30,152 C 46,154 62,151 74,143 C 106,120 138,98 168,78 Z"
+                          Fill="{DynamicResource Latios.Wing}" />
+                    <Path Data="M 136,77 C 106,102 76,126 50,147 C 59,148 67,146 74,142 C 104,120 134,98 160,78 Z"
+                          Fill="#88BAE6FD" />
+                </Canvas>
+
+                <!-- ========================================================= -->
+                <!-- LATIAS — Bigger Agile Silhouette Alongside (1.40x Scale)  -->
+                <!-- ========================================================= -->
+                <Canvas Canvas.Left="840" Canvas.Top="265">
+                    <Canvas.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform ScaleX="1.40" ScaleY="1.40" CenterX="100" CenterY="70" />
+                            <RotateTransform Angle="-14" CenterX="100" CenterY="70" />
+                        </TransformGroup>
+                    </Canvas.RenderTransform>
+
+                    <Ellipse Canvas.Left="18" Canvas.Top="12" Width="190" Height="110"
+                             Fill="{DynamicResource Sky.HorizonGlow}" Opacity="0.38" />
+                    <Path Data="M 90,62 C 72,42 50,22 32,10 C 44,8 56,9 66,14 C 84,28 104,44 122,58 Z"
+                          Fill="#FF9F1239" Opacity="0.90" />
+                    <Path Data="M 10,74 C 22,67 34,62 44,59 L 28,46 C 40,46 52,51 62,57 C 90,54 122,50 150,44 C 170,39 188,34 204,35 C 198,43 184,50 168,56 C 150,63 122,69 92,73 C 66,76 46,77 38,78 L 20,89 C 22,82 26,77 32,75 Z"
+                          Fill="{DynamicResource Latias.Body}" />
+                    <Path Data="M 122,56 C 144,50 166,41 190,36 C 197,34 202,34 204,35 C 198,43 182,51 164,56 C 148,60 134,61 122,56 Z"
+                          Fill="#FFFFF1F2" Opacity="0.98" />
+                    <Path Data="M 158,42 C 153,31 153,21 159,15 C 165,21 170,30 172,39 Z"
+                          Fill="#FFFFE4E6" Opacity="0.95" />
+                    <Path Data="M 166,40 C 165,28 168,17 176,11 C 180,19 181,29 180,38 Z"
+                          Fill="#FFFFFFFF" />
+                    <Path Data="M 180,39 L 188,37.5 L 184,42 Z" Fill="#FFFBBF24" />
+                    <Path Data="M 132,59 L 143,56 L 139,64 Z" Fill="#FF60A5FA" />
+                    <Path Data="M 102,62 C 76,84 50,104 26,122 C 39,123 52,120 62,114 C 86,96 112,78 134,63 Z"
+                          Fill="{DynamicResource Latias.Wing}" />
+                    <Path Data="M 108,62 C 84,82 62,100 42,117 C 49,118 56,116 62,113 C 85,96 108,78 128,63 Z"
+                          Fill="#88FECDD3" />
+                </Canvas>
+            </Canvas>
+        </Viewbox>
+
+        <!-- Lighter Edge Scrims so Dusk Sky, Jets & Sea Horizon Shine Through -->
+        <Rectangle>
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0.5" EndPoint="0.45,0.5">
+                    <GradientStop Color="#660B1122" Offset="0" />
+                    <GradientStop Color="#000B1122" Offset="1" />
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle>
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0.5,0.72" EndPoint="0.5,1">
+                    <GradientStop Color="#000B1122" Offset="0" />
+                    <GradientStop Color="#990B1122" Offset="1" />
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+
+        <!-- Soft Dimming Scrim for Inner Tabs (Setup, What's New, Settings) -->
+        <Rectangle Fill="{DynamicResource Launcher.InnerPageScrim}"
+                   Visibility="{Binding IsDimmed, ElementName=Root, Converter={StaticResource BooleanVisibility}}" />
+    </Grid>
+</UserControl>

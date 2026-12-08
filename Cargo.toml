@@ -3,6 +3,9 @@ resolver = "2"
 members = [
     "crates/eonrs-loader",
     "crates/eonrs-atlas",
+    "crates/eonrs-runtime",
+    "crates/eonrs-lift",
+    "crates/eonrs-diff",
     "crates/eonrs-cli",
 ]
 

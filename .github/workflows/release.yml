@@ -1,0 +1,90 @@
+name: Release (win-x64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  package-win-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run Rust workspace tests (synthetic fixtures, no game files)
+        shell: pwsh
+        run: cargo test --workspace
+
+      - name: Determine release version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}"
+          } else {
+            $ver = "${{ github.ref_name }}"
+          }
+          if (-not $ver.StartsWith("v")) { $ver = "v$ver" }
+          "tag=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Build and package win-x64 release zip
+        shell: pwsh
+        run: .\scripts\package-release.ps1 -Version "${{ steps.version.outputs.tag }}"
+
+      - name: Verify zip contains no game files or recompiled game code
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = "dist\eonRS-${{ steps.version.outputs.tag }}-win-x64.zip"
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath))
+          try {
+            $entries = $zip.Entries | ForEach-Object { $_.FullName }
+            Write-Host "Zip entries:"
+            $entries | ForEach-Object { Write-Host "  $_" }
+            $allowed = @("EonRS.Launcher.exe", "eonrs-cli.exe", "README.md", "SHA256SUMS.txt")
+            foreach ($e in $entries) {
+              if ($allowed -notcontains $e) {
+                throw "Unexpected entry in release zip: $e"
+              }
+            }
+          } finally {
+            $zip.Dispose()
+          }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eonRS-${{ steps.version.outputs.tag }}-win-x64
+          path: |
+            dist/eonRS-${{ steps.version.outputs.tag }}-win-x64.zip
+            dist/eonRS-${{ steps.version.outputs.tag }}-win-x64.zip.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/eonRS-${{ steps.version.outputs.tag }}-win-x64.zip
+            dist/eonRS-${{ steps.version.outputs.tag }}-win-x64.zip.sha256

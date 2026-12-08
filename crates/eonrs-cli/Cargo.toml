@@ -8,4 +8,5 @@ description = "CLI for loading user-dumped ORAS binaries, importing Progress Atl
 [dependencies]
 eonrs-loader = { path = "../eonrs-loader" }
 eonrs-atlas = { path = "../eonrs-atlas" }
+serde.workspace = true
 serde_json.workspace = true

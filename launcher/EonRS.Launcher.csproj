@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>EonRS.Launcher</RootNamespace>
+    <AssemblyName>EonRS.Launcher</AssemblyName>
+    <ApplicationIcon>Assets\eon-icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\eon-icon.ico" />
+    <Resource Include="Assets\eon-icon.png" />
+  </ItemGroup>
+</Project>

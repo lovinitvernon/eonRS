@@ -1,0 +1,83 @@
+using System.IO;
+using System.Text.Json;
+
+namespace EonRS.Launcher.Properties;
+
+public static class SettingsStore
+{
+    private sealed class Settings
+    {
+        public string DumpFolder { get; set; } = "";
+        public string SelectedEdition { get; set; } = "alpha_sapphire";
+        public string ResolutionScale { get; set; } = "3x";
+        public string ScreenLayout { get; set; } = "large_top";
+        public string WindowMode { get; set; } = "Windowed";
+        public string PresentationFilter { get; set; } = "Linear";
+        public bool ExperimentalWidescreen { get; set; }
+        public string ThemeId { get; set; } = "duo";
+    }
+
+    private static readonly string Folder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "eonRS", "Launcher");
+    private static readonly string FilePath = Path.Combine(Folder, "settings.json");
+    private static Settings _settings = Load();
+
+    public static string DumpFolder
+    {
+        get => _settings.DumpFolder;
+        set { _settings.DumpFolder = value?.Trim() ?? ""; Save(); }
+    }
+    public static string SelectedEdition
+    {
+        get => _settings.SelectedEdition;
+        set { _settings.SelectedEdition = value; Save(); }
+    }
+    public static string ResolutionScale
+    {
+        get => _settings.ResolutionScale;
+        set { _settings.ResolutionScale = value; Save(); }
+    }
+    public static string ScreenLayout
+    {
+        get => _settings.ScreenLayout;
+        set { _settings.ScreenLayout = value; Save(); }
+    }
+    public static string WindowMode
+    {
+        get => _settings.WindowMode;
+        set { _settings.WindowMode = value; Save(); }
+    }
+    public static string PresentationFilter
+    {
+        get => _settings.PresentationFilter;
+        set { _settings.PresentationFilter = value; Save(); }
+    }
+    public static bool ExperimentalWidescreen
+    {
+        get => _settings.ExperimentalWidescreen;
+        set { _settings.ExperimentalWidescreen = value; Save(); }
+    }
+    public static string ThemeId
+    {
+        get => _settings.ThemeId;
+        set { _settings.ThemeId = value; Save(); }
+    }
+
+    private static Settings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+        }
+        catch { }
+        return new Settings();
+    }
+
+    private static void Save()
+    {
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true }));
+    }
+}

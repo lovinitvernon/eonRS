@@ -1,0 +1,11 @@
+[package]
+name = "eonrs-lift"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ARMv6K-to-Rust static lifter (ARM mode only for Step 4)."
+
+[dependencies]
+eonrs-atlas = { path = "../eonrs-atlas" }
+eonrs-loader = { path = "../eonrs-loader" }
+thiserror.workspace = true

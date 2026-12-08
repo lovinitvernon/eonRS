@@ -1,3 +1,5 @@
+mod bridge;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -32,6 +34,13 @@ fn main() -> ExitCode {
             }
         },
         "recover-jump-tables" => match cmd_recover_jump_tables(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "bridge" => match bridge::run_bridge() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");
