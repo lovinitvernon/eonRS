@@ -1,5 +1,6 @@
 // Small synthetic Thumb programs compiled by build.rs; independent of game assets.
 pub const THUMB_CASES: &[(&str, &[u16])] = &[
+    ("thumb_mov_pc_over_data", &[0xb500, 0x4678, 0x3006, 0x4687, 0xbd00, 0xffff, 0x202a, 0xbd00]),
     (
         "thumb_pc",
         &[
@@ -49,3 +50,28 @@ pub const THUMB_CASES: &[(&str, &[u16])] = &[
     ("thumb_blx_arm_reg", &[0xb500, 0x47a8, 0xbd00]),
     ("thumb_bx_arm", &[0x4728]),
 ];
+
+/// A complete caller/table/ARM-helper image for independent execution in arm_ref.
+pub fn switch8_bytes() -> Vec<u8> {
+    let mut bytes: Vec<u8> = [0xb500u16, 0x0003, 0xf000, 0xe87c]
+        .iter()
+        .flat_map(|h| h.to_le_bytes())
+        .collect();
+    bytes.extend_from_slice(&[3, 3, 5, 7, 9, 0]);
+    for value in [11u16, 22, 33, 44] {
+        bytes.extend_from_slice(&(0x2000 | value).to_le_bytes());
+        bytes.extend_from_slice(&0xbd00u16.to_le_bytes());
+    }
+    bytes.resize(0x100, 0);
+    for w in [
+        0xe55ec001u32,
+        0xe153000c,
+        0x27de300c,
+        0x37de3003,
+        0xe08ec083,
+        0xe12fff1c,
+    ] {
+        bytes.extend_from_slice(&w.to_le_bytes());
+    }
+    bytes
+}

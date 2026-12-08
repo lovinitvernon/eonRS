@@ -69,11 +69,15 @@ fn build_thumb_tests() {
         source.push_str(&lift_arm_function(&LiftInput { module: "synthetic", symbol: name, entry_addr: 0x1000, bytes: &bytes, jump_tables: &[] }).unwrap().rust_source);
     }
     source.push_str(&eonrs_lift::lift_thumb_function(&LiftInput { module: "synthetic", symbol: "thumb_callee", entry_addr: 0x2000, bytes: &[1, 0x30, 0x70, 0x47], jump_tables: &[] }).unwrap().rust_source);
+    source.push_str(&eonrs_lift::lift_thumb_function_with_switch8(&LiftInput { module: "synthetic", symbol: "thumb_switch8", entry_addr: 0x1000, bytes: &thumb_cases::switch8_bytes(), jump_tables: &[] }, &[0x1100]).unwrap().rust_source);
     source.push_str("pub const FUNCTIONS: &[eonrs_runtime::LiftedFn] = &[");
     for &(name, _) in thumb_cases::THUMB_CASES { write!(source, "{name},").unwrap(); }
     source.push_str("];\n");
     fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("thumb_tests.rs"), source).unwrap();
 }
+
+#[path = "build/thumb_atlas.rs"]
+mod thumb_atlas;
 
 fn main() {
     build_thumb_tests();
@@ -140,6 +144,7 @@ fn main() {
 
     // 3. Lift every matched VFP function plus atlas VFP functions (op-diverse) into `lifted_vfp50.rs`.
     generate_lifted_vfp50(&decomp_dir, &image, &out_dir);
+    thumb_atlas::generate(&decomp_dir, &image, &out_dir);
 
     println!("cargo:rustc-cfg=has_diff_targets");
 }

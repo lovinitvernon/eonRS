@@ -33,15 +33,20 @@ pub struct LiftedFunction {
 /// Lift one ARM-mode function into a compilable Rust function taking
 /// `(&mut CpuState, &mut GuestMemory, &mut RuntimeCtx)`.
 pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
-    lift_function(input, false)
+    lift_function(input, false, &[])
 }
 
 /// Lift Thumb-1 code, including paired BL/BLX instructions.
 pub fn lift_thumb_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
-    lift_function(input, true)
+    lift_function(input, true, &[])
 }
 
-fn lift_function(input: &LiftInput<'_>, thumb: bool) -> Result<LiftedFunction> {
+/// Lift Thumb code with verified ARM common-switch8 helper addresses.
+pub fn lift_thumb_function_with_switch8(input: &LiftInput<'_>, helpers: &[u32]) -> Result<LiftedFunction> {
+    lift_function(input, true, helpers)
+}
+
+fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) -> Result<LiftedFunction> {
     let stride = if thumb { 2 } else { 4 };
     if input.bytes.is_empty() || (input.bytes.len() % stride as usize) != 0 {
         return Err(LiftError::InvalidSlice {
@@ -85,10 +90,17 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool) -> Result<LiftedFunction> {
     // Pass 1: decode instructions, find PC-relative literal pools and internal branch targets.
     let mut decoded: BTreeMap<u32, (u32, ArmInsn)> = BTreeMap::new();
     let mut lit_pool_values: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut switches: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     let mut widths = BTreeMap::new();
     let mut pc = entry;
+    let mut pending = BTreeSet::from([entry]);
 
-    while pc < end {
+    loop {
+        if thumb {
+            let Some(next) = pending.pop_first() else { break };
+            pc = next;
+            if pc < entry || pc >= end || decoded.contains_key(&pc) { continue; }
+        } else if pc >= end { break; }
         if data_addrs.contains(&pc) {
             pc = pc.saturating_add(4);
             continue;
@@ -154,6 +166,53 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool) -> Result<LiftedFunction> {
             }
         }
 
+        if thumb {
+            let next = pc.wrapping_add(width);
+            // Resolve short position-independent jump/call idioms before pruning
+            // unreachable bytes. MOV PC preserves Thumb; BX uses target bit zero.
+            let indirect = match insn {
+                ArmInsn::Bx { rm, .. } => Some((rm, true)),
+                ArmInsn::DataProc { op: DataOp::Mov, rd: 15,
+                    rhs: ShiftedOperand::RegImm { rm, shift_type: 0, imm5: 0 }, .. } => Some((rm, false)),
+                _ => None,
+            };
+            if let Some((rm, exchange)) = indirect {
+                if rm < 8 && pc >= entry + 4 {
+                    let off = (pc - entry) as usize;
+                    let a = u16::from_le_bytes(input.bytes[off-4..off-2].try_into().unwrap());
+                    let b = u16::from_le_bytes(input.bytes[off-2..off].try_into().unwrap());
+                    if a == (0x4678 | u16::from(rm)) && (b & 0xf700) == (0x3000 | (u16::from(rm) << 8)) {
+                        let imm = u32::from(b & 255);
+                        let target = if b & 0x800 == 0 { pc.wrapping_add(imm) } else { pc.wrapping_sub(imm) };
+                        if !exchange || target & 1 != 0 { pending.insert(target & !1); }
+                    }
+                }
+            }
+            if matches!(insn, ArmInsn::BlxImm { target } if switch8_helpers.contains(&target)) {
+                // LR points one byte beyond the count byte. The last table entry is default.
+                let off = (next - entry) as usize;
+                let count = *input.bytes.get(off).ok_or_else(|| LiftError::InvalidSlice { name: input.symbol.into(), len: input.bytes.len() })? as usize;
+                let table = input.bytes.get(off + 1..off + count + 2).ok_or_else(|| LiftError::InvalidSlice { name: input.symbol.into(), len: input.bytes.len() })?;
+                let targets: Vec<_> = table.iter().map(|&delta| next.wrapping_add(u32::from(delta) * 2)).collect();
+                if targets.iter().any(|&t| t < next + (count as u32 + 3) / 2 * 2 || t >= end) {
+                    return Err(LiftError::InvalidSlice { name: input.symbol.into(), len: input.bytes.len() });
+                }
+                pending.extend(targets.iter().copied());
+                internal_targets.extend(targets.iter().copied());
+                switches.insert(pc, targets);
+            } else {
+                match insn {
+                    ArmInsn::Branch { cond, link, target } => {
+                        pending.insert(target);
+                        if link || cond != 14 { pending.insert(next); }
+                    }
+                    ArmInsn::Bx { link: false, .. }
+                    | ArmInsn::BlockTransfer { load: true, reg_mask: 0x8000..=0xffff, .. } => {}
+                    ArmInsn::DataProc { rd: 15, op: DataOp::Mov, rhs: ShiftedOperand::RegImm { rm: 14, .. }, .. } => {}
+                    _ => { pending.insert(next); }
+                }
+            }
+        }
         decoded.insert(pc, (w, insn));
         pc = pc.saturating_add(width);
     }
@@ -206,7 +265,7 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool) -> Result<LiftedFunction> {
         writeln!(out, "    let mut pc: u32 = 0x{entry:08X};").unwrap();
         writeln!(out, "    loop {{").unwrap();
         writeln!(out, "        if rt.max_blocks != 0 {{").unwrap();
-        writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.timed_out = true; return; }}").unwrap();
+        writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.timed_out = true; cpu.r[15] = pc; return; }}").unwrap();
         writeln!(out, "            rt.blocks_executed += 1;").unwrap();
         writeln!(out, "        }}").unwrap();
         writeln!(out, "        match pc {{").unwrap();
@@ -219,7 +278,17 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool) -> Result<LiftedFunction> {
             let mut terminated = false;
             while cur < blk_end {
                 if let Some(&(w, insn)) = decoded.get(&cur) {
-                    if let Some(jt) = jt_by_dispatch.get(&cur) {
+                    if let Some(targets) = switches.get(&cur) {
+                        let count = targets.len() - 1;
+                        writeln!(out, "                cpu.r[14] = 0x{:X};", (cur + 4) | 1).unwrap();
+                        writeln!(out, "                let index = cpu.r[3];").unwrap();
+                        writeln!(out, "                let _ = cpu.sub_flags(index, {count}, true);").unwrap();
+                        writeln!(out, "                let targets: &[u32] = &{:?};", targets).unwrap();
+                        writeln!(out, "                let target = targets[(index as usize).min({count})];").unwrap();
+                        writeln!(out, "                cpu.r[3] = (target - 0x{:X}) / 2;", cur + 4).unwrap();
+                        writeln!(out, "                cpu.r[12] = target | 1; cpu.thumb = true; pc = target; continue;").unwrap();
+                        terminated = true;
+                    } else if let Some(jt) = jt_by_dispatch.get(&cur) {
                         emit_jump_table(&mut out, "                ", jt, w);
                     } else {
                         terminated = emit_insn(

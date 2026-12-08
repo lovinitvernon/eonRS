@@ -43,3 +43,8 @@ extern "C" {
     pub fn cpp_f_DllBattle_000508A8(obj: *mut u8);
     pub fn cpp_f_DllField_000E5E98(obj: *mut u8, i: i32) -> u32;
 }
+
+#[cfg(has_diff_targets)]
+pub mod lifted_thumb {
+    include!(concat!(env!("OUT_DIR"), "/lifted_thumb.rs"));
+}

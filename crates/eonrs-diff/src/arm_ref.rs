@@ -37,6 +37,15 @@ pub fn run_arm_ref_with_calls<F>(
 where
     F: FnMut(u32, &mut CpuState, &mut GuestMemory),
 {
+    run_arm_ref_with_switch8(entry_addr, code_bytes, cpu, mem, max_steps, &[], on_external_call)
+}
+
+/// As above, with verified ARM common-switch8 helper entry addresses.
+/// The helper effects are interpreted independently from the lifter's table lowering.
+#[allow(clippy::too_many_arguments)]
+pub fn run_arm_ref_with_switch8<F>(entry_addr: u32, code_bytes: &[u8], cpu: &mut CpuState,
+    mem: &mut GuestMemory, max_steps: usize, helpers: &[u32], on_external_call: &mut F) -> Result<usize, String>
+where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
     let entry_addr = entry_addr & !1;
     let code_end = entry_addr.wrapping_add(code_bytes.len() as u32);
     cpu.r[15] = entry_addr;
@@ -63,6 +72,18 @@ where
             let suffix = code_bytes.get(off + 2..off + 4).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
             exec_thumb(h, suffix, pc, cpu, mem, &read_code_u32)?;
             let target = cpu.r[15];
+            if !cpu.thumb && helpers.contains(&target) && h & 0xf800 == 0xf000 {
+                let lr = cpu.r[14];
+                let read = |addr: u32| code_bytes.get(addr.wrapping_sub(entry_addr) as usize).copied().ok_or_else(|| format!("switch8 table outside code at {addr:08X}"));
+                cpu.r[12] = u32::from(read(lr.wrapping_sub(1))?);
+                sub_with_flags(cpu.r[3], cpu.r[12], true, cpu);
+                let index = if cpu.c { cpu.r[12] } else { cpu.r[3] };
+                cpu.r[3] = u32::from(read(lr.wrapping_add(index))?);
+                cpu.r[12] = lr.wrapping_add(cpu.r[3] << 1);
+                cpu.thumb = cpu.r[12] & 1 != 0;
+                cpu.r[15] = cpu.r[12] & !1;
+                continue;
+            }
             if target != RETURN_SENTINEL && (target < entry_addr || target >= code_end) {
                 on_external_call(target, cpu, mem);
                 if (h & 0xff00 == 0x4700 && h & 0x80 != 0) || h & 0xf800 == 0xf000 {

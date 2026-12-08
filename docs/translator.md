@@ -254,3 +254,47 @@ including mixed ARM/Thumb calls, registers, NZCV, memory, and the final T bit.
 pools, arithmetic, transfers, loops, long branches and interworking in both
 directions without requiring game assets. Atlas-wide Thumb lifting is outside
 this step.
+
+### Atlas Thumb lifting and switch8 (Step 6B-2)
+
+The original `functions.csv` has 1,191 Thumb-labelled records. A reproducible
+Capstone control-flow audit plus byte-reviewed exceptions corrects 647 records
+to ARM and two to data; 294 records also need boundary adjustments. These are
+record corrections, not 647 newly discovered ARM functions: many records split
+an ARM instruction or an existing function. The source atlas is not rewritten.
+`config/as-v1.4/thumb_atlas_corrections.csv` preserves each original address and
+size, corrected ISA/bounds, evidence word/address, explanation and body SHA-256.
+The adjacent JSON pins the original binary, function CSV and jump-table inputs.
+Reproduce it with `python scripts/audit_thumb_atlas.py` (requires Capstone and
+the local dump plus the recovered `.cache/jump_tables.json`). Build-time hash
+checks reject stale corrections rather than applying them to another dump.
+
+All 542 remaining Thumb entries are lifted and compiled by `eonrs-diff/build.rs`.
+The generated `OUT_DIR/thumb_atlas_report.csv` accounts for all 1,191 original
+records; reclassified ARM/data records are not counted as Thumb lift successes.
+The build fails on any remaining Thumb lift error or unaccounted record. This
+step does not expand ARM instruction support for the reclassified records.
+
+Thumb code discovery follows direct control flow instead of decoding trailing
+padding or literal pools as instructions. `lift_thumb_function_with_switch8`
+accepts verified common-switch8 helper addresses. The build locates the exact
+six-instruction ARM helper signature (AS 1.4: `0x004F2E74`) and lowers its Thumb
+BLX call, inline count/byte table, unsigned default selection, NZCV, r3, r12,
+and LR effects into local dispatch. The real call site is `0x00104358` in the
+function at `0x00104324`. Table destinations become reachable instruction
+leaders; table bytes are never decoded as code. Malformed/truncated tables
+are rejected. The independent reference implementation reads the same table
+and applies the helper's instruction effects without using the lifter IR.
+
+Validation adds 200 randomized switch8 callers with the actual ARM helper in
+the code image to the existing 200 random Thumb sequences. Unicorn and the raw
+reference interpreter execute those helper instructions, independently checking
+the optimized helper path used by the atlas test. Synthetic compiled tests cover
+case/default boundaries and flags. The atlas differential selects the 50 largest
+16–256-byte PUSH-LR Thumb bodies (with the switch8 caller forced into the set)
+before running any trials. It compares r0–r14, NZCV/T, 64 KiB RAM and ordered
+external-call arguments/modes, using a deterministic external-call stub and
+20 small-input trials per function. Of 1,000 matching trials, 900 terminate and
+100 match at an identical 10,000-instruction budget, including PC. No timeout
+is skipped or counted as a completed return. This is bounded differential
+validation, not proof of complete game behavior or real external callee effects.

@@ -104,3 +104,59 @@ fn arm_to_thumb_interworking_executes_lifted_callee() {
         assert_eq!(mem.data, expected_mem.data);
     }
 }
+
+#[test]
+fn switch8_matches_raw_arm_helper_including_default_and_flags() {
+    let bytes = thumb_cases::switch8_bytes();
+    for index in [0, 1, 2, 3, 4, 255, u32::MAX] {
+        let mut cpu = CpuState::default();
+        cpu.thumb = true;
+        cpu.r[0] = index;
+        cpu.r[13] = 0x8f00;
+        cpu.r[14] = RETURN_SENTINEL;
+        let mut mem = GuestMemory {
+            base_vaddr: 0x8000,
+            data: vec![0; 4096],
+            wrap_addresses: false,
+        };
+        let mut expected = cpu.clone();
+        let mut expected_mem = mem.clone();
+        eonrs_diff::arm_ref::run_arm_ref(0x1000, &bytes, &mut expected, &mut expected_mem, 100)
+            .unwrap();
+        thumb_switch8(&mut cpu, &mut mem, &mut RuntimeCtx::default());
+        assert_eq!(cpu.r[0], [11, 22, 33, 44][index.min(3) as usize]);
+        assert_eq!(&cpu.r[..15], &expected.r[..15]);
+        assert_eq!(
+            (cpu.n, cpu.z, cpu.c, cpu.v, cpu.thumb),
+            (
+                expected.n,
+                expected.z,
+                expected.c,
+                expected.v,
+                expected.thumb
+            )
+        );
+        assert_eq!(mem.data, expected_mem.data);
+        let mut intrinsic = CpuState::default();
+        intrinsic.thumb = true;
+        intrinsic.r[0] = index;
+        intrinsic.r[13] = 0x8f00;
+        intrinsic.r[14] = RETURN_SENTINEL;
+        let mut intrinsic_mem = GuestMemory {
+            base_vaddr: 0x8000,
+            data: vec![0; 4096],
+            wrap_addresses: false,
+        };
+        eonrs_diff::arm_ref::run_arm_ref_with_switch8(
+            0x1000,
+            &bytes,
+            &mut intrinsic,
+            &mut intrinsic_mem,
+            100,
+            &[0x1100],
+            &mut |_, _, _| panic!("unexpected external call"),
+        )
+        .unwrap();
+        assert_eq!(&intrinsic.r[..15], &expected.r[..15]);
+    }
+}

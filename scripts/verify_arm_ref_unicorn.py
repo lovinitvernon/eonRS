@@ -8,6 +8,7 @@
 Compares ALL r0..r14 registers, N/Z/C/V CPSR flags, and guest memory.
 
   4. 200 random Thumb-1 sequences, including BL/BLX and ARM/Thumb interworking.
+  5. 200 additional random Thumb switch8 callers executing the real ARM helper.
 Usage: verify_arm_ref_unicorn.py [--parts arm,vfp,thumb]
 """
 
@@ -242,6 +243,22 @@ def gen_random_thumb_seq(rng: random.Random, length: int) -> bytes:
             hs += [0x46B0, 0xC600 | mask, 0x4646, 0xCE00 | mask, 0x4646]
     hs += [0xBD00]  # pop pc; return to ARM sentinel
     return b"".join(struct.pack("<H", h) for h in hs)
+
+
+def gen_switch8_seq(rng: random.Random) -> bytes:
+    # Real ARM helper at +0x100; the Thumb caller's LR addresses its inline table.
+    count = rng.randint(1, 32)
+    first = (8 + count + 3) & ~1
+    offsets = [(first + 4 * i - 8) // 2 for i in range(count + 1)]
+    rng.shuffle(offsets)
+    code = bytearray(struct.pack("<4H", 0xB500, 0x0003, 0xF000, 0xE87C))
+    code += bytes([count] + offsets)
+    code += bytes(first - len(code))
+    for _ in range(count + 1):
+        code += struct.pack("<2H", 0x2000 | rng.randrange(256), 0xBD00)
+    code += bytes(0x100 - len(code))
+    code += struct.pack("<6I", 0xE55EC001, 0xE153000C, 0x27DE300C, 0x37DE3003, 0xE08EC083, 0xE12FFF1C)
+    return bytes(code)
 
 
 F32_SPECIALS = [
@@ -557,6 +574,22 @@ def main():
         else:
             thumb_mismatches.append((idx, code.hex(), [name for name,a,b in zip(["regs", "flags", "mem", "thumb"], ref, uc) if a != b]))
 
+    switch_agreed = 0
+    switch_mismatches = []
+    for idx in range(200 if "thumb" in parts else 0):
+        code = gen_switch8_seq(trng)
+        regs = [trng.getrandbits(32) for _ in range(13)] + [SP_ADDR, RETURN_SENTINEL]
+        count = code[8]
+        regs[0] = trng.choice([0, count - 1, count, count + 1, 0xFFFFFFFF, trng.randrange(count + 1)])
+        flags = tuple(bool(trng.getrandbits(1)) for _ in range(4))
+        mem = trng.randbytes(RAM_SIZE)
+        ref = run_ref(0x100000, code, regs, flags, mem, thumb=True)
+        uc = run_unicorn(0x100000, code, regs, flags, mem, thumb=True)
+        if ref == uc:
+            switch_agreed += 1
+        else:
+            switch_mismatches.append((idx, regs[0], code.hex()))
+
     proc.stdin.close()
     proc.wait()
 
@@ -579,7 +612,10 @@ def main():
         print(f"  200 random Thumb-1 sequences: {thumb_agreed} / 200 agreed")
         for mismatch in thumb_mismatches[:5]:
             print(mismatch)
-        ok &= thumb_agreed == 200
+        print(f"  200 random Thumb switch8 sequences: {switch_agreed} / 200 agreed")
+        for mismatch in switch_mismatches[:5]:
+            print(mismatch)
+        ok &= thumb_agreed == 200 and switch_agreed == 200
     sys.exit(0 if ok else 1)
 
 
