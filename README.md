@@ -1,6 +1,6 @@
 # eonRS
 
-[discord](https://discord.gg/u6fGPfDDjj)
+[discord](https://discord.gg/ZtCZ435WhP)
 
 Static recompilation of **Pokémon Omega Ruby / Alpha Sapphire (v1.4)** to native PC code, written in Rust.
 
