@@ -514,6 +514,8 @@ impl FunctionDispatchTable {
 pub enum Halt {
     /// Access to an unmapped guest page.
     Fault { addr: u32, width: u32, write: bool },
+    /// Write to a read-only guest page (code.bin `.text`/`.rodata`).
+    ReadOnlyWrite { addr: u32, width: u32 },
     /// Call/jump to an address with no lifted function registered.
     UnregisteredTarget { vaddr: u32 },
     /// The lifter could not translate this instruction (module-relative address).
@@ -579,6 +581,9 @@ impl RuntimeCtx {
                 self.call_stack.push(vaddr);
                 f(cpu, mem, self);
                 self.call_stack.pop();
+                if self.trace_calls {
+                    eprintln!("{:>4} ret  0x{vaddr:08X} r0-1 {:08X?}", self.call_stack.len(), &cpu.r[..2]);
+                }
             } else {
                 f(cpu, mem, self);
             }

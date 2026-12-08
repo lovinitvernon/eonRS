@@ -232,6 +232,140 @@ fn linear_heap_base_follows_exheader_kernel_version() {
         // GetProcessInfo(20): linear address -> physical offset
         cpu.r = [0, 0xFFFF_8001, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         rt.hle_svc(0x2B, &mut cpu, &mut mem);
-        assert_eq!(cpu.r[1], 0x2000_0000u32.wrapping_sub(base));
+        let offset = (u64::from(cpu.r[2]) << 32 | u64::from(cpu.r[1])) as i64;
+        assert_eq!(offset, 0x2000_0000 - i64::from(base), "signed linear-to-physical offset");
     }
+}
+
+/// ORAS maps the shared font with `svcMapMemoryBlock(handle, 0, ...)`. Address 0 means the
+/// block's own address (0x18000000); it used to alias 3.2 MB of font over 0x0-0x332000,
+/// replacing code.bin's .text and literal pools.
+#[test]
+fn map_memory_block_at_zero_uses_the_blocks_own_address() {
+    use eonrs_loader::sysfont;
+    let block = sysfont::build_shared_font_block(&sysfont::sample_font()).unwrap().block;
+    let mut mem = GuestMemory::new_paged();
+    mem.pages().map_new(TLS_BASE, 0x1000);
+    mem.pages().map_new(0x0800_0000, 0x1000);
+    mem.pages().map_new(0x0010_0000, 0x0004_1000); // "code.bin"
+    mem.write_u32(0x0014_02CC, 0x1774); // a literal-pool word
+    let cfg = BootConfig { shared_font: Some(block), ..Default::default() };
+    let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, &[]))), ..Default::default() };
+    let mut cpu = CpuState { tpidruro: TLS_BASE, ..Default::default() };
+    let srv = connect_srv(&mut cpu, &mut mem, &mut rt);
+    let apt = get_service(&mut cpu, &mut mem, &mut rt, srv, "APT:A");
+    ipc(&mut cpu, &mut mem, &mut rt, apt, &[0x0044_0000]);
+    let font = reply(&mem, 4);
+
+    cpu.r[0] = font;
+    cpu.r[1] = 0;
+    cpu.r[2] = 1;
+    rt.hle_svc(0x1F, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], 0, "maps (already mapped) at 0x18000000");
+    assert_eq!(mem.read_u32(0x0014_02CC), 0x1774, "code untouched");
+    assert!(!mem.pages().is_mapped(0), "nothing mapped at address 0");
+    assert_eq!(mem.read_u32(0x1800_0000), 2, "font header at its own address");
+
+    // A title's own block has no address of its own: address 0 is refused.
+    cpu.r = [0, 0, 0x1000, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    rt.hle_svc(0x1E, &mut cpu, &mut mem); // CreateMemoryBlock
+    let own = cpu.r[1];
+    cpu.r[0] = own;
+    cpu.r[1] = 0;
+    rt.hle_svc(0x1F, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], eonrs_runtime::hle::RESULT_INVALID_ADDRESS);
+    // ...and so is mapping it over live pages.
+    cpu.r[0] = own;
+    cpu.r[1] = 0x0014_0000;
+    rt.hle_svc(0x1F, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], eonrs_runtime::hle::RESULT_INVALID_ADDRESS);
+    assert_eq!(mem.read_u32(0x0014_02CC), 0x1774);
+    // A free address works.
+    cpu.r[0] = own;
+    cpu.r[1] = 0x1000_0000;
+    rt.hle_svc(0x1F, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], 0);
+    assert!(mem.pages().is_mapped(0x1000_0000));
+}
+
+/// The GSP interrupt event is signalled by VBlank (60 Hz): each wait delivers one
+/// PDC0/PDC1 pair and moves system time on by one frame.
+#[test]
+fn gsp_vblank_wait_delivers_one_frame() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    let srv = connect_srv(&mut cpu, &mut mem, &mut rt);
+    let gsp = get_service(&mut cpu, &mut mem, &mut rt, srv, "gsp::Gpu");
+    cpu.r[1] = 0;
+    rt.hle_svc(0x17, &mut cpu, &mut mem); // CreateEvent
+    let ev = cpu.r[1];
+    ipc(&mut cpu, &mut mem, &mut rt, gsp, &[0x0013_0042, 1, 0, ev]);
+    assert_eq!(reply(&mem, 1), 0x2A07);
+    let block = reply(&mem, 4);
+    cpu.r[0] = block;
+    cpu.r[1] = 0x1000_2000;
+    rt.hle_svc(0x1F, &mut cpu, &mut mem); // MapMemoryBlock
+    assert_eq!(cpu.r[0], 0);
+    let t0 = rt.os.as_ref().unwrap().tick;
+    for frame in 1..=2u32 {
+        cpu.r[0] = ev;
+        cpu.r[2] = u32::MAX;
+        cpu.r[3] = u32::MAX;
+        rt.hle_svc(0x24, &mut cpu, &mut mem); // WaitSynchronization1, forever
+        assert_eq!(cpu.r[0], 0, "no other thread: the next VBlank arrives at once");
+        assert_eq!(u32::from(mem.read_u8(0x1000_2001)), 2 * frame, "PDC0+PDC1 queued");
+    }
+    let os = rt.os.as_ref().unwrap();
+    assert_eq!(os.vblanks, 2);
+    assert_eq!(os.tick - t0, 2 * (eonrs_runtime::hle::ARM11_TICKS_PER_SEC / 60));
+}
+
+/// TriggerCmdReqQueue runs the GX command queue in GSP shared memory: DMA and memory fill
+/// are carried out, every command raises its completion interrupt, and the interrupt
+/// thread picks the completions up without waiting for a VBlank.
+#[test]
+fn gsp_command_queue_completes_with_interrupts() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    mem.pages().map_new(0x1F00_0000, 0x1000); // VRAM
+    let srv = connect_srv(&mut cpu, &mut mem, &mut rt);
+    let gsp = get_service(&mut cpu, &mut mem, &mut rt, srv, "gsp::Gpu");
+    cpu.r[1] = 0;
+    rt.hle_svc(0x17, &mut cpu, &mut mem);
+    let ev = cpu.r[1];
+    ipc(&mut cpu, &mut mem, &mut rt, gsp, &[0x0013_0042, 1, 0, ev]);
+    cpu.r[0] = reply(&mem, 4);
+    cpu.r[1] = 0x1000_2000;
+    rt.hle_svc(0x1F, &mut cpu, &mut mem);
+    let shm = 0x1000_2000;
+
+    mem.write_bytes(0x0800_0000, b"0123456789abcdef");
+    let cmds: [[u32; 8]; 3] = [
+        [0, 0x0800_0000, 0x0800_0800, 16, 0, 0, 0, 0],                      // RequestDma
+        [2, 0x1800_0000, 0x1122_3344, 0x1800_0010, 0, 0, 0, 0x0201],        // MemoryFill, 32-bit
+        [1, 0x1400_0000, 0x100, 0, 0, 0, 0, 0],                             // SubmitGpuCmdList
+    ];
+    for (i, c) in cmds.iter().enumerate() {
+        for (j, w) in c.iter().enumerate() {
+            mem.write_u32(shm + 0x820 + 0x20 * i as u32 + 4 * j as u32, *w);
+        }
+    }
+    mem.write_u8(shm + 0x801, 3);
+    ipc(&mut cpu, &mut mem, &mut rt, gsp, &[0x000C_0000]);
+    assert_eq!(reply(&mem, 1), 0);
+
+    let mut copied = [0u8; 16];
+    mem.read_bytes(0x0800_0800, &mut copied);
+    assert_eq!(&copied, b"0123456789abcdef", "DMA copied");
+    assert_eq!(mem.read_u32(0x1F00_000C), 0x1122_3344, "VRAM filled");
+    assert_eq!(mem.read_u32(0x1F00_0010), 0, "fill end is exclusive");
+    assert_eq!((mem.read_u8(shm + 0x800), mem.read_u8(shm + 0x801)), (3, 0), "queue consumed");
+    let ids: Vec<u8> = (0..3).map(|i| mem.read_u8(shm + 0xC + i)).collect();
+    assert_eq!(ids, [6, 0, 5], "DMA, PSC0, P3D");
+    assert_eq!(mem.read_u8(shm + 1), 3);
+
+    cpu.r[0] = ev;
+    cpu.r[2] = u32::MAX;
+    cpu.r[3] = u32::MAX;
+    rt.hle_svc(0x24, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], 0);
+    assert_eq!(rt.os.as_ref().unwrap().vblanks, 0, "completions are not VBlanks");
 }

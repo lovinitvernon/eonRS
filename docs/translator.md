@@ -459,7 +459,29 @@ its ExHeader asks for a kernel older than 2.44 and at `0x3000_0000` otherwise; O
 for 2.39, so the HLE now reads the kernel version from the ExHeader and uses
 `0x1400_0000` (`GetProcessInfo(20)`, the linear-to-physical offset, follows it).
 
-With the real font and RomFS, boot gets through the font setup and the first RomFS
-archive reads, then stops in the graphics initialisation (`0x130528` → `0x13FAF0` →
-memclr `0x3016E0`): the buffer the game's FCRAM allocator callback returned (about
-`0x4700_6640`) is outside every mapped region.
+**Graphics init (the "allocator returned 0x47006640" stop).** The allocator was fine; the
+code calling it was not the code in code.bin any more. ORAS maps the shared font with
+`svcMapMemoryBlock(handle, 0, ...)`, and address 0 means the block's own address
+(0x18000000 for the font). The HLE aliased the 3.2 MB block at address 0, replacing
+code.bin pages 0x100000-0x332000 (`.text` and literal pools) with font data, so a later
+literal load produced the bogus pointer. Fixes:
+- `KObj::MemBlock` carries the block's own address; `MapMemoryBlock` with address 0 uses
+  it (and refuses a block without one), and never replaces mapped pages
+  (`RESULT_INVALID_ADDRESS`), since the kernel only maps into free address space.
+- code.bin `.text`/`.rodata` are read-only pages (`PageMap::protect`); a guest write
+  stops the run with `Halt::ReadOnlyWrite` instead of corrupting code.
+- The ExHeader's static mappings are mapped (`exheader_static_mappings`: VRAM
+  0x1F000000-0x1F600000 and the two DSP windows for ORAS).
+- `GetProcessInfo(20)` is the signed `0x20000000 - linear base`; memory SVCs log their
+  arguments and results.
+
+**GSP, just enough for init (`eonrs_runtime::hle::gsp`).** VBlank (PDC0+PDC1) arrives
+only after the other runnable threads have had a turn and moves time on one frame, so the
+GSP interrupt thread no longer starves the main thread. `TriggerCmdReqQueue` runs the GX
+command queue in shared memory: DMA copies and memory fills are carried out, command
+lists/display transfers/texture copies are acknowledged without rendering, and each
+command raises its completion interrupt (DMA, PSC0/PSC1, P3D, PPF).
+
+Boot now finishes graphics initialisation and stops after the first DSP calls
+(`dsp::DSP` LoadComponent / RegisterInterruptEvents / GetSemaphoreEventHandle are not
+implemented yet) with a null-pointer write at 0x1A in `0x1643B8`.

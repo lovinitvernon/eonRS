@@ -10,6 +10,8 @@ use crate::Halt;
 pub const PAGE_SIZE: u32 = 0x1000;
 const PAGE_COUNT: usize = 1 << 20;
 const UNMAPPED: u32 = u32::MAX;
+/// Table-entry flag: the page is read-only (frame indices stay far below this bit).
+const READ_ONLY: u32 = 0x8000_0000;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct PageMap {
@@ -29,6 +31,12 @@ impl Default for PageMap {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[cold]
+#[inline(never)]
+fn read_only_write(addr: u32, width: u32) -> ! {
+    std::panic::panic_any(Halt::ReadOnlyWrite { addr, width })
 }
 
 #[cold]
@@ -93,6 +101,47 @@ impl PageMap {
         true
     }
 
+    /// Make the mapped pages over `[addr, addr+size)` read-only (or writable again). A guest
+    /// write to a read-only page stops the run with `Halt::ReadOnlyWrite`, as the 3DS MMU
+    /// faults on writes to a process's `.text`/`.rodata`.
+    pub fn protect(&mut self, addr: u32, size: u32, read_only: bool) {
+        if size == 0 {
+            return;
+        }
+        let first = addr >> 12;
+        let last = ((addr as u64 + size as u64 - 1) >> 12) as u32;
+        for p in first..=last {
+            let e = &mut self.table[p as usize];
+            if *e != UNMAPPED {
+                *e = if read_only { *e | READ_ONLY } else { *e & !READ_ONLY };
+            }
+        }
+    }
+
+    pub fn is_read_only(&self, addr: u32) -> bool {
+        let e = self.table[(addr >> 12) as usize];
+        e != UNMAPPED && e & READ_ONLY != 0
+    }
+
+    /// True if no page touching `[addr, addr+size)` is mapped.
+    pub fn is_range_free(&self, addr: u32, size: u32) -> bool {
+        if size == 0 {
+            return true;
+        }
+        let first = addr >> 12;
+        let last = (addr as u64 + size as u64 - 1).min(u32::MAX as u64) as u32 >> 12;
+        (first..=last).all(|p| self.table[p as usize] == UNMAPPED)
+    }
+
+    /// True if `[dst, dst+size)` is already an alias of `[src, src+size)`.
+    pub fn shares_frames(&self, dst: u32, src: u32, size: u32) -> bool {
+        let pages = size.div_ceil(PAGE_SIZE);
+        (0..pages).all(|i| {
+            let d = self.table[((dst >> 12) + i) as usize];
+            d != UNMAPPED && d == self.table[((src >> 12) + i) as usize]
+        })
+    }
+
     /// Remove mappings over `[addr, addr+size)` (frames are leaked; fine for a boot run).
     pub fn unmap(&mut self, addr: u32, size: u32) {
         let pages = size.div_ceil(PAGE_SIZE);
@@ -107,7 +156,7 @@ impl PageMap {
         if f == UNMAPPED {
             fault(addr, width, write);
         }
-        &self.frames[f as usize]
+        &self.frames[(f & !READ_ONLY) as usize]
     }
 
     #[inline]
@@ -115,6 +164,9 @@ impl PageMap {
         let f = self.table[(addr >> 12) as usize];
         if f == UNMAPPED {
             fault(addr, width, true);
+        }
+        if f & READ_ONLY != 0 {
+            read_only_write(addr, width);
         }
         &mut self.frames[f as usize]
     }
@@ -209,5 +261,23 @@ mod tests {
         let r = std::panic::catch_unwind(|| PageMap::new().read_u32(0x1234));
         let payload = r.unwrap_err();
         assert!(matches!(payload.downcast_ref::<Halt>(), Some(Halt::Fault { addr: 0x1234, .. })));
+    }
+
+    #[test]
+    fn writes_to_read_only_pages_halt() {
+        let mut m = PageMap::new();
+        m.map_new(0x0010_0000, 0x2000);
+        m.write_u32(0x0010_1000, 0x1774);
+        m.protect(0x0010_1000, 0x1000, true);
+        assert!(m.is_read_only(0x0010_1FFF) && !m.is_read_only(0x0010_0000));
+        assert_eq!(m.read_u32(0x0010_1000), 0x1774, "reads still work");
+        m.write_u32(0x0010_0FFC, 1); // the page before stays writable
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.write_u8(0x0010_1002, 0)));
+        let payload = r.unwrap_err();
+        assert!(matches!(payload.downcast_ref::<Halt>(), Some(Halt::ReadOnlyWrite { addr: 0x0010_1002, width: 1 })));
+        assert_eq!(m.read_u32(0x0010_1000), 0x1774, "nothing was written");
+        // A write straddling into the read-only page is refused too.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.write_u32(0x0010_0FFE, 0)));
+        assert!(r.is_err());
     }
 }

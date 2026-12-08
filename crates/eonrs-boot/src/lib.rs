@@ -253,13 +253,51 @@ fn read_stack_size(opts: &LoadOptions) -> u32 {
         .unwrap_or(0x4000)
 }
 
-fn setup_memory(image: &GameImage, mem: &mut GuestMemory, stack_size: u32) {
+/// Static mappings the ExHeader's ARM11 kernel capabilities grant the process:
+/// "map address range" descriptor pairs (`0xFF8xxxxx`/`0xFF9xxxxx`: start page, then end
+/// page, exclusive) and "map I/O page" descriptors (`0xFFExxxxx`). For ORAS these are VRAM
+/// (`0x1F000000`-`0x1F600000`) and two DSP memory windows.
+pub fn exheader_static_mappings(exheader: &[u8]) -> Vec<(u32, u32)> {
+    let words: Vec<u32> = (0..28)
+        .filter_map(|i| exheader.get(0x370 + 4 * i..0x374 + 4 * i))
+        .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+        .collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i];
+        if w >> 23 == 0x1FF && i + 1 < words.len() && words[i + 1] >> 23 == 0x1FF {
+            let start = (w & 0xF_FFFF) << 12;
+            let end = (words[i + 1] & 0xF_FFFF) << 12;
+            if end > start {
+                out.push((start, end - start));
+            }
+            i += 2;
+            continue;
+        }
+        if w >> 20 == 0xFFE {
+            out.push(((w & 0xF_FFFF) << 12, 0x1000));
+        }
+        i += 1;
+    }
+    out
+}
+
+fn setup_memory(image: &GameImage, mem: &mut GuestMemory, stack_size: u32, static_maps: &[(u32, u32)]) {
     let cb = &image.code_bin;
     for (sec, bytes) in [(&cb.text, cb.text_bytes()), (&cb.rodata, cb.rodata_bytes()), (&cb.data, cb.data_bytes())] {
         if sec.size > 0 {
             mem.pages().map_new(sec.vaddr, sec.size);
             mem.write_bytes(sec.vaddr, bytes);
         }
+    }
+    // The 3DS maps .text read+execute and .rodata read-only: a stray guest write there
+    // must stop the run instead of silently corrupting code and literal pools.
+    for sec in [&cb.text, &cb.rodata] {
+        mem.pages().protect(sec.vaddr, sec.size, true);
+    }
+    for &(addr, size) in static_maps {
+        mem.pages().map_new(addr, size);
     }
     if cb.bss.size > 0 {
         mem.pages().map_new(cb.bss.vaddr, cb.bss.size);
@@ -290,7 +328,13 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
     }
 
     let mut mem = GuestMemory::new_paged();
-    setup_memory(&image, &mut mem, read_stack_size(&load));
+    let static_maps = load
+        .exheader
+        .as_ref()
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|b| exheader_static_mappings(&b))
+        .unwrap_or_default();
+    setup_memory(&image, &mut mem, read_stack_size(&load), &static_maps);
     let font_path = opts.shared_font.clone().or_else(|| eonrs_loader::sysfont::find_prepared_font(&opts.orig_dir));
     let (shared_font, shared_font_note) = match &font_path {
         Some(p) => match std::fs::read(p).map_err(|e| e.to_string()).and_then(|d| eonrs_loader::sysfont::build_shared_font_block(&d)) {
@@ -325,6 +369,13 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.call_vaddr(entry, &mut cpu, &mut mem)));
     let _ = std::panic::take_hook();
 
+    // Debugging aid: EONRS_PEEK=0x1402C8,0x1402CC prints guest words after the stop.
+    if let Ok(list) = std::env::var("EONRS_PEEK") {
+        for a in list.split(',').filter_map(|t| u32::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok()) {
+            let v = if mem.pages().is_range_mapped(a, 4) { format!("0x{:08X}", mem.read_u32(a)) } else { "unmapped".into() };
+            eprintln!("peek 0x{a:08X} = {v}");
+        }
+    }
     let os = rt.os.take().expect("os");
     let stop_thread = os.sched.take_stop().map_or(eonrs_runtime::hle::sched::MAIN_THREAD, |s| s.thread);
     let sched_threads = os.sched.threads();
@@ -335,6 +386,11 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
             Some(Halt::Fault { addr, width, write }) => (
                 "memory fault".into(),
                 format!("{} of {width} byte(s) at unmapped 0x{addr:08X} (r0-r3 {:08X?}, sp 0x{:08X}, lr 0x{:08X})", if *write { "write" } else { "read" }, &cpu.r[..4], cpu.r[13], cpu.r[14]),
+                None,
+            ),
+            Some(Halt::ReadOnlyWrite { addr, width }) => (
+                "write to read-only memory".into(),
+                format!("{width}-byte write at 0x{addr:08X} in code.bin .text/.rodata (r0-r3 {:08X?}, sp 0x{:08X}, lr 0x{:08X})", &cpu.r[..4], cpu.r[13], cpu.r[14]),
                 None,
             ),
             Some(Halt::UnregisteredTarget { vaddr }) => {
@@ -503,4 +559,24 @@ pub fn markdown(r: &BootReport) -> String {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn exheader_static_mappings_decode_oras_capabilities() {
+        // ORAS v1.4 ARM11 kernel capabilities (unused slots 0xFFFFFFFF).
+        let caps: [u32; 12] = [
+            0xF0FA_9F4E, 0xF1FF_BFFF, 0xF200_3FE7, 0xFF81_FF50, 0xFF81_FF58, 0xFF81_FF70, 0xFF81_FF78,
+            0xFF91_F000, 0xFF91_F600, 0xFF00_0101, 0xFE00_0200, 0xFC00_0227,
+        ];
+        let mut ex = vec![0xFFu8; 0x400];
+        for (i, w) in caps.iter().enumerate() {
+            ex[0x370 + 4 * i..0x374 + 4 * i].copy_from_slice(&w.to_le_bytes());
+        }
+        assert_eq!(
+            super::exheader_static_mappings(&ex),
+            vec![(0x1FF5_0000, 0x8000), (0x1FF7_0000, 0x8000), (0x1F00_0000, 0x60_0000)]
+        );
+    }
 }

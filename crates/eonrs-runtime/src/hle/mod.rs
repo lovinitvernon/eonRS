@@ -8,6 +8,7 @@
 //! scheduler ([`sched`]): the running thread passes control on when it blocks in
 //! `WaitSynchronization`, sleeps, or waits on an address arbiter.
 
+pub mod gsp;
 pub mod romfs;
 pub mod sched;
 mod services;
@@ -27,6 +28,9 @@ pub use services::Session;
 pub const RESULT_TIMEOUT: u32 = 0x0940_1BFE;
 pub const RESULT_NOT_FOUND: u32 = 0xC880_4478;
 pub const RESULT_INVALID_HANDLE: u32 = 0xD8E0_07F7;
+pub const RESULT_INVALID_ADDRESS: u32 = 0xE0E0_1BF5;
+/// ARM11 system tick rate.
+pub const ARM11_TICKS_PER_SEC: u64 = 268_111_856;
 
 pub const TLS_BASE: u32 = 0x1FF8_2000;
 pub const CONFIG_MEM: u32 = 0x1FF8_0000;
@@ -83,7 +87,10 @@ pub enum KObj {
     Mutex { locked: bool },
     Semaphore { count: i32, max: i32 },
     Timer { signaled: bool, armed: bool, oneshot: bool },
-    MemBlock { backing: u32, size: u32 },
+    /// Shared memory: `backing` holds the frames; `addr` is where svcMapMemoryBlock puts it
+    /// when the caller passes address 0 (0 = the block has no address of its own, e.g.
+    /// one a title created itself, and must be given one).
+    MemBlock { backing: u32, size: u32, addr: u32 },
     Thread { id: u32, entry: u32, arg: u32, stack_top: u32, priority: u32 },
     AddressArbiter,
     Process,
@@ -140,6 +147,10 @@ pub struct Os {
     pub loaded_modules: Vec<LoadedModule>,
     pub modules: &'static [ModuleFns],
     pub tick: u64,
+    /// VBlank interrupts delivered to the GSP interrupt event.
+    pub vblanks: u64,
+    /// GSP interrupts delivered, by id (PSC0, PSC1, PDC0, PDC1, PPF, P3D, DMA).
+    pub gsp_interrupts: [u64; 7],
     pub gsp: Option<(u32, u32)>, // (interrupt event handle, shared memory backing)
     pub debug_output: Vec<String>,
     next_thread_id: u32,
@@ -181,6 +192,8 @@ impl Os {
             loaded_modules: Vec::new(),
             modules,
             tick: 0,
+            vblanks: 0,
+            gsp_interrupts: [0; 7],
             gsp: None,
             debug_output: Vec::new(),
             next_thread_id: 2,
@@ -230,23 +243,20 @@ impl Os {
     /// the (absent) hardware would signal: armed timers fire and the GSP interrupt event
     /// receives a VBlank pair.
     fn try_acquire(&mut self, mem: &mut GuestMemory, h: u32) -> bool {
-        if let Some((gsp_event, shmem)) = self.gsp {
-            if h == gsp_event {
-                // Queue PDC0 + PDC1 (VBlank top/bottom) for interrupt thread 0.
-                let q = shmem;
-                let count = mem.read_u8(q + 1);
-                if count < 0x30 {
-                    let start = mem.read_u8(q);
-                    for id in [2u8, 3] {
-                        let n = mem.read_u8(q + 1);
-                        let slot = (u32::from(start) + u32::from(n)) % 0x34;
-                        mem.write_u8(q + 0xC + slot, id);
-                        mem.write_u8(q + 1, n + 1);
-                    }
+        if let Some((gsp_event, _)) = self.gsp {
+            let pending = matches!(self.handles.get(&h), Some(KObj::Event { signaled: true, .. }));
+            if h == gsp_event && !pending {
+                // VBlank is a 60 Hz hardware interrupt: the waiter only gets the next one
+                // after every other runnable thread has had a turn (otherwise the GSP
+                // interrupt thread spins and starves the rest). Interrupts already queued
+                // (command completions) are taken at once.
+                if self.attempt == 0 && self.sched.others_runnable() {
+                    return false;
                 }
-                if let Some(KObj::Event { signaled, .. }) = self.handles.get_mut(&h) {
-                    *signaled = true;
-                }
+                self.tick += ARM11_TICKS_PER_SEC / 60;
+                self.vblanks += 1;
+                self.gsp_interrupt(mem, gsp::irq::PDC0);
+                self.gsp_interrupt(mem, gsp::irq::PDC1);
             }
         }
         match self.handles.get_mut(&h) {
@@ -394,13 +404,16 @@ impl Os {
                     }
                     1 => {
                         mem.pages().unmap(addr0, size);
+                        note = format!("free 0x{addr0:08X}+0x{size:X}");
                         r[0] = 0;
                         r[1] = addr0;
                     }
                     6 => {
+                        note = format!("protect 0x{addr0:08X}+0x{size:X} perm {}", r[4]);
                         r[0] = 0;
                     }
-                    _ => {
+                    o => {
+                        note = format!("op {o} 0x{addr0:08X}+0x{size:X}");
                         status = CallStatus::Unimplemented;
                         r[0] = 0;
                     }
@@ -425,6 +438,7 @@ impl Os {
                 r[3] = if mapped { 3 } else { 0 };
                 r[4] = if mapped { 9 } else { 0 };
                 r[5] = 0;
+                note = format!("0x{:08X} -> 0x{lo:08X}+0x{:X} {}", args[2], r[2], if mapped { "mapped" } else { "free" });
                 "QueryMemory"
             }
             0x03 => {
@@ -554,23 +568,37 @@ impl Os {
             0x1E => {
                 let (addr, size) = (r[1], r[2]);
                 let backing = if addr == 0 { self.alloc_backing(mem, size) } else { addr };
-                let h = self.new_handle(KObj::MemBlock { backing, size });
+                let h = self.new_handle(KObj::MemBlock { backing, size, addr });
                 r[0] = 0;
                 r[1] = h;
                 "CreateMemoryBlock"
             }
             0x1F => {
-                let (h, addr) = (r[0], r[1]);
+                let (h, requested) = (r[0], r[1]);
                 match self.handles.get(&h) {
-                    Some(&KObj::MemBlock { backing, size }) => {
-                        if backing != addr && !mem.pages().alias(addr, backing, size) {
+                    Some(&KObj::MemBlock { backing, size, addr: own }) => {
+                        // Address 0 maps the block at its own address (system blocks such as
+                        // the shared font); a block without one cannot be mapped that way.
+                        let addr = if requested == 0 { own } else { requested };
+                        let pages = mem.pages();
+                        r[0] = if addr == 0 || addr & 0xFFF != 0 {
+                            note = format!("0x{requested:08X}: no address to map the block at");
+                            RESULT_INVALID_ADDRESS
+                        } else if addr == backing || pages.shares_frames(addr, backing, size) {
+                            note = format!("0x{addr:08X} size 0x{size:X} (already mapped)");
+                            0
+                        } else if !pages.is_range_free(addr, size) {
+                            // Never replace live pages (code, heap, another block).
+                            note = format!("0x{addr:08X} size 0x{size:X}: range already in use");
+                            RESULT_INVALID_ADDRESS
+                        } else if pages.alias(addr, backing, size) {
+                            note = format!("0x{addr:08X} size 0x{size:X}");
+                            0
+                        } else {
                             status = CallStatus::Unimplemented;
                             note = "backing not mapped".into();
-                        }
-                        if note.is_empty() {
-                            note = format!("0x{addr:08X} size 0x{size:X}");
-                        }
-                        r[0] = 0;
+                            0
+                        };
                     }
                     _ => {
                         r[0] = RESULT_INVALID_HANDLE;
@@ -706,6 +734,7 @@ impl Os {
                 r[0] = 0;
                 r[1] = v as u32;
                 r[2] = (v >> 32) as u32;
+                note = format!("type {ty} param {param} -> 0x{v:X}");
                 "GetSystemInfo"
             }
             0x2B => {
@@ -713,7 +742,9 @@ impl Os {
                 let v: u64 = match ty {
                     0 => u64::from(self.heap_end - HEAP_BASE) + u64::from(self.linear_next - self.linear_base),
                     2 => u64::from(self.heap_end - HEAP_BASE),
-                    20 => u64::from(FCRAM_PADDR.wrapping_sub(self.linear_base)),
+                    // Signed: FCRAM physical address minus the linear heap base
+                    // (0x0C000000 for 0x14000000, -0x10000000 for 0x30000000).
+                    20 => (i64::from(FCRAM_PADDR) - i64::from(self.linear_base)) as u64,
                     _ => {
                         status = CallStatus::Stubbed;
                         0
@@ -722,6 +753,7 @@ impl Os {
                 r[0] = 0;
                 r[1] = v as u32;
                 r[2] = (v >> 32) as u32;
+                note = format!("type {ty} -> 0x{v:X}");
                 "GetProcessInfo"
             }
             0x2D => {

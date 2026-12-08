@@ -585,7 +585,7 @@ impl Os {
                                 };
                             }
                         }
-                        let h = self.new_handle(KObj::MemBlock { backing, size });
+                        let h = self.new_handle(KObj::MemBlock { backing, size, addr: SHARED_FONT_ADDR });
                         self.shared_font_handle = Some(h);
                         h
                     }
@@ -622,7 +622,7 @@ impl Os {
                 }
                 let shmem = self.alloc_backing(mem, 0x1000);
                 self.gsp = Some((event, shmem));
-                let block = self.new_handle(KObj::MemBlock { backing: shmem, size: 0x1000 });
+                let block = self.new_handle(KObj::MemBlock { backing: shmem, size: 0x1000, addr: 0 });
                 // 0x2A07: "first initialisation" success code, thread index 0.
                 ipc.reply(mem, cmd, &[0x2A07, 0], &[copy_handles(1), block]);
                 CallStatus::Handled
@@ -638,7 +638,12 @@ impl Os {
                 ok(mem, &[]);
                 CallStatus::Handled
             }
-            ("gsp", 0x1 | 0x2 | 0x5 | 0x8 | 0x9 | 0xB | 0xC | 0x10 | 0x1E | 0x1F | 0x18) => {
+            ("gsp", 0xC) => {
+                *note = self.gsp_run_commands(mem);
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("gsp", 0x1 | 0x2 | 0x5 | 0x8 | 0x9 | 0xB | 0x10 | 0x1E | 0x1F | 0x18) => {
                 ok(mem, &[]);
                 CallStatus::Stubbed
             }
@@ -646,7 +651,7 @@ impl Os {
             // ---- hid -------------------------------------------------------------------
             ("hid", 0xA) => {
                 let shmem = self.alloc_backing(mem, 0x2B0);
-                let block = self.new_handle(KObj::MemBlock { backing: shmem, size: 0x1000 });
+                let block = self.new_handle(KObj::MemBlock { backing: shmem, size: 0x1000, addr: 0 });
                 let mut hs = vec![copy_handles(6), block];
                 for n in ["pad0", "pad1", "accel", "gyro", "debugpad"] {
                     hs.push(self.new_handle(KObj::Event { signaled: false, oneshot: true, name: format!("hid {n}") }));
