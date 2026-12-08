@@ -110,6 +110,11 @@ where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
                 else { on_external_call(target, cpu, mem); cpu.thumb = false; cpu.r[15] = next_pc; }
                 continue;
             }
+            // PLD (immediate / register): cache hint.
+            if (w & 0xFD70_F000) == 0xF550_F000 || (w & 0xFD70_F010) == 0xF750_F000 {
+                cpu.r[15] = next_pc;
+                continue;
+            }
             return Err(format!("unconditional-space opcode 0x{w:08X} at 0x{pc:08X}"));
         }
         if !eval_cond(cond, cpu) {
@@ -144,6 +149,16 @@ where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
             let rd = ((w >> 12) & 0xF) as usize;
             let rm = (w & 0xF) as usize;
             cpu.r[rd] = cpu.r[rm].leading_zeros();
+            cpu.r[15] = next_pc;
+            continue;
+        }
+
+        // CP15 barriers (DSB/DMB c7,c10,4/5; prefetch flush c7,c5,4): no effect.
+        if matches!(w & 0x0FFF_0FFF, 0x0E07_0F9A | 0x0E07_0FBA | 0x0E07_0F95) {
+            cpu.r[15] = next_pc;
+            continue;
+        }
+        if exec_media(w, cpu) {
             cpu.r[15] = next_pc;
             continue;
         }
@@ -1175,4 +1190,364 @@ fn exec_thumb<R: Fn(u32) -> Option<u32>>(
     }
     cpu.r[15] = dest;
     Ok(())
+}
+
+
+// ---------------------------------------------------------------------------
+// ARMv6 media / DSP instructions, decoded from raw bits (ARM ARM A4/A5 tables).
+// Written independently of `eonrs_runtime::media`.
+
+fn bits(w: u32, hi: u32, lo: u32) -> u32 {
+    (w >> lo) & ((1u32 << (hi - lo + 1)) - 1)
+}
+
+fn sat_signed(v: i64, n: u32, q: &mut bool) -> u32 {
+    let max = (1i64 << (n - 1)) - 1;
+    let min = -(1i64 << (n - 1));
+    if v > max {
+        *q = true;
+        max as u32
+    } else if v < min {
+        *q = true;
+        min as u32
+    } else {
+        v as u32
+    }
+}
+
+fn sat_unsigned(v: i64, n: u32, q: &mut bool) -> u32 {
+    let max = (1i64 << n) - 1;
+    if v > max {
+        *q = true;
+        max as u32
+    } else if v < 0 {
+        *q = true;
+        0
+    } else {
+        v as u32
+    }
+}
+
+fn h16(x: u32, top: bool) -> i64 {
+    (if top { (x >> 16) as i16 } else { x as i16 }) as i64
+}
+
+/// Execute an ARMv6 media/DSP, saturating, halfword-multiply, UMAAL or MRS/MSR (APSR)
+/// instruction whose condition already passed. Returns `false` for anything else.
+fn exec_media(w: u32, cpu: &mut CpuState) -> bool {
+    let rd16 = bits(w, 19, 16) as usize;
+    let rd12 = bits(w, 15, 12) as usize;
+    let r8 = bits(w, 11, 8) as usize;
+    let r0 = bits(w, 3, 0) as usize;
+
+    // ---- misc space: cond 0001 0xx0 ----
+    if bits(w, 27, 23) == 0b00010 && bits(w, 20, 20) == 0 {
+        // QADD/QSUB/QDADD/QDSUB Rd, Rm, Rn
+        if bits(w, 11, 4) == 0b0000_0101 {
+            let op = bits(w, 22, 21);
+            let mut q = cpu.q;
+            let rm = cpu.r[r0] as i32 as i64;
+            let mut rn = cpu.r[rd16] as i32 as i64;
+            if op >= 2 {
+                rn = sat_signed(rn * 2, 32, &mut q) as i32 as i64;
+            }
+            let v = if op & 1 == 0 { rm + rn } else { rm - rn };
+            cpu.r[rd12] = sat_signed(v, 32, &mut q);
+            cpu.q = q;
+            return true;
+        }
+        // Signed halfword multiplies: 1 y x 0 in bits 7:4.
+        if bits(w, 7, 7) == 1 && bits(w, 4, 4) == 0 {
+            let x = bits(w, 5, 5) == 1;
+            let y = bits(w, 6, 6) == 1;
+            let rn = cpu.r[r0];
+            let rm = cpu.r[r8];
+            match bits(w, 22, 21) {
+                0 => {
+                    // SMLA<x><y> Rd, Rn, Rm, Ra
+                    let v = h16(rn, x) * h16(rm, y) + cpu.r[rd12] as i32 as i64;
+                    cpu.r[rd16] = v as u32;
+                    if v != (v as i32) as i64 {
+                        cpu.q = true;
+                    }
+                }
+                1 => {
+                    let p = ((rn as i32 as i64) * h16(rm, y)) >> 16;
+                    if x {
+                        // SMULW<y>
+                        cpu.r[rd16] = p as u32;
+                    } else {
+                        // SMLAW<y>
+                        let v = p + cpu.r[rd12] as i32 as i64;
+                        cpu.r[rd16] = v as u32;
+                        if v != (v as i32) as i64 {
+                            cpu.q = true;
+                        }
+                    }
+                }
+                2 => {
+                    // SMLAL<x><y> RdLo(15:12), RdHi(19:16)
+                    let acc = ((cpu.r[rd16] as u64) << 32 | cpu.r[rd12] as u64) as i64;
+                    let v = acc.wrapping_add(h16(rn, x) * h16(rm, y)) as u64;
+                    cpu.r[rd12] = v as u32;
+                    cpu.r[rd16] = (v >> 32) as u32;
+                }
+                _ => cpu.r[rd16] = (h16(rn, x) * h16(rm, y)) as u32,
+            }
+            return true;
+        }
+        // MRS Rd, CPSR
+        if (w & 0x0FFF_0FFF) == 0x010F_0000 {
+            cpu.r[rd12] = cpu.cpsr();
+            return true;
+        }
+        // MSR CPSR_<fields>, Rm
+        if (w & 0x0FF0_FFF0) == 0x0120_F000 && bits(w, 19, 16) != 0 {
+            let v = cpu.r[r0];
+            cpu.write_apsr(v, bits(w, 19, 19) == 1, bits(w, 18, 18) == 1);
+            return true;
+        }
+        return false;
+    }
+    // MSR CPSR_<fields>, #imm
+    if (w & 0x0FF0_F000) == 0x0320_F000 && bits(w, 19, 16) != 0 {
+        let v = bits(w, 7, 0).rotate_right(bits(w, 11, 8) * 2);
+        cpu.write_apsr(v, bits(w, 19, 19) == 1, bits(w, 18, 18) == 1);
+        return true;
+    }
+    // UMAAL RdLo, RdHi, Rn, Rm
+    if (w & 0x0FF0_00F0) == 0x0040_0090 {
+        let v = cpu.r[r0] as u64 * cpu.r[r8] as u64 + cpu.r[rd16] as u64 + cpu.r[rd12] as u64;
+        cpu.r[rd12] = v as u32;
+        cpu.r[rd16] = (v >> 32) as u32;
+        return true;
+    }
+
+    // ---- media space: cond 011x xxxx ... xxx1 xxxx ----
+    if bits(w, 27, 25) != 0b011 || bits(w, 4, 4) != 1 {
+        return false;
+    }
+    let op1 = bits(w, 24, 20);
+    let op2 = bits(w, 7, 5);
+    let rn = cpu.r[rd16];
+    let rm = cpu.r[r0];
+
+    if op1 >> 3 == 0b00 {
+        // Parallel add/subtract.
+        let prefix = op1 & 7;
+        if !matches!(prefix, 1 | 2 | 3 | 5 | 6 | 7) || !matches!(op2, 0 | 1 | 2 | 3 | 4 | 7) || bits(w, 11, 8) != 0xF {
+            return false;
+        }
+        let unsigned = prefix >= 5;
+        let width = if op2 >= 4 { 8 } else { 16 };
+        let n_lanes = 32 / width;
+        let get = |x: u32, i: u32| -> i64 {
+            let v = (x >> (i * width)) & ((1 << width) - 1);
+            if unsigned {
+                v as i64
+            } else if width == 8 {
+                v as u8 as i8 as i64
+            } else {
+                v as u16 as i16 as i64
+            }
+        };
+        let mut out = 0u32;
+        let mut ge = 0u8;
+        let mut dummy_q = false;
+        for i in 0..n_lanes {
+            let (sum, is_add) = match op2 {
+                0 | 4 => (get(rn, i) + get(rm, i), true),
+                3 | 7 => (get(rn, i) - get(rm, i), false),
+                1 => {
+                    if i == 0 { (get(rn, 0) - get(rm, 1), false) } else { (get(rn, 1) + get(rm, 0), true) }
+                }
+                _ => {
+                    if i == 0 { (get(rn, 0) + get(rm, 1), true) } else { (get(rn, 1) - get(rm, 0), false) }
+                }
+            };
+            let lane_val: u32 = match prefix & 3 {
+                1 => {
+                    let ge_set = if unsigned && is_add { sum >= (1i64 << width) } else { sum >= 0 };
+                    if ge_set {
+                        let lane_ge = if width == 8 { 1u8 << i } else { 3u8 << (2 * i) };
+                        ge |= lane_ge;
+                    }
+                    sum as u32
+                }
+                2 => {
+                    if unsigned { sat_unsigned(sum, width, &mut dummy_q) } else { sat_signed(sum, width, &mut dummy_q) }
+                }
+                _ => (sum >> 1) as u32,
+            };
+            out |= (lane_val & ((1 << width) - 1)) << (i * width);
+        }
+        if prefix & 3 == 1 {
+            cpu.ge = ge;
+        }
+        cpu.r[rd12] = out;
+        return true;
+    }
+
+    if op1 >> 3 == 0b01 {
+        // PKHBT / PKHTB
+        if op1 == 0b01000 && op2 & 1 == 0 {
+            let imm = bits(w, 11, 7);
+            cpu.r[rd12] = if op2 & 2 == 0 {
+                (rn & 0xFFFF) | (rm.wrapping_shl(imm) & 0xFFFF_0000)
+            } else {
+                let sh = if imm == 0 { 32 } else { imm };
+                let t = ((rm as i32 as i64) >> sh) as u32;
+                (rn & 0xFFFF_0000) | (t & 0xFFFF)
+            };
+            return true;
+        }
+        // SEL
+        if op1 == 0b01000 && op2 == 0b101 && bits(w, 11, 8) == 0xF {
+            let mut v = 0;
+            for i in 0..4 {
+                let src = if cpu.ge >> i & 1 == 1 { rn } else { rm };
+                v |= src & (0xFF << (8 * i));
+            }
+            cpu.r[rd12] = v;
+            return true;
+        }
+        // SSAT / USAT
+        if op1 & 0b11010 == 0b01010 && op2 & 1 == 0 {
+            let sat = bits(w, 20, 16);
+            let imm = bits(w, 11, 7);
+            let x = rm as i32 as i64;
+            let operand = if op2 & 2 != 0 {
+                x >> if imm == 0 { 32 } else { imm }
+            } else {
+                (rm << imm) as i32 as i64
+            };
+            let mut q = cpu.q;
+            cpu.r[rd12] = if op1 & 0b100 != 0 { sat_unsigned(operand, sat, &mut q) } else { sat_signed(operand, sat + 1, &mut q) };
+            cpu.q = q;
+            return true;
+        }
+        // SSAT16 / USAT16
+        if (op1 == 0b01010 || op1 == 0b01110) && op2 == 0b001 && bits(w, 11, 8) == 0xF {
+            let sat = bits(w, 19, 16);
+            let mut q = cpu.q;
+            let lanes = [rm as i16 as i64, (rm >> 16) as i16 as i64];
+            let r: Vec<u32> = lanes
+                .iter()
+                .map(|&l| if op1 == 0b01110 { sat_unsigned(l, sat, &mut q) } else { sat_signed(l, sat + 1, &mut q) } & 0xFFFF)
+                .collect();
+            cpu.r[rd12] = r[0] | (r[1] << 16);
+            cpu.q = q;
+            return true;
+        }
+        // REV / REV16 / REVSH
+        if bits(w, 19, 16) == 0xF && bits(w, 11, 8) == 0xF {
+            let b = rm.to_le_bytes();
+            match (op1, op2) {
+                (0b01011, 0b001) => {
+                    cpu.r[rd12] = u32::from_be_bytes(b);
+                    return true;
+                }
+                (0b01011, 0b101) => {
+                    cpu.r[rd12] = u32::from_le_bytes([b[1], b[0], b[3], b[2]]);
+                    return true;
+                }
+                (0b01111, 0b101) => {
+                    cpu.r[rd12] = i16::from_le_bytes([b[1], b[0]]) as i32 as u32;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        // Extend (+add): op2 == 011, bits 9:8 == 00
+        if op2 == 0b011 && bits(w, 9, 8) == 0 {
+            let rotated = rm.rotate_right(bits(w, 11, 10) * 8);
+            let base = if bits(w, 19, 16) == 0xF { 0 } else { rn };
+            let v = match op1 & 7 {
+                0b000 => {
+                    // SXTAB16
+                    let lo = (rotated as u8 as i8 as i32 as u32).wrapping_add(base) & 0xFFFF;
+                    let hi = ((rotated >> 16) as u8 as i8 as i32 as u32).wrapping_add(base >> 16) & 0xFFFF;
+                    lo | hi << 16
+                }
+                0b010 => base.wrapping_add(rotated as u8 as i8 as i32 as u32),
+                0b011 => base.wrapping_add(rotated as u16 as i16 as i32 as u32),
+                0b100 => {
+                    let lo = (rotated & 0xFF).wrapping_add(base) & 0xFFFF;
+                    let hi = ((rotated >> 16) & 0xFF).wrapping_add(base >> 16) & 0xFFFF;
+                    lo | hi << 16
+                }
+                0b110 => base.wrapping_add(rotated & 0xFF),
+                0b111 => base.wrapping_add(rotated & 0xFFFF),
+                _ => return false,
+            };
+            cpu.r[rd12] = v;
+            return true;
+        }
+        return false;
+    }
+
+    if op1 >> 3 == 0b10 {
+        // Signed multiplies: Rd = bits 19:16, Ra = 15:12, Rm = 11:8, Rn = 3:0.
+        let n = cpu.r[r0];
+        let m0 = cpu.r[r8];
+        let ra = rd12;
+        let x = op2 & 1 == 1;
+        let m = if x { m0.rotate_right(16) } else { m0 };
+        let p1 = h16(n, false) * h16(m, false);
+        let p2 = h16(n, true) * h16(m, true);
+        match (op1 & 7, op2 >> 1) {
+            (0b000, 0) | (0b000, 1) => {
+                // SMLAD/SMUAD/SMLSD/SMUSD
+                let mut v = if op2 >> 1 == 0 { p1 + p2 } else { p1 - p2 };
+                if ra != 15 {
+                    v += cpu.r[ra] as i32 as i64;
+                }
+                if v != v as i32 as i64 {
+                    cpu.q = true;
+                }
+                cpu.r[rd16] = v as u32;
+                true
+            }
+            (0b100, 0) | (0b100, 1) => {
+                // SMLALD/SMLSLD: RdLo = 15:12, RdHi = 19:16
+                let acc = ((cpu.r[rd16] as u64) << 32 | cpu.r[ra] as u64) as i64;
+                let d = if op2 >> 1 == 0 { p1 + p2 } else { p1 - p2 };
+                let v = acc.wrapping_add(d) as u64;
+                cpu.r[ra] = v as u32;
+                cpu.r[rd16] = (v >> 32) as u32;
+                true
+            }
+            (0b101, 0) | (0b101, 3) => {
+                // SMMLA/SMMUL (op2 00R), SMMLS (op2 11R)
+                if op2 >> 1 == 3 && ra == 15 {
+                    return false;
+                }
+                let prod = (n as i32 as i128) * (m0 as i32 as i128);
+                let acc = if ra == 15 { 0i128 } else { (cpu.r[ra] as i32 as i128) << 32 };
+                let mut v = if op2 >> 1 == 0 { acc + prod } else { acc - prod };
+                if x {
+                    v += 0x8000_0000;
+                }
+                cpu.r[rd16] = (v >> 32) as u32;
+                true
+            }
+            _ => false,
+        }
+    } else {
+        // USAD8 / USADA8
+        if op1 == 0b11000 && op2 == 0 {
+            let a = cpu.r[r0].to_le_bytes();
+            let b = cpu.r[r8].to_le_bytes();
+            let mut sum = 0u32;
+            for i in 0..4 {
+                sum += (a[i] as i32 - b[i] as i32).unsigned_abs();
+            }
+            if rd12 != 15 {
+                sum = sum.wrapping_add(cpu.r[rd12]);
+            }
+            cpu.r[rd16] = sum;
+            return true;
+        }
+        false
+    }
 }

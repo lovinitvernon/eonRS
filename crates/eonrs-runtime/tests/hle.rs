@@ -109,3 +109,78 @@ fn infinite_wait_on_unsignalled_event_halts() {
     }
     assert!(rt.os.is_some(), "os survives a halt for reporting");
 }
+
+const EV_SLOT: u32 = 0x0800_0100;
+const MARK: u32 = 0x0800_0104;
+
+/// Guest thread body: signal the event whose handle main stored, mark, exit.
+fn signalling_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) {
+    mem.write_u32(MARK, cpu.r[0]); // thread argument
+    cpu.r[0] = mem.read_u32(EV_SLOT);
+    rt.hle_svc(0x18, cpu, mem); // SignalEvent
+    rt.hle_svc(0x09, cpu, mem); // ExitThread: never returns
+    unreachable!("ExitThread returned");
+}
+
+/// Guest thread body that blocks forever on a second event.
+fn blocked_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) {
+    cpu.r[0] = mem.read_u32(EV_SLOT + 0x10);
+    cpu.r[2] = u32::MAX;
+    cpu.r[3] = u32::MAX;
+    rt.hle_svc(0x24, cpu, mem);
+}
+
+fn create_event(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) -> u32 {
+    cpu.r[1] = 0;
+    rt.hle_svc(0x17, cpu, mem);
+    cpu.r[1]
+}
+
+fn create_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx, entry: u32, arg: u32) {
+    cpu.r[0] = 0x30;
+    cpu.r[1] = entry;
+    cpu.r[2] = arg;
+    cpu.r[3] = 0x0800_0F00;
+    rt.hle_svc(0x08, cpu, mem);
+    assert_eq!(cpu.r[0], 0);
+}
+
+fn wait_forever(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx, h: u32) {
+    cpu.r[0] = h;
+    cpu.r[2] = u32::MAX;
+    cpu.r[3] = u32::MAX;
+    rt.hle_svc(0x24, cpu, mem);
+}
+
+#[test]
+fn created_thread_runs_when_main_blocks() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    rt.dispatch.register(0x0050_0000, signalling_thread);
+    let ev = create_event(&mut cpu, &mut mem, &mut rt);
+    mem.write_u32(EV_SLOT, ev);
+    create_thread(&mut cpu, &mut mem, &mut rt, 0x0050_0000, 0xAB);
+    assert_eq!(mem.read_u32(MARK), 0, "a new thread does not preempt its creator");
+    wait_forever(&mut cpu, &mut mem, &mut rt, ev);
+    assert_eq!(cpu.r[0], 0, "wait satisfied by the other thread");
+    assert_eq!(mem.read_u32(MARK), 0xAB, "thread ran with its argument");
+    let os = rt.os.as_ref().unwrap();
+    let threads = os.sched.threads();
+    assert_eq!(threads.len(), 2);
+    assert!(threads[1].done, "thread 2 exited");
+    assert!(os.sched.switches() >= 2);
+}
+
+#[test]
+fn all_threads_blocked_is_reported() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    rt.dispatch.register(0x0050_0000, blocked_thread);
+    let a = create_event(&mut cpu, &mut mem, &mut rt);
+    let b = create_event(&mut cpu, &mut mem, &mut rt);
+    mem.write_u32(EV_SLOT + 0x10, b);
+    create_thread(&mut cpu, &mut mem, &mut rt, 0x0050_0000, 0);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wait_forever(&mut cpu, &mut mem, &mut rt, a)));
+    match r.unwrap_err().downcast_ref::<Halt>() {
+        Some(Halt::Kernel(msg)) => assert!(msg.contains("every guest thread is blocked") && msg.contains("thread 2"), "{msg}"),
+        other => panic!("unexpected {other:?}"),
+    }
+}

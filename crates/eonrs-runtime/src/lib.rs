@@ -2,6 +2,7 @@
 //! (following `docs/translator.md`).
 
 pub mod vfp;
+pub mod media;
 pub mod paging;
 pub mod ro;
 pub mod hle;
@@ -39,6 +40,8 @@ pub struct CpuState {
     pub c: bool,
     pub v: bool,
     pub q: bool,
+    /// APSR.GE[3:0], written by the ARMv6 parallel add/subtract instructions, read by `SEL`.
+    pub ge: u8,
     pub thumb: bool,
     pub tpidruro: u32,
     pub exclusive_addr: Option<u32>,
@@ -59,6 +62,7 @@ impl Default for CpuState {
             c: false,
             v: false,
             q: false,
+            ge: 0,
             thumb: false,
             tpidruro: 0,
             exclusive_addr: None,
@@ -69,6 +73,32 @@ impl Default for CpuState {
 }
 
 impl CpuState {
+    /// CPSR as `MRS` reads it in user mode: NZCVQ, GE[3:0], T and mode `0x10`.
+    pub fn cpsr(&self) -> u32 {
+        (u32::from(self.n) << 31)
+            | (u32::from(self.z) << 30)
+            | (u32::from(self.c) << 29)
+            | (u32::from(self.v) << 28)
+            | (u32::from(self.q) << 27)
+            | (u32::from(self.ge & 0xF) << 16)
+            | (u32::from(self.thumb) << 5)
+            | 0x10
+    }
+
+    /// `MSR APSR_<fields>, value` in user mode: `flags` writes NZCVQ, `ge` writes GE[3:0].
+    pub fn write_apsr(&mut self, value: u32, flags: bool, ge: bool) {
+        if flags {
+            self.n = value & (1 << 31) != 0;
+            self.z = value & (1 << 30) != 0;
+            self.c = value & (1 << 29) != 0;
+            self.v = value & (1 << 28) != 0;
+            self.q = value & (1 << 27) != 0;
+        }
+        if ge {
+            self.ge = ((value >> 16) & 0xF) as u8;
+        }
+    }
+
     /// Read double-precision register `d[i]` (`i < 16`).
     #[inline]
     pub fn d(&self, i: usize) -> u64 {
@@ -495,6 +525,9 @@ pub enum Halt {
     /// `RuntimeCtx::max_blocks` basic blocks executed (likely a spin loop); `pc` is the
     /// block about to run.
     Budget { pc: u32 },
+    /// A secondary guest thread called `svcExitThread` (unwinds its host thread; never
+    /// reaches the boot runner).
+    ThreadExit,
 }
 
 /// Lifted functions of one module (`main` = code.bin with absolute addresses; CROs use
@@ -585,13 +618,37 @@ impl RuntimeCtx {
     }
 
     pub fn hle_svc(&mut self, imm: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
-        let Some(mut os) = self.os.take() else {
-            panic!("unhandled SVC #0x{imm:02X}");
-        };
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| os.svc(imm, cpu, mem, self)));
-        self.os = Some(os);
-        if let Err(p) = r {
-            std::panic::resume_unwind(p);
+        use hle::sched::SchedAction;
+        let mut attempt = 0u32;
+        loop {
+            let Some(mut os) = self.os.take() else {
+                panic!("unhandled SVC #0x{imm:02X}");
+            };
+            os.attempt = attempt;
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| os.svc(imm, cpu, mem, self)));
+            let action = os.pending.take();
+            let sched = std::sync::Arc::clone(&os.sched);
+            self.os = Some(os);
+            if let Err(p) = r {
+                std::panic::resume_unwind(p);
+            }
+            // Thread switches happen only here, with the HLE state back in `self.os`.
+            match action {
+                None => return,
+                Some(SchedAction::Yield) => {
+                    sched.yield_now(self, mem);
+                    return;
+                }
+                Some(SchedAction::Retry) => {
+                    sched.yield_now(self, mem);
+                    attempt += 1;
+                }
+                Some(SchedAction::Exit) => sched.exit_current(self),
+                Some(SchedAction::Spawn(t)) => {
+                    sched.spawn(t, self, mem);
+                    return;
+                }
+            }
         }
     }
 }

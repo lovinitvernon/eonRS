@@ -18,6 +18,10 @@ struct CaseIn {
     z: bool,
     c: bool,
     v: bool,
+    #[serde(default)]
+    q: bool,
+    #[serde(default)]
+    ge: u8,
     mem_base: u32,
     mem_hex: String,
     #[serde(default)]
@@ -36,6 +40,8 @@ struct CaseOut {
     z: bool,
     c: bool,
     v: bool,
+    q: bool,
+    ge: u8,
     mem_hex: String,
     vfp: [u32; 32],
     fpscr: u32,
@@ -89,6 +95,8 @@ fn main() {
         cpu.z = inp.z;
         cpu.c = inp.c;
         cpu.v = inp.v;
+        cpu.q = inp.q;
+        cpu.ge = inp.ge & 0xF;
         cpu.vfp = inp.vfp;
         cpu.fpscr = inp.fpscr;
 
@@ -105,6 +113,8 @@ fn main() {
             z: cpu.z,
             c: cpu.c,
             v: cpu.v,
+            q: cpu.q,
+            ge: cpu.ge,
             mem_hex: encode_hex(&mem.data),
             vfp: cpu.vfp,
             fpscr: cpu.fpscr,

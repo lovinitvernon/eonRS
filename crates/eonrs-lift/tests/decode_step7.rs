@@ -20,24 +20,24 @@ fn exclusives_long_multiply_tls_and_hints() {
     // strd r2, r3, [r5, #0x18] / ldrd r0, r1, [sp], #8
     assert!(matches!(decode_arm(0, 0xE1C5_21F8), ArmInsn::DoubleTransfer { load: false, rt: 2, rn: 5, offset: eonrs_lift::arm_decode::HalfOffset::Imm(0x18), .. }));
     assert!(matches!(decode_arm(0, 0xE0CD_00D8), ArmInsn::DoubleTransfer { load: true, rt: 0, rn: 13, pre_index: false, .. }));
-    for w in [0xE10F_0000u32, 0xE129_F000, 0xE161_0080, 0xE100_0090, 0xE101_0050, 0xE328_F001] {
-        // mrs, msr, smulbb, swp, qadd, msr imm
+    for w in [0xE100_0090u32, 0xE120_0070, 0xE14F_0000] {
+        // swp, bkpt, mrs spsr: still not lifted
         assert!(matches!(decode_arm(0, w), ArmInsn::Unknown(_)), "{w:08X}");
     }
 }
 
 #[test]
 fn boot_mode_turns_unknown_into_gap_trap_and_relocates_cro_addresses() {
-    // bl +0 ; mrs r0, cpsr ; bx lr   at module offset 0x200 of a CRO in slot 3.
-    let words = [0xEBFF_FFFEu32, 0xE10F_0000, 0xE12F_FF1E];
+    // bl +0 ; swp r0, r0, [r0] ; bx lr   at module offset 0x200 of a CRO in slot 3.
+    let words = [0xEBFF_FFFEu32, 0xE100_0090, 0xE12F_FF1E];
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     let input = LiftInput { module: "DllTest", symbol: "t", entry_addr: 0x200, bytes: &bytes, jump_tables: &[] };
     let f = lift_with_options(&input, &LiftOptions { base_slot: Some(3), boot: true, ..Default::default() }).unwrap();
-    assert_eq!(f.gaps, vec![(0x204, 0xE10F_0000)]);
+    assert_eq!(f.gaps, vec![(0x204, 0xE100_0090)]);
     assert!(f.rust_source.contains("let base: u32 = rt.module_base(3);"));
     assert!(f.rust_source.contains("rt.call_vaddr(base.wrapping_add(0x00000200)"));
     assert!(f.rust_source.contains("cpu.r[14] = base.wrapping_add(0x00000204)"));
-    assert!(f.rust_source.contains("rt.lift_gap(\"DllTest\", 0x00000204, 0xE10F0000)"));
+    assert!(f.rust_source.contains("rt.lift_gap(\"DllTest\", 0x00000204, 0xE1000090)"));
     // Non-boot mode still rejects it.
     assert!(lift_with_options(&input, &LiftOptions::default()).is_err());
 }
@@ -48,4 +48,43 @@ fn pld_is_a_hint() {
     assert!(matches!(decode_arm(0x1000, 0xF5D1_F040), ArmInsn::Hint { cond: 14 }));
     // pld [r0, -r2]
     assert!(matches!(decode_arm(0x1000, 0xF750_F002), ArmInsn::Hint { cond: 14 }));
+    // mcr p15, 0, r4, c7, c10, 5 (DMB) / c7, c10, 4 (DSB) / c7, c5, 4 (ISB)
+    for w in [0xEE07_4FBA, 0xEE07_0F9A, 0xEE07_0F95] {
+        assert!(matches!(decode_arm(0x1000, w), ArmInsn::Hint { cond: 14 }), "{w:08X}");
+    }
+}
+
+#[test]
+fn media_and_dsp_decode() {
+    use eonrs_lift::arm_decode::ArmInsn as I;
+    // uqsub8 r1, r2, r1
+    assert!(matches!(decode_arm(0, 0xE662_1FF1), I::Parallel { kind: 6, op: 7, rd: 1, rn: 2, rm: 1, .. }));
+    // sel r0, r1, r2
+    assert!(matches!(decode_arm(0, 0xE681_0FB2), I::Sel { rd: 0, rn: 1, rm: 2, .. }));
+    // ssat r0, #16, r1, asr #3 / usat16 r2, #8, r3
+    assert!(matches!(decode_arm(0, 0xE6AF_01D1), I::Saturate { unsigned: false, bits: 16, rd: 0, rn: 1, asr: true, imm: 3, .. }));
+    assert!(matches!(decode_arm(0, 0xE6E8_2F33), I::Saturate16 { unsigned: true, bits: 8, rd: 2, rn: 3, .. }));
+    // uxtab16 r0, r1, r2, ror #8
+    assert!(matches!(decode_arm(0, 0xE6C1_0472), I::Extend { signed: false, dual: true, rn: 1, rm: 2, rot: 8, .. }));
+    // rev r0, r1 (conditional form)
+    assert!(matches!(decode_arm(0, 0x06BF_0F31), I::Reverse { cond: 0, kind: 0, .. }));
+    // pkhtb r0, r1, r2, asr #16
+    assert!(matches!(decode_arm(0, 0xE681_0852), I::Pack { top: true, imm: 16, .. }));
+    // usada8 r0, r1, r2, r3
+    assert!(matches!(decode_arm(0, 0xE780_3211), I::Usad { rd: 0, ra: 3, rm: 2, rn: 1, .. }));
+    // smulbt r0, r1, r2 / smlawb r0, r1, r2, r3 / smlalbb r0, r1, r2, r3
+    assert!(matches!(decode_arm(0, 0xE160_02C1), I::HalfMul { op: 3, n_top: false, m_top: true, rd: 0, .. }));
+    assert!(matches!(decode_arm(0, 0xE120_3281), I::HalfMul { op: 1, n_top: false, .. }));
+    assert!(matches!(decode_arm(0, 0xE141_0382), I::HalfMul { op: 2, rd: 1, ra: 0, .. }));
+    // smuadx r0, r1, r2 / smlsld r0, r1, r2, r3 / smmulr r0, r1, r2
+    assert!(matches!(decode_arm(0, 0xE700_F231), I::DualMul { sub: false, swap: true, long: false, ra: 15, .. }));
+    assert!(matches!(decode_arm(0, 0xE741_0352), I::DualMul { sub: true, long: true, .. }));
+    assert!(matches!(decode_arm(0, 0xE750_F231), I::MostSigMul { sub: false, round: true, ra: 15, .. }));
+    // qdsub r0, r1, r2 / umaal r0, r1, r2, r3
+    assert!(matches!(decode_arm(0, 0xE162_0051), I::SatArith { op: 3, rd: 0, rn: 2, rm: 1, .. }));
+    assert!(matches!(decode_arm(0, 0xE041_0392), I::Umaal { rd_lo: 0, rd_hi: 1, .. }));
+    // mrs r0, apsr / msr apsr_nzcvqg, r1 / msr apsr_g, #0xF0000
+    assert!(matches!(decode_arm(0, 0xE10F_0000), I::Mrs { rd: 0, .. }));
+    assert!(matches!(decode_arm(0, 0xE12C_F001), I::Msr { flags: true, ge: true, rm: Some(1), .. }));
+    assert!(matches!(decode_arm(0, 0xE324_F80F), I::Msr { flags: false, ge: true, rm: None, imm: 0x000F_0000, .. }));
 }

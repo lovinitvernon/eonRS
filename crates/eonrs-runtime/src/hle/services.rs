@@ -92,7 +92,8 @@ fn arg_words(mem: &GuestMemory, ipc: &Ipc, hdr: u32) -> Vec<u32> {
 }
 
 fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
-    let base = service.split(':').next().unwrap_or("");
+    let base = service.split(':').next().unwrap_or("").to_ascii_lowercase();
+    let base = base.as_str();
     Some(match (base, cmd) {
         ("srv", 0x1) => "RegisterClient",
         ("srv", 0x2) => "EnableNotification",
@@ -102,6 +103,7 @@ fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
         ("srv", 0xB) => "ReceiveNotification",
         ("srv", 0xC) => "PublishToSubscriber",
         ("fs", 0x0801) => "Initialize",
+        ("fs", 0x0861) => "InitializeWithSdkVersion",
         ("fs", 0x0802) => "OpenFile",
         ("fs", 0x0803) => "OpenFileDirectly",
         ("fs", 0x0804) => "DeleteFile",
@@ -381,7 +383,7 @@ impl Os {
     }
 
     fn service_call(&mut self, name: &str, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, rt: &mut RuntimeCtx, note: &mut String) -> CallStatus {
-        let base = name.split(':').next().unwrap_or("").to_string();
+        let base = name.split(':').next().unwrap_or("").to_ascii_lowercase();
         let ok = |mem: &mut GuestMemory, extra: &[u32]| {
             let mut v = vec![0];
             v.extend_from_slice(extra);
@@ -416,7 +418,7 @@ impl Os {
             }
 
             // ---- fs:USER -------------------------------------------------------------
-            ("fs", 0x0801 | 0x0868 | 0x0862 | 0x080E | 0x080D) => {
+            ("fs", 0x0801 | 0x0861 | 0x0868 | 0x0862 | 0x080E | 0x080D) => {
                 ok(mem, &[]);
                 CallStatus::Handled
             }
@@ -542,6 +544,23 @@ impl Os {
                 // First parameter an application sees: Wakeup from the system (no buffer).
                 ipc.reply(mem, cmd, &[0, 0, 1, 0], &[copy_handles(1), 0, 2, ipc.r(mem, 0x41)]);
                 CallStatus::Handled
+            }
+            ("apt", 0x44) => {
+                // System shared font: a memory block the title maps at 0x18000000. The font
+                // itself is not part of the prepared files, so the block is zero-filled.
+                const SHARED_FONT_ADDR: u32 = 0x1800_0000;
+                const SHARED_FONT_SIZE: u32 = 0x0035_0000;
+                let backing = self.alloc_backing(mem, SHARED_FONT_SIZE);
+                let h = self.new_handle(KObj::MemBlock { backing, size: SHARED_FONT_SIZE });
+                // The kernel exposes the font at its fixed address whatever address the
+                // title later passes to svcMapMemoryBlock.
+                mem.pages().alias(SHARED_FONT_ADDR, backing, SHARED_FONT_SIZE);
+                // Header status word: 2 = loaded. Titles poll it with svcSleepThread until
+                // the system has finished loading the font.
+                mem.write_u32(SHARED_FONT_ADDR, 2);
+                *note = "zero-filled block (system font not available)".into();
+                ipc.reply(mem, cmd, &[0, SHARED_FONT_ADDR], &[copy_handles(1), h]);
+                CallStatus::Stubbed
             }
             ("apt", 0x4E) => {
                 ok(mem, &[0]);

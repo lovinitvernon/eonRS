@@ -76,11 +76,35 @@ fn build_thumb_tests() {
     fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("thumb_tests.rs"), source).unwrap();
 }
 
+#[path = "tests/media_cases.rs"]
+mod media_cases;
+
+/// Lift the random ARMv6 media/DSP sequences for `tests/diff_media.rs`.
+fn build_media_tests() {
+    println!("cargo:rerun-if-changed=tests/media_cases.rs");
+    let mut source = String::new();
+    let seqs = media_cases::media_sequences();
+    for (i, words) in seqs.iter().enumerate() {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let name = format!("media_{i:03}");
+        let lifted = lift_arm_function(&LiftInput { module: "synthetic", symbol: &name, entry_addr: 0x1000, bytes: &bytes, jump_tables: &[] })
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        source.push_str(&lifted.rust_source);
+    }
+    source.push_str("pub const MEDIA_FUNCTIONS: &[eonrs_runtime::LiftedFn] = &[");
+    for i in 0..seqs.len() {
+        write!(source, "media_{i:03},").unwrap();
+    }
+    source.push_str("];\n");
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("media_tests.rs"), source).unwrap();
+}
+
 #[path = "build/thumb_atlas.rs"]
 mod thumb_atlas;
 
 fn main() {
     build_thumb_tests();
+    build_media_tests();
     println!("cargo:rustc-check-cfg=cfg(has_diff_targets)");
     println!("cargo:rerun-if-env-changed=ORAS_DECOMP_DIR");
     println!("cargo:rerun-if-env-changed=ORAS_ORIG_DIR");

@@ -529,6 +529,7 @@ pub fn generate_shard(plan: &Plan, shard: usize) -> String {
     let mut failed = String::new();
     let empty = Vec::new();
     let (mut lifted, mut gap_count) = (0usize, 0usize);
+    let (mut linear_sites, mut linear_funcs) = (0usize, 0usize);
     for job in &plan.jobs[lo..hi] {
         let slot = plan.modules.iter().position(|m| *m == job.module).unwrap() as u32;
         let bytes = fn_bytes(&plan.image, &job.module, job.addr, job.size).unwrap();
@@ -551,6 +552,9 @@ pub fn generate_shard(plan: &Plan, shard: usize) -> String {
         match lift_with_options(&input, &opts) {
             Ok(f) => {
                 lifted += 1;
+                let linear = if job.thumb { f.gaps.len() } else { linear_arm_unknowns(job.addr, bytes) };
+                linear_sites += linear;
+                linear_funcs += usize::from(linear != 0);
                 for &(a, w) in &f.gaps {
                     gap_count += 1;
                     writeln!(gaps, "({:?}, 0x{:X}, 0x{a:X}, 0x{w:X}, {}, {:?}),", job.module, job.addr, job.thumb, classify(w, job.thumb)).unwrap();
@@ -573,7 +577,40 @@ pub fn generate_shard(plan: &Plan, shard: usize) -> String {
     writeln!(out, "pub const ATTEMPTED: usize = {};\npub const LIFTED: usize = {lifted};", hi - lo).unwrap();
     writeln!(out, "pub const DERIVED: usize = {};", plan.jobs[lo..hi].iter().filter(|j| j.derived).count()).unwrap();
     writeln!(out, "pub const EXTENDED: usize = {};", plan.jobs[lo..hi].iter().filter(|j| j.extended != 0).count()).unwrap();
+    writeln!(out, "/// Gap sites / functions a straight linear decode of the same slices would report.").unwrap();
+    writeln!(out, "pub const LINEAR_GAP_SITES: usize = {linear_sites};\npub const LINEAR_GAP_FUNCS: usize = {linear_funcs};").unwrap();
     out
+}
+
+/// Unknown words in a linear decode of an ARM slice, skipping words named by
+/// PC-relative `LDR`/`VLDR` (the Step 7 behaviour, kept for before/after reporting).
+fn linear_arm_unknowns(addr: u32, bytes: &[u8]) -> usize {
+    use eonrs_lift::{arm_decode::AddrOffset, ArmInsn, VfpInsn};
+    let words: Vec<(u32, ArmInsn)> = bytes
+        .chunks_exact(4)
+        .enumerate()
+        .map(|(i, c)| {
+            let a = addr + 4 * i as u32;
+            (a, eonrs_lift::decode_arm(a, u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+        })
+        .collect();
+    let mut literals = BTreeSet::new();
+    for &(a, insn) in &words {
+        match insn {
+            ArmInsn::SingleTransfer { load: true, pre_index: true, rn: 15, add, offset: AddrOffset::Imm(off), .. } => {
+                literals.insert(if add { a + 8 + off } else { (a + 8).wrapping_sub(off) });
+            }
+            ArmInsn::Vfp { op: VfpInsn::LoadStore { load: true, rn: 15, add, imm, double, .. }, .. } => {
+                let l = if add { a + 8 + imm } else { (a + 8).wrapping_sub(imm) };
+                literals.insert(l);
+                if double {
+                    literals.insert(l + 4);
+                }
+            }
+            _ => {}
+        }
+    }
+    words.iter().filter(|(a, i)| matches!(i, ArmInsn::Unknown(_)) && !literals.contains(a)).count()
 }
 
 /// Entry point for a shard crate's build script.
@@ -583,7 +620,7 @@ pub fn shard_main(shard: usize) {
         Some(inputs) => generate_shard(&plan(&inputs), shard),
         None => {
             println!("cargo:warning=eonrs-game: no prepared dump/atlas found; building empty lift tables (set ORAS_ORIG_DIR / ORAS_DECOMP_DIR)");
-            "pub static FUNCS: &[(&str, u32, bool, eonrs_runtime::LiftedFn)] = &[];\npub static GAPS: &[(&str, u32, u32, u32, bool, &str)] = &[];\npub static FAILED: &[(&str, u32, bool, &str)] = &[];\npub const ATTEMPTED: usize = 0;\npub const LIFTED: usize = 0;\npub const DERIVED: usize = 0;\npub const EXTENDED: usize = 0;\n".to_string()
+            "pub static FUNCS: &[(&str, u32, bool, eonrs_runtime::LiftedFn)] = &[];\npub static GAPS: &[(&str, u32, u32, u32, bool, &str)] = &[];\npub static FAILED: &[(&str, u32, bool, &str)] = &[];\npub const ATTEMPTED: usize = 0;\npub const LIFTED: usize = 0;\npub const DERIVED: usize = 0;\npub const EXTENDED: usize = 0;\npub const LINEAR_GAP_SITES: usize = 0;\npub const LINEAR_GAP_FUNCS: usize = 0;\n".to_string()
         }
     };
     std::fs::write(out, src).unwrap();

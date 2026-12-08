@@ -375,3 +375,54 @@ from the ExHeader), config memory, the shared page and TLS, registers the code.b
 functions, starts at the entry point and writes `boot_report.{md,json}`,
 `hle_calls.csv`, `lift_gaps.csv` and `lift_failed_functions.csv` (default
 `target/boot-report`).
+
+### Media, DSP and threads (Step 8)
+
+**ARMv6 media/DSP.** The ARM decoder and `crates/eonrs-diff/src/arm_ref.rs` (an
+independent implementation) now cover the 011 media space and the DSP parts of the misc
+space: parallel add/sub (S/Q/SH/U/UQ/UH × ADD8/SUB8/ADD16/SUB16/ASX/SAX; S and U set
+the GE flags), `SEL`, `SSAT`/`USAT`(16), `SXTB`/`SXTH`/`UXTB`/`UXTH` with the `A` and `16`
+forms, `REV`/`REV16`/`REVSH`, `PKHBT`/`PKHTB`, `USAD8`/`USADA8`, `QADD`/`QSUB`/`QDADD`/`QDSUB`,
+`SMULxy`/`SMLAxy`/`SMULWy`/`SMLAWy`/`SMLALxy`, `SMUAD`/`SMUSD`/`SMLAD`/`SMLSD` (+X),
+`SMLALD`/`SMLSLD`, `SMMUL`/`SMMLA`/`SMMLS` (+R), `UMAAL`, `MRS`/`MSR` (CPSR flags), and the
+CP15 barriers (`DSB`/`DMB`/flush prefetch, no-ops). `CpuState` gains `ge` (CPSR bits
+19:16); `q` is CPSR bit 27. Semantics live in `eonrs_runtime::media`, which the
+generated code calls. Thumb-1 has no encodings for these beyond SXT*/UXT*/REV*, which
+were already supported.
+
+**Cross-checks.** `crates/eonrs-diff/tests/diff_media.rs` runs 200 random media/DSP
+sequences (seed `0x5EED_0008`), each through the lifter and through `arm_ref` on 10 random
+register files, comparing registers, NZCV, Q, GE and memory bit for bit.
+`python -I scripts/verify_arm_ref_unicorn.py --parts media` runs the same 200
+sequences through `arm_ref` and Unicorn: 200/200 agree (Q set in 63 of them, GE changed
+in 86).
+
+**Reachability decoding.** In boot mode ARM bodies are decoded from the entry along
+reachable paths (worklist, as for Thumb), stopping at unconditional `B`, `BX`, pops and
+loads into `pc`, data-processing writes to `pc` and undecodable words; jump-table targets
+are seeded. Literal pools and data after a function are no longer decoded, so they stop
+showing up as gaps. Untranslated sites in the whole lift (the generator also counts the
+old linear decode, `LINEAR_GAP_*`):
+
+| | sites | functions |
+|---|---|---|
+| Step 7 decoder, linear | 17,254 | 1,283 |
+| Step 8 decoder, linear | 3,962 | 753 |
+| Step 8 decoder, reachable only | 24 | 24 |
+
+**Scheduler (`eonrs_runtime::hle::sched`).** Each guest thread runs on its own host
+thread, but a baton lets only one run at a time (cooperative round robin). Switches
+happen only inside `svc`: `SleepThread`, a `WaitSynchronization*` or `ArbitrateAddress`
+that would block, or a finite timeout (other threads get one turn, then the wait times
+out). A blocked wait yields and is retried when the thread gets the baton back.
+`CreateThread` maps the thread's TLS and starts it; `ExitThread` ends it. A stop in any
+thread is carried back to the runner with that thread's backtrace. If no thread can make
+progress, the run stops with a description of every wait. The report lists each thread's
+state.
+
+**Boot fixes.** Service names are matched case-insensitively (`APT:A` was not served),
+`fs:USER::InitializeWithSdkVersion` (0x0861) is handled, and `APT::GetSharedFont` returns
+a block mapped at `0x1800_0000` whose header says "loaded" but whose font data is zero
+(the system font is not part of the prepared files). With that, boot reaches the
+title's font setup, which reports a fatal error through `err:f` (result `0xC8804471`)
+and spins: the next blocker is real shared-font data.

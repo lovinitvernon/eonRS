@@ -9,7 +9,10 @@ Compares ALL r0..r14 registers, N/Z/C/V CPSR flags, and guest memory.
 
   4. 200 random Thumb-1 sequences, including BL/BLX and ARM/Thumb interworking.
   5. 200 additional random Thumb switch8 callers executing the real ARM helper.
-Usage: verify_arm_ref_unicorn.py [--parts arm,vfp,thumb]
+  6. 200 random ARMv6 media/DSP sequences (parallel add/sub, SEL, SSAT/USAT(16), extends,
+     REV*, PKH, USAD8, signed halfword / dual / most-significant multiplies, QADD family,
+     UMAAL, MSR/MRS APSR), comparing the GE bits and the Q flag as well.
+Usage: verify_arm_ref_unicorn.py [--parts arm,vfp,thumb,media]
 """
 
 import argparse
@@ -68,7 +71,7 @@ MATCHED_20 = [
 
 
 def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool, bool, bool, bool], mem_bytes: bytes,
-                vfp: list[int] | None = None, fpscr: int = 0, thumb: bool = False):
+                vfp: list[int] | None = None, fpscr: int = 0, thumb: bool = False, qge: tuple[bool, int] | None = None):
     mu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     mu.ctl_set_cpu_model(UC_CPU_ARM_1176)
     code_page = entry_addr & ~0xFFF
@@ -87,6 +90,8 @@ def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool
     n, z, c, v = flags
     base_cpsr = mu.reg_read(UC_ARM_REG_CPSR) & 0x0FFFFFFF
     cpsr = base_cpsr | (int(n) << 31) | (int(z) << 30) | (int(c) << 29) | (int(v) << 28)
+    if qge is not None:
+        cpsr = (cpsr & ~((1 << 27) | (0xF << 16))) | (int(qge[0]) << 27) | ((qge[1] & 0xF) << 16)
     mu.reg_write(UC_ARM_REG_CPSR, cpsr)
     if vfp is not None:
         mu.reg_write(UC_ARM_REG_FPEXC, 0x40000000)  # FPEXC.EN, otherwise every VFP op UNDEFs
@@ -114,6 +119,8 @@ def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool
         return out_r, out_flags, out_mem, out_vfp, mu.reg_read(UC_ARM_REG_FPSCR) & 0xFFFFFFFF
     if thumb:
         return out_r, out_flags, out_mem, bool(out_cpsr & 32)
+    if qge is not None:
+        return out_r, out_flags, out_mem, bool((out_cpsr >> 27) & 1), (out_cpsr >> 16) & 0xF
     return out_r, out_flags, out_mem
 
 
@@ -186,6 +193,103 @@ def gen_random_arm_seq(rng: random.Random, length: int = 8) -> bytes:
             words.append(0xE92D0000 | mask)  # push {mask}
             words.append(0xE8BD0000 | mask)  # pop {mask}
             continue
+        words.append(w)
+    words.append(0xE12FFF1E)  # bx lr
+    return b"".join(struct.pack("<I", w) for w in words)
+
+
+MEDIA_LANE_SPECIALS = [0x00, 0x01, 0x7F, 0x80, 0xFF, 0x7FFF, 0x8000, 0xFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF]
+
+
+def rand_media_reg(rng: random.Random) -> int:
+    """Register values biased toward lane boundaries so saturation and GE edges are hit."""
+    k = rng.random()
+    if k < 0.4:
+        return rng.getrandbits(32)
+    if k < 0.6:
+        return rng.choice(MEDIA_LANE_SPECIALS)
+    if k < 0.8:
+        return (rng.choice([0x0000, 0x0001, 0x7FFF, 0x8000, 0xFFFF, 0x8001]) << 16) | rng.choice([0x0000, 0x0001, 0x7FFF, 0x8000, 0xFFFF, 0x7FFE])
+    return int.from_bytes(bytes(rng.choice([0x00, 0x01, 0x7F, 0x80, 0xFF, 0xFE]) for _ in range(4)), "little")
+
+
+def gen_random_media_seq(rng: random.Random, length: int) -> bytes:
+    """Random ARMv6 media/DSP sequence on r0..r8, with flag-setting ADDS/CMP for conditions."""
+    words = []
+    r = lambda: rng.randint(0, 8)
+
+    def two_distinct():
+        a = r()
+        b = r()
+        while b == a:
+            b = r()
+        return a, b
+
+    for _ in range(length):
+        cond = 0xE if rng.random() < 0.75 else rng.randint(0, 0xD)
+        c = cond << 28
+        kind = rng.randrange(17)
+        if kind == 0:
+            prefix = rng.choice([1, 2, 3, 5, 6, 7])
+            op = rng.choice([0, 1, 2, 3, 4, 7])
+            w = c | 0x06000F10 | (prefix << 20) | (r() << 16) | (r() << 12) | (op << 5) | r()
+        elif kind == 1:
+            w = c | 0x06800FB0 | (r() << 16) | (r() << 12) | r()
+        elif kind == 2:
+            w = c | 0x06800010 | (r() << 16) | (r() << 12) | (rng.randint(0, 31) << 7) | (rng.randint(0, 1) << 6) | r()
+        elif kind == 3:
+            w = c | 0x06A00010 | (rng.randint(0, 1) << 22) | (rng.randint(0, 31) << 16) | (r() << 12) | (rng.randint(0, 31) << 7) | (rng.randint(0, 1) << 6) | r()
+        elif kind == 4:
+            w = c | 0x06A00F30 | (rng.randint(0, 1) << 22) | (rng.randint(0, 15) << 16) | (r() << 12) | r()
+        elif kind == 5:
+            w = c | rng.choice([0x06BF0F30, 0x06BF0FB0, 0x06FF0FB0]) | (r() << 12) | r()
+        elif kind == 6:
+            rn = rng.choice([15, r()])
+            w = c | 0x06800070 | (rng.choice([0, 2, 3, 4, 6, 7]) << 20) | (rn << 16) | (r() << 12) | (rng.randint(0, 3) << 10) | r()
+        elif kind == 7:
+            ra = rng.choice([15, r()])
+            w = c | 0x07800010 | (r() << 16) | (ra << 12) | (r() << 8) | r()
+        elif kind == 8:
+            op = rng.randint(0, 3)
+            x = rng.randint(0, 1)
+            if op == 2:
+                hi, lo = two_distinct()
+            else:
+                hi, lo = r(), (0 if op == 3 or (op == 1 and x) else r())
+            w = c | 0x01000080 | (op << 21) | (hi << 16) | (lo << 12) | (r() << 8) | (rng.randint(0, 1) << 6) | (x << 5) | r()
+        elif kind == 9:
+            long = rng.randint(0, 1)
+            if long:
+                hi, lo = two_distinct()
+            else:
+                hi, lo = r(), rng.choice([15, r()])
+            w = c | 0x07000010 | (long << 22) | (hi << 16) | (lo << 12) | (r() << 8) | (rng.randint(0, 1) << 6) | (rng.randint(0, 1) << 5) | r()
+        elif kind == 10:
+            sub = rng.randint(0, 1)
+            ra = r() if sub else rng.choice([15, r()])
+            w = c | 0x07500010 | (r() << 16) | (ra << 12) | (r() << 8) | (0xC0 if sub else 0) | (rng.randint(0, 1) << 5) | r()
+        elif kind == 11:
+            w = c | 0x01000050 | (rng.randint(0, 3) << 21) | (r() << 16) | (r() << 12) | r()
+        elif kind == 12:
+            hi, lo = two_distinct()
+            w = c | 0x00400090 | (hi << 16) | (lo << 12) | (r() << 8) | r()
+        elif kind == 13:
+            mask = rng.choice([8, 4, 12])
+            if rng.random() < 0.5:
+                w = c | 0x0120F000 | (mask << 16) | r()
+            else:
+                w = c | 0x0320F000 | (mask << 16) | (rng.randint(0, 15) << 8) | rng.randint(0, 255)
+        elif kind == 14:
+            rd = r()
+            words.append(c | 0x010F0000 | (rd << 12))  # MRS rd, APSR
+            w = 0xE1A00820 | (rd << 12) | rd  # LSR #16: keep NZCVQ / GE, drop mode bits
+        elif kind == 15:
+            hi, lo = two_distinct()
+            w = c | 0x00800090 | (rng.randint(0, 3) << 21) | (rng.randint(0, 1) << 20) | (hi << 16) | (lo << 12) | (r() << 8) | r()
+        else:
+            # ADDS / SUBS / CMP rn, rm for interesting NZCV
+            op = rng.choice([0x4, 0x2, 0xA])
+            w = 0xE0100000 | (op << 21) | (r() << 16) | ((0 if op == 0xA else r()) << 12) | r()
         words.append(w)
     words.append(0xE12FFF1E)  # bx lr
     return b"".join(struct.pack("<I", w) for w in words)
@@ -446,7 +550,7 @@ def main():
         sys.exit(1)
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--parts", default="arm,vfp,thumb")
+    ap.add_argument("--parts", default="arm,vfp,thumb,media")
     parts = set(ap.parse_args().parts.split(","))
 
     orig_dir = Path(os.environ.get("ORAS_ORIG_DIR", r"e:\Projects\oras-decomp\orig\as-v1.4"))
@@ -457,7 +561,7 @@ def main():
         text=True,
     )
 
-    def run_ref(entry_addr, code, regs, flags, mem_bytes, vfp=None, fpscr=0, thumb=False):
+    def run_ref(entry_addr, code, regs, flags, mem_bytes, vfp=None, fpscr=0, thumb=False, qge=None):
         req = {
             "entry_addr": entry_addr,
             "thumb": thumb,
@@ -470,6 +574,8 @@ def main():
         if vfp is not None:
             req["vfp"] = vfp
             req["fpscr"] = fpscr
+        if qge is not None:
+            req["q"], req["ge"] = qge
         proc.stdin.write(json.dumps(req) + "\n")
         proc.stdin.flush()
         resp = json.loads(proc.stdout.readline())
@@ -480,6 +586,8 @@ def main():
                     resp["vfp"], resp["fpscr"])
         assert resp["ok"], f"arm_ref error: {resp['error']}"
         result = resp["r"], (resp["n"], resp["z"], resp["c"], resp["v"]), bytes.fromhex(resp["mem_hex"])
+        if qge is not None:
+            return result + (resp["q"], resp["ge"])
         return result + (resp["thumb"],) if thumb else result
 
     rng = random.Random(0x5EED_0005)
@@ -590,6 +698,25 @@ def main():
         else:
             switch_mismatches.append((idx, regs[0], code.hex()))
 
+    mrng = random.Random(0x5EED_0008)
+    media_agreed = 0
+    media_mismatches = []
+    for idx in range(200 if "media" in parts else 0):
+        code = gen_random_media_seq(mrng, mrng.randint(8, 16))
+        regs = [rand_media_reg(mrng) for _ in range(9)] + [OBJ_ADDR, 0, 0, 0, SP_ADDR, RETURN_SENTINEL]
+        flags = tuple(bool(mrng.getrandbits(1)) for _ in range(4))
+        qge = (bool(mrng.getrandbits(1)), mrng.getrandbits(4))
+        mem = mrng.randbytes(RAM_SIZE)
+        ref = run_ref(0x100000, code, regs, flags, mem, qge=qge)
+        uc = run_unicorn(0x100000, code, regs, flags, mem, qge=qge)
+        if tuple(ref) == tuple(uc):
+            media_agreed += 1
+        else:
+            names = ["regs", "nzcv", "mem", "q", "ge"]
+            media_mismatches.append((idx, code.hex(), [n for n, a, b in zip(names, ref, uc) if a != b],
+                                     [(i, hex(a), hex(b)) for i, (a, b) in enumerate(zip(ref[0], uc[0])) if a != b][:3],
+                                     (ref[3], uc[3], ref[4], uc[4])))
+
     proc.stdin.close()
     proc.wait()
 
@@ -616,6 +743,11 @@ def main():
         for mismatch in switch_mismatches[:5]:
             print(mismatch)
         ok &= thumb_agreed == 200 and switch_agreed == 200
+    if "media" in parts:
+        print(f"  200 random ARMv6 media/DSP sequences (regs, NZCV, Q, GE, memory): {media_agreed} / 200 agreed")
+        for mismatch in media_mismatches[:8]:
+            print("   ", mismatch)
+        ok &= media_agreed == 200
     sys.exit(0 if ok else 1)
 
 

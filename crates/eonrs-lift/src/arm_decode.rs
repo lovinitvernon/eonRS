@@ -123,15 +123,51 @@ pub enum ArmInsn {
         link: bool,
         rm: u8,
     },
+    /// `SXTB/SXTH/UXTB/UXTH` (+`A` when `rn != 15`, `B16` forms when `dual`).
     Extend {
         cond: u8,
         signed: bool,
         half: bool,
+        dual: bool,
         rd: u8,
+        rn: u8,
         rm: u8,
         rot: u8,
     },
-    Reverse { rd: u8, rm: u8, kind: u8 },
+    /// `REV` (kind 0), `REV16` (1), `REVSH` (3).
+    Reverse { cond: u8, rd: u8, rm: u8, kind: u8 },
+    /// ARMv6 parallel add/subtract; `kind`/`op` are the encoding fields (see
+    /// `eonrs_runtime::media::{kind, op}`).
+    Parallel { cond: u8, kind: u8, op: u8, rd: u8, rn: u8, rm: u8 },
+    /// `SEL Rd, Rn, Rm`.
+    Sel { cond: u8, rd: u8, rn: u8, rm: u8 },
+    /// `SSAT`/`USAT Rd, #bits, Rn {, LSL/ASR #imm}` (`imm == 0` with `asr` means 32).
+    Saturate { cond: u8, unsigned: bool, bits: u8, rd: u8, rn: u8, asr: bool, imm: u8 },
+    /// `SSAT16`/`USAT16 Rd, #bits, Rn`.
+    Saturate16 { cond: u8, unsigned: bool, bits: u8, rd: u8, rn: u8 },
+    /// `PKHBT` (`top == false`: `Rn[15:0] | (Rm LSL imm)[31:16]`) / `PKHTB`
+    /// (`Rn[31:16] | (Rm ASR imm)[15:0]`, `imm == 0` means 32).
+    Pack { cond: u8, top: bool, rd: u8, rn: u8, rm: u8, imm: u8 },
+    /// `USAD8 Rd, Rn, Rm` / `USADA8 Rd, Rn, Rm, Ra` (`ra == 15`: no accumulate).
+    Usad { cond: u8, rd: u8, rn: u8, rm: u8, ra: u8 },
+    /// Signed halfword multiplies (fields by position: `rd` = bits 19:16, `ra` = 15:12,
+    /// `rm` = 11:8, `rn` = 3:0). `op` 0 = SMLAxy, 1 = SMLAWy/SMULWy (`n_top` = the
+    /// SMULW bit), 2 = SMLALxy (`rd`:`ra` = hi:lo), 3 = SMULxy.
+    HalfMul { cond: u8, op: u8, n_top: bool, m_top: bool, rd: u8, ra: u8, rm: u8, rn: u8 },
+    /// `SMLAD/SMUAD/SMLSD/SMUSD` (`ra == 15`: no accumulate) and, with `long`,
+    /// `SMLALD/SMLSLD` (`rd`:`ra` = hi:lo).
+    DualMul { cond: u8, sub: bool, swap: bool, long: bool, rd: u8, ra: u8, rm: u8, rn: u8 },
+    /// `SMMUL/SMMLA/SMMLS{R}` (`ra == 15` and `!sub`: SMMUL).
+    MostSigMul { cond: u8, sub: bool, round: bool, rd: u8, ra: u8, rm: u8, rn: u8 },
+    /// `QADD/QSUB/QDADD/QDSUB Rd, Rm, Rn` (`op` = bits 22:21).
+    SatArith { cond: u8, op: u8, rd: u8, rn: u8, rm: u8 },
+    /// `UMAAL RdLo, RdHi, Rn, Rm`.
+    Umaal { cond: u8, rd_hi: u8, rd_lo: u8, rm: u8, rn: u8 },
+    /// `MRS Rd, APSR`.
+    Mrs { cond: u8, rd: u8 },
+    /// `MSR APSR_<f|g>, Rm / #imm` (`rm == None`: immediate). Only the user-writable
+    /// fields have an effect: `flags` (NZCVQ, mask bit 3) and `ge` (mask bit 2).
+    Msr { cond: u8, flags: bool, ge: bool, rm: Option<u8>, imm: u32 },
     Clz {
         cond: u8,
         rd: u8,
@@ -384,6 +420,100 @@ fn decode_vfp(w: u32) -> Option<VfpInsn> {
     }
 }
 
+fn reg(w: u32, lsb: u32) -> u8 {
+    ((w >> lsb) & 0xF) as u8
+}
+
+/// ARMv6 media space: `cond 011x xxxx ... xxx1 xxxx`.
+fn decode_media(cond: u8, w: u32) -> ArmInsn {
+    let (rd, rn, rm) = (reg(w, 12), reg(w, 16), reg(w, 0));
+    match (w >> 23) & 3 {
+        // Parallel add/subtract: cond 0110 0kkk Rn Rd 1111 ooo1 Rm.
+        0b00 => {
+            let kind = ((w >> 20) & 7) as u8;
+            let op = ((w >> 5) & 7) as u8;
+            if (w >> 8) & 0xF == 0xF && matches!(kind, 1 | 2 | 3 | 5 | 6 | 7) && matches!(op, 0 | 1 | 2 | 3 | 4 | 7) {
+                return ArmInsn::Parallel { cond, kind, op, rd, rn, rm };
+            }
+            ArmInsn::Unknown(w)
+        }
+        0b01 => {
+            if (w & 0x0FF0_0030) == 0x0680_0010 {
+                return ArmInsn::Pack { cond, top: (w >> 6) & 1 == 1, rd, rn, rm, imm: ((w >> 7) & 0x1F) as u8 };
+            }
+            if (w & 0x0FF0_0FF0) == 0x0680_0FB0 {
+                return ArmInsn::Sel { cond, rd, rn, rm };
+            }
+            if (w & 0x0FA0_0030) == 0x06A0_0010 {
+                let unsigned = (w >> 22) & 1 == 1;
+                let sat = ((w >> 16) & 0x1F) as u8;
+                return ArmInsn::Saturate {
+                    cond,
+                    unsigned,
+                    bits: if unsigned { sat } else { sat + 1 },
+                    rd,
+                    rn: rm,
+                    asr: (w >> 6) & 1 == 1,
+                    imm: ((w >> 7) & 0x1F) as u8,
+                };
+            }
+            if (w & 0x0FB0_0FF0) == 0x06A0_0F30 {
+                let unsigned = (w >> 22) & 1 == 1;
+                let sat = ((w >> 16) & 0xF) as u8;
+                return ArmInsn::Saturate16 { cond, unsigned, bits: if unsigned { sat } else { sat + 1 }, rd, rn: rm };
+            }
+            match w & 0x0FFF_0FF0 {
+                0x06BF_0F30 => return ArmInsn::Reverse { cond, rd, rm, kind: 0 },
+                0x06BF_0FB0 => return ArmInsn::Reverse { cond, rd, rm, kind: 1 },
+                0x06FF_0FB0 => return ArmInsn::Reverse { cond, rd, rm, kind: 3 },
+                _ => {}
+            }
+            // SXTAB16/SXTAB/SXTAH/UXTAB16/UXTAB/UXTAH: cond 0110 1ooo Rn Rd rot 00 0111 Rm.
+            if (w & 0x0F80_03F0) == 0x0680_0070 {
+                let op = (w >> 20) & 7;
+                if matches!(op, 0 | 2 | 3 | 4 | 6 | 7) {
+                    return ArmInsn::Extend {
+                        cond,
+                        signed: op & 4 == 0,
+                        half: op & 3 == 3,
+                        dual: op & 3 == 0,
+                        rd,
+                        rn,
+                        rm,
+                        rot: (((w >> 10) & 3) * 8) as u8,
+                    };
+                }
+            }
+            ArmInsn::Unknown(w)
+        }
+        // Signed multiplies: cond 0111 0ooo Rd Ra Rm op2 1 Rn (fields by position).
+        0b10 => {
+            let (d, a, m, n) = (reg(w, 16), reg(w, 12), reg(w, 8), reg(w, 0));
+            let op2 = (w >> 5) & 7;
+            match (w >> 20) & 7 {
+                0b000 if op2 & 6 == 0 || op2 & 6 == 2 => {
+                    ArmInsn::DualMul { cond, sub: op2 & 2 != 0, swap: op2 & 1 != 0, long: false, rd: d, ra: a, rm: m, rn: n }
+                }
+                0b100 if op2 & 6 == 0 || op2 & 6 == 2 => {
+                    ArmInsn::DualMul { cond, sub: op2 & 2 != 0, swap: op2 & 1 != 0, long: true, rd: d, ra: a, rm: m, rn: n }
+                }
+                0b101 if op2 & 6 == 0 => ArmInsn::MostSigMul { cond, sub: false, round: op2 & 1 != 0, rd: d, ra: a, rm: m, rn: n },
+                0b101 if op2 & 6 == 6 && a != 15 => {
+                    ArmInsn::MostSigMul { cond, sub: true, round: op2 & 1 != 0, rd: d, ra: a, rm: m, rn: n }
+                }
+                _ => ArmInsn::Unknown(w),
+            }
+        }
+        // USAD8 / USADA8: cond 0111 1000 Rd Ra Rm 0001 Rn.
+        _ => {
+            if (w & 0x0FF0_00F0) == 0x0780_0010 {
+                return ArmInsn::Usad { cond, rd: reg(w, 16), ra: reg(w, 12), rm: reg(w, 8), rn: reg(w, 0) };
+            }
+            ArmInsn::Unknown(w)
+        }
+    }
+}
+
 /// Decode one 32-bit ARMv6K instruction at `pc_addr`.
 pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
     let cond = (w >> 28) as u8;
@@ -411,6 +541,11 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
     }
     if (w & 0x0FFF_0FFF) == 0x0E1D_0F70 {
         return ArmInsn::ReadTls { cond, rd: ((w >> 12) & 0xF) as u8 };
+    }
+    // ARMv6 CP15 barriers: MCR p15, 0, Rt, c7, c10, 4/5 (DSB/DMB) and c7, c5, 4 (flush
+    // prefetch buffer = ISB). No effect for a single interpreter thread.
+    if matches!(w & 0x0FFF_0FFF, 0x0E07_0F9A | 0x0E07_0FBA | 0x0E07_0F95) {
+        return ArmInsn::Hint { cond };
     }
     if (w >> 26) & 3 == 0b11 && (w >> 24) & 0xF != 0xF {
         // Any other coprocessor instruction (incl. MRC p15 and unsupported VFP forms).
@@ -477,20 +612,7 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
         let is_reg = op27_25 == 0b011;
         // Check for ARMv6 media instructions (op27_25 == 0b011 && bit 4 == 1)
         if is_reg && ((w >> 4) & 1) == 1 {
-            // SXTH / SXTB / UXTH / UXTB: cond 0110 1U1H 1111 Rd rot 00 0111 Rm
-            if (w & 0x0FAF_03F0) == 0x06AF_0070 {
-                let signed = ((w >> 22) & 1) == 0;
-                let half = ((w >> 20) & 1) == 1;
-                return ArmInsn::Extend {
-                    cond,
-                    signed,
-                    half,
-                    rd: ((w >> 12) & 0xF) as u8,
-                    rm: (w & 0xF) as u8,
-                    rot: (((w >> 10) & 3) * 8) as u8,
-                };
-            }
-            return ArmInsn::Unknown(w);
+            return decode_media(cond, w);
         }
 
         let offset = if is_reg {
@@ -615,7 +737,10 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
                     rn: ((w >> 16) & 0xF) as u8,
                 };
             }
-            // SWP/SWPB, UMAAL and anything else here.
+            if (w & 0x0FF0_00F0) == 0x0040_0090 {
+                return ArmInsn::Umaal { cond, rd_hi: reg(w, 16), rd_lo: reg(w, 12), rm: reg(w, 8), rn: reg(w, 0) };
+            }
+            // SWP/SWPB and anything else here.
             return ArmInsn::Unknown(w);
         }
 
@@ -623,6 +748,27 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
         // saturating arithmetic, signed halfword multiplies, BKPT, ... (BX/BLX/CLZ were
         // matched above). Never lift these as data processing.
         if (w >> 23) & 3 == 0b10 && (w >> 20) & 1 == 0 {
+            if (w & 0x0F90_0FF0) == 0x0100_0050 {
+                return ArmInsn::SatArith { cond, op: ((w >> 21) & 3) as u8, rd: reg(w, 12), rn: reg(w, 16), rm: reg(w, 0) };
+            }
+            if (w & 0x0F90_0090) == 0x0100_0080 {
+                return ArmInsn::HalfMul {
+                    cond,
+                    op: ((w >> 21) & 3) as u8,
+                    n_top: (w >> 5) & 1 == 1,
+                    m_top: (w >> 6) & 1 == 1,
+                    rd: reg(w, 16),
+                    ra: reg(w, 12),
+                    rm: reg(w, 8),
+                    rn: reg(w, 0),
+                };
+            }
+            if (w & 0x0FFF_0FFF) == 0x010F_0000 {
+                return ArmInsn::Mrs { cond, rd: reg(w, 12) };
+            }
+            if (w & 0x0FF0_FFF0) == 0x0120_F000 && (w >> 16) & 0xF != 0 {
+                return ArmInsn::Msr { cond, flags: (w >> 19) & 1 == 1, ge: (w >> 18) & 1 == 1, rm: Some(reg(w, 0)), imm: 0 };
+            }
             return ArmInsn::Unknown(w);
         }
 
@@ -661,6 +807,10 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
         // MSR (immediate) and hints share the TST/TEQ/CMP/CMN-without-S encodings.
         if (w & 0x0FFF_FF00) == 0x0320_F000 && (w & 0xFF) <= 4 {
             return ArmInsn::Hint { cond };
+        }
+        if (w & 0x0FF0_F000) == 0x0320_F000 && (w >> 16) & 0xF != 0 {
+            let imm = (w & 0xFF).rotate_right(((w >> 8) & 0xF) * 2);
+            return ArmInsn::Msr { cond, flags: (w >> 19) & 1 == 1, ge: (w >> 18) & 1 == 1, rm: None, imm };
         }
         return ArmInsn::Unknown(w);
     }

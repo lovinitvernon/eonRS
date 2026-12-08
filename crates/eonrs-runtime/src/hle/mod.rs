@@ -4,13 +4,19 @@
 //! one. Unimplemented calls return success with zeroed outputs, which is what most callers
 //! tolerate; blocking waits that nothing could ever satisfy stop the run instead.
 //!
-//! Guest threads created with `svcCreateThread` are recorded but not scheduled yet.
+//! Guest threads created with `svcCreateThread` run under a cooperative round-robin
+//! scheduler ([`sched`]): the running thread passes control on when it blocks in
+//! `WaitSynchronization`, sleeps, or waits on an address arbiter.
 
 pub mod romfs;
+pub mod sched;
 mod services;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use sched::{Sched, SchedAction, ThreadStart};
 
 use crate::ro::{CroHelper, RoDiagnostics};
 use crate::{CpuState, GuestMemory, Halt, ModuleFns, RuntimeCtx};
@@ -110,6 +116,12 @@ pub struct Os {
     pub gsp: Option<(u32, u32)>, // (interrupt event handle, shared memory backing)
     pub debug_output: Vec<String>,
     next_thread_id: u32,
+    /// Guest thread scheduler (shared with the host threads running secondary threads).
+    pub sched: Arc<Sched>,
+    /// Scheduler request from the SVC being handled, performed by `RuntimeCtx::hle_svc`.
+    pub pending: Option<SchedAction>,
+    /// How many times the current SVC has been retried after blocking.
+    pub attempt: u32,
 }
 
 impl Os {
@@ -145,6 +157,9 @@ impl Os {
             gsp: None,
             debug_output: Vec::new(),
             next_thread_id: 2,
+            sched: Sched::new(),
+            pending: None,
+            attempt: 0,
         }
     }
 
@@ -256,39 +271,57 @@ impl Os {
         }
     }
 
-    fn wait(&mut self, mem: &mut GuestMemory, handles: &[u32], wait_all: bool, timeout_ns: i64) -> (u32, u32) {
+    /// Try to satisfy a wait. `None` means the caller blocks: `pending` is set to retry the
+    /// call after the other threads have run.
+    fn wait(&mut self, mem: &mut GuestMemory, handles: &[u32], wait_all: bool, timeout_ns: i64) -> Option<(u32, u32)> {
         if wait_all {
             if handles.iter().all(|&h| self.is_ready(h)) {
                 for &h in handles {
                     self.try_acquire(mem, h);
                 }
-                return (0, 0);
+                self.sched.clear_waiting();
+                return Some((0, 0));
             }
         } else {
             for (i, &h) in handles.iter().enumerate() {
                 if self.try_acquire(mem, h) {
-                    return (0, i as u32);
+                    self.sched.clear_waiting();
+                    return Some((0, i as u32));
                 }
             }
         }
-        if timeout_ns >= 0 {
-            self.tick += (timeout_ns as u64).saturating_mul(268) / 1000;
-            return (RESULT_TIMEOUT, 0);
-        }
-        let threads: Vec<String> = self
-            .handles
-            .values()
-            .filter_map(|o| match o {
-                KObj::Thread { id, entry, .. } => Some(format!("id {id} @0x{entry:08X}")),
-                _ => None,
-            })
-            .collect();
         let objs: Vec<String> = handles.iter().map(|&h| self.describe(h)).collect();
-        self.halt(format!(
-            "main thread blocks forever on WaitSynchronization([{}], wait_all={wait_all}); guest threads are not scheduled yet (created: [{}])",
-            objs.join(", "),
-            threads.join(", ")
-        ))
+        let what = format!("WaitSynchronization([{}], wait_all={wait_all}, timeout {timeout_ns} ns)", objs.join(", "));
+        self.block(what, timeout_ns)
+    }
+
+    /// Common blocking policy for waits and arbiters: a finite timeout gives the other
+    /// threads one turn before timing out; an infinite wait retries until satisfied and
+    /// stops the run once every thread has been blocked for a long time.
+    fn block(&mut self, what: String, timeout_ns: i64) -> Option<(u32, u32)> {
+        let others = self.sched.others_runnable();
+        let stuck = self.sched.note_blocked(what.clone());
+        if stuck {
+            self.halt(format!("every guest thread is blocked: {}", self.sched.describe_waits()));
+        }
+        if timeout_ns >= 0 {
+            if timeout_ns > 0 && others && self.attempt == 0 {
+                self.pending = Some(SchedAction::Retry);
+                return None;
+            }
+            self.tick += (timeout_ns as u64).saturating_mul(268) / 1000;
+            if others {
+                self.pending = Some(SchedAction::Yield);
+            }
+            self.sched.clear_waiting();
+            return Some((RESULT_TIMEOUT, 0));
+        }
+        if !others {
+            let threads = self.sched.threads().iter().map(|t| format!("{}{}", t.id, if t.done { " (exited)" } else { "" })).collect::<Vec<_>>().join(", ");
+            self.halt(format!("thread {} blocks forever on {what}; no other thread can run (threads: {threads})", self.sched.current()));
+        }
+        self.pending = Some(SchedAction::Retry);
+        None
     }
 
     fn is_ready(&self, h: u32) -> bool {
@@ -304,6 +337,9 @@ impl Os {
     // ---- SVC dispatch ---------------------------------------------------------------
 
     pub fn svc(&mut self, imm: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) {
+        if !matches!(imm, 0x0A | 0x22 | 0x24 | 0x25 | 0x28) {
+            self.sched.progress();
+        }
         let caller = rt.last_entered;
         let args = cpu.r[0..6].to_vec();
         let mut status = CallStatus::Handled;
@@ -373,18 +409,33 @@ impl Os {
                 self.next_thread_id += 1;
                 let (prio, entry, arg, stack_top) = (r[0], r[1], r[2], r[3]);
                 let h = self.new_handle(KObj::Thread { id, entry, arg, stack_top, priority: prio });
-                note = format!("thread {id} entry 0x{entry:08X} arg 0x{arg:08X} not scheduled");
+                // 0x200 bytes of TLS per thread after the main thread's.
+                let tls = TLS_BASE + 0x200 * (id - 1);
+                if !mem.pages().is_mapped(tls & !0xFFF) {
+                    mem.pages().map_new(tls & !0xFFF, 0x1000);
+                }
+                self.pending = Some(SchedAction::Spawn(ThreadStart { id, entry, arg, stack_top, tls, fpscr: cpu.fpscr }));
+                note = format!("thread {id} entry 0x{entry:08X} arg 0x{arg:08X} tls 0x{tls:08X}");
                 r[0] = 0;
                 r[1] = h;
                 "CreateThread"
             }
             0x09 => {
+                note = format!("thread {}", self.sched.current());
                 self.record("svc", "ExitThread".into(), args, status, 0, caller, note);
-                self.halt("main thread called svcExitThread".into());
+                self.pending = Some(SchedAction::Exit);
+                return;
             }
             0x0A => {
                 let ns = (u64::from(r[1]) << 32) | u64::from(r[0]);
                 self.tick += ns.saturating_mul(268) / 1000;
+                if self.sched.note_blocked(format!("SleepThread({ns} ns)")) {
+                    self.halt(format!("every guest thread is blocked: {}", self.sched.describe_waits()));
+                }
+                self.sched.clear_waiting();
+                if self.sched.others_runnable() {
+                    self.pending = Some(SchedAction::Yield);
+                }
                 "SleepThread"
             }
             0x0B => {
@@ -489,6 +540,9 @@ impl Os {
                             status = CallStatus::Unimplemented;
                             note = "backing not mapped".into();
                         }
+                        if note.is_empty() {
+                            note = format!("0x{addr:08X} size 0x{size:X}");
+                        }
                         r[0] = 0;
                     }
                     _ => {
@@ -510,25 +564,42 @@ impl Os {
             0x22 => {
                 let (addr, ty, value) = (r[1], r[2], r[3] as i32);
                 let cur = mem.read_u32(addr) as i32;
+                // A woken waiter re-checks its condition (libctru/SDK locks loop), so a retry
+                // after the other threads ran returns as a (possibly spurious) wake-up.
+                let retried = self.attempt > 0;
                 match ty {
-                    0 => r[0] = 0,
+                    0 => {
+                        self.sched.progress();
+                        r[0] = 0;
+                    }
+                    1 | 2 if retried => {
+                        self.sched.clear_waiting();
+                        r[0] = 0;
+                    }
                     1 | 2 => {
                         if cur < value {
                             if ty == 2 {
                                 mem.write_u32(addr, (cur - 1) as u32);
                             }
-                            self.record("svc", "ArbitrateAddress".into(), args, status, 0, caller, note);
-                            self.halt(format!(
-                                "main thread blocks forever in ArbitrateAddress(type {ty}, *0x{addr:08X} = {cur} < {value}); guest threads are not scheduled yet"
-                            ));
+                            self.record("svc", "ArbitrateAddress".into(), args.clone(), status, 0, caller, format!("wait *0x{addr:08X} = {cur} < {value}"));
+                            if self.block(format!("ArbitrateAddress(type {ty}, *0x{addr:08X} = {cur} < {value})"), -1).is_none() {
+                                return;
+                            }
                         }
                         r[0] = 0;
                     }
                     3 | 4 => {
-                        if cur < value {
+                        if cur < value && !retried {
                             if ty == 4 {
                                 mem.write_u32(addr, (cur - 1) as u32);
                             }
+                            let ns = ((u64::from(r[5]) << 32) | u64::from(r[4])) as i64;
+                            match self.block(format!("ArbitrateAddress(type {ty}, *0x{addr:08X} = {cur} < {value}, timeout)"), ns.max(1)) {
+                                None => return,
+                                Some((res, _)) => r[0] = res,
+                            }
+                        } else if cur < value {
+                            self.sched.clear_waiting();
                             r[0] = RESULT_TIMEOUT;
                         } else {
                             r[0] = 0;
@@ -549,21 +620,27 @@ impl Os {
             0x24 => {
                 let h = r[0];
                 let timeout = ((u64::from(r[3]) << 32) | u64::from(r[2])) as i64;
-                let regs = args.clone();
-                self.record("svc", "WaitSynchronization1".into(), regs, status, 0, caller, self.describe(h));
-                let (res, _) = self.wait(mem, &[h], false, timeout);
-                cpu.r[0] = res;
+                if self.attempt == 0 {
+                    let regs = args.clone();
+                    self.record("svc", "WaitSynchronization1".into(), regs, status, 0, caller, self.describe(h));
+                }
+                if let Some((res, _)) = self.wait(mem, &[h], false, timeout) {
+                    cpu.r[0] = res;
+                }
                 return;
             }
             0x25 => {
                 let (ptr, count, all) = (r[1], r[2], r[3] != 0);
                 let timeout = ((u64::from(r[4]) << 32) | u64::from(r[0])) as i64;
                 let hs: Vec<u32> = (0..count.min(64)).map(|i| mem.read_u32(ptr + 4 * i)).collect();
-                let objs: Vec<String> = hs.iter().map(|&h| self.describe(h)).collect();
-                self.record("svc", "WaitSynchronizationN".into(), args, status, 0, caller, objs.join(", "));
-                let (res, idx) = self.wait(mem, &hs, all, timeout);
-                cpu.r[0] = res;
-                cpu.r[1] = idx;
+                if self.attempt == 0 {
+                    let objs: Vec<String> = hs.iter().map(|&h| self.describe(h)).collect();
+                    self.record("svc", "WaitSynchronizationN".into(), args, status, 0, caller, objs.join(", "));
+                }
+                if let Some((res, idx)) = self.wait(mem, &hs, all, timeout) {
+                    cpu.r[0] = res;
+                    cpu.r[1] = idx;
+                }
                 return;
             }
             0x27 => {
@@ -642,7 +719,7 @@ impl Os {
                 r[0] = 0;
                 r[1] = match self.handles.get(&r[1]) {
                     Some(KObj::Thread { id, .. }) => *id,
-                    _ => 1,
+                    _ => self.sched.current(),
                 };
                 "GetThreadId"
             }
@@ -688,7 +765,9 @@ impl Os {
         };
         let name = if name.is_empty() { format!("svc 0x{imm:02X}") } else { name.to_string() };
         let res = cpu.r[0];
-        self.record("svc", name, args, status, res, caller, note);
+        if self.attempt == 0 || imm != 0x22 {
+            self.record("svc", name, args, status, res, caller, note);
+        }
     }
 
     /// Register lifted functions for a module the RO service just mapped.

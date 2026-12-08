@@ -148,9 +148,14 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
     let mut widths = BTreeMap::new();
     let mut pc = entry;
     let mut pending = BTreeSet::from([entry]);
+    // Thumb always, and ARM in boot mode, decode only what is reachable from the entry
+    // (fall-through, direct branches, jump-table targets), so literal pools and data
+    // after the last return are never decoded as instructions.
+    let worklist = thumb || opts.boot;
+    pending.extend(internal_targets.iter().copied());
 
     loop {
-        if thumb {
+        if worklist {
             let Some(next) = pending.pop_first() else { break };
             pc = next;
             if pc < entry || pc >= end || decoded.contains_key(&pc) { continue; }
@@ -266,6 +271,30 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
                     _ => { pending.insert(next); }
                 }
             }
+        } else if worklist {
+            let next = pc.wrapping_add(4);
+            let always = |cond: u8| cond == 14;
+            let ends_flow = match insn {
+                ArmInsn::Branch { cond, link, target } => {
+                    pending.insert(target);
+                    !link && always(cond)
+                }
+                ArmInsn::Bx { cond, link: false, .. } => always(cond),
+                ArmInsn::BlockTransfer { cond, load: true, reg_mask, .. } => always(cond) && reg_mask & 0x8000 != 0,
+                ArmInsn::SingleTransfer { cond, load: true, rd: 15, .. } => always(cond),
+                ArmInsn::DataProc { cond, rd: 15, op, .. } => {
+                    always(cond) && !matches!(op, DataOp::Tst | DataOp::Teq | DataOp::Cmp | DataOp::Cmn)
+                }
+                // A boot-mode gap halts the run: nothing after it is reached by falling through.
+                ArmInsn::Unknown(_) => true,
+                _ => false,
+            };
+            if let Some(jt) = jt_by_dispatch.get(&pc) {
+                pending.extend(jt.targets.iter().map(|t| t & !1));
+            }
+            if !ends_flow || jt_by_dispatch.contains_key(&pc) {
+                pending.insert(next);
+            }
         }
         decoded.insert(pc, (w, insn));
         pc = pc.saturating_add(width);
@@ -288,7 +317,7 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
         input.bytes.len()
     )
     .unwrap();
-    writeln!(out, "#[allow(non_snake_case, unused_variables, unused_mut, unused_assignments, clippy::all)]").unwrap();
+    writeln!(out, "#[allow(non_snake_case, unused_variables, unused_mut, unused_assignments, unused_parens, clippy::all)]").unwrap();
     writeln!(
         out,
         "pub fn {}(cpu: &mut eonrs_runtime::CpuState, mem: &mut eonrs_runtime::GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx) {{",
@@ -926,40 +955,197 @@ fn emit_insn(
             Ok(loads_pc && cond == 0xE)
         }
 
-        ArmInsn::Extend {
-            cond,
-            signed,
-            half,
-            rd,
-            rm,
-            rot,
-        } => {
+        ArmInsn::Extend { cond, signed, half, dual, rd, rn, rm, rot } => {
             let ind = wrap_cond(out, cond);
-            let src = if rot == 0 {
-                reg_read(rm)
-            } else {
-                format!("{}.rotate_right({rot})", reg_read(rm))
+            let src = if rot == 0 { reg_read(rm) } else { format!("{}.rotate_right({rot})", reg_read(rm)) };
+            let expr = match (dual, signed, half) {
+                (true, true, _) => format!(
+                    "{{ let x = {src}; ((x as u8 as i8 as i16 as u16) as u32) | (((x >> 16) as u8 as i8 as i16 as u16) as u32) << 16 }}"
+                ),
+                (true, false, _) => format!("{src} & 0x00FF_00FF"),
+                (false, true, true) => format!("((({src}) as u16) as i16) as i32 as u32"),
+                (false, false, true) => format!("{src} & 0xFFFF"),
+                (false, true, false) => format!("((({src}) as u8) as i8) as i32 as u32"),
+                (false, false, false) => format!("{src} & 0xFF"),
             };
-            let expr = match (signed, half) {
-                (true, true) => format!("(({src} as u16) as i16) as i32 as u32"),
-                (false, true) => format!("{src} & 0xFFFF"),
-                (true, false) => format!("(({src} as u8) as i8) as i32 as u32"),
-                (false, false) => format!("{src} & 0xFF"),
+            if rn == 15 {
+                writeln!(out, "{ind}cpu.r[{rd}] = {expr};").unwrap();
+            } else if dual {
+                writeln!(out, "{ind}let x = {expr}; let n = {};", reg_read(rn)).unwrap();
+                writeln!(
+                    out,
+                    "{ind}cpu.r[{rd}] = ((n as u16).wrapping_add(x as u16) as u32) | (((n >> 16) as u16).wrapping_add((x >> 16) as u16) as u32) << 16;"
+                )
+                .unwrap();
+            } else {
+                writeln!(out, "{ind}cpu.r[{rd}] = {}.wrapping_add({expr});", reg_read(rn)).unwrap();
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Reverse { cond, rd, rm, kind } => {
+            let ind = wrap_cond(out, cond);
+            let x = reg_read(rm);
+            let expr = match kind {
+                0 => format!("{x}.swap_bytes()"),
+                1 => format!("(({x} & 0x00ff00ff) << 8) | (({x} & 0xff00ff00) >> 8)"),
+                _ => format!("({x} as u16).swap_bytes() as i16 as i32 as u32"),
             };
             writeln!(out, "{ind}cpu.r[{rd}] = {expr};").unwrap();
             close_cond(out, cond);
             Ok(false)
         }
 
-        ArmInsn::Reverse { rd, rm, kind } => {
-            let expr = match kind {
-                0 => format!("cpu.r[{rm}].swap_bytes()"),
-                1 => format!("((cpu.r[{rm}] & 0x00ff00ff) << 8) | ((cpu.r[{rm}] & 0xff00ff00) >> 8)"),
-                _ => format!("(cpu.r[{rm}] as u16).swap_bytes() as i16 as i32 as u32"),
-            };
-            writeln!(out, "{indent}cpu.r[{rd}] = {expr};").unwrap();
+        ArmInsn::Parallel { cond, kind, op, rd, rn, rm } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::parallel(cpu, {kind}, {op}, {}, {});", reg_read(rn), reg_read(rm)).unwrap();
+            close_cond(out, cond);
             Ok(false)
         }
+
+        ArmInsn::Sel { cond, rd, rn, rm } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::sel(cpu, {}, {});", reg_read(rn), reg_read(rm)).unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Saturate { cond, unsigned, bits, rd, rn, asr, imm } => {
+            let ind = wrap_cond(out, cond);
+            let x = reg_read(rn);
+            let shifted = match (asr, imm) {
+                (false, 0) => x,
+                (false, n) => format!("({x} << {n})"),
+                (true, 0) => format!("((({x}) as i32 >> 31) as u32)"),
+                (true, n) => format!("((({x}) as i32 >> {n}) as u32)"),
+            };
+            let f = if unsigned { "usat" } else { "ssat" };
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::{f}(cpu, {shifted}, {bits});").unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Saturate16 { cond, unsigned, bits, rd, rn } => {
+            let ind = wrap_cond(out, cond);
+            let f = if unsigned { "usat16" } else { "ssat16" };
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::{f}(cpu, {}, {bits});", reg_read(rn)).unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Pack { cond, top, rd, rn, rm, imm } => {
+            let ind = wrap_cond(out, cond);
+            let (n, m) = (reg_read(rn), reg_read(rm));
+            if top {
+                let sh = if imm == 0 { 31 } else { imm };
+                writeln!(out, "{ind}cpu.r[{rd}] = ({n} & 0xFFFF_0000) | ((({m}) as i32 >> {sh}) as u32 & 0xFFFF);").unwrap();
+            } else {
+                writeln!(out, "{ind}cpu.r[{rd}] = ({n} & 0xFFFF) | (({m} << {imm}) & 0xFFFF_0000);").unwrap();
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Usad { cond, rd, rn, rm, ra } => {
+            let ind = wrap_cond(out, cond);
+            let sum = format!("eonrs_runtime::media::usad8({}, {})", reg_read(rn), reg_read(rm));
+            if ra == 15 {
+                writeln!(out, "{ind}cpu.r[{rd}] = {sum};").unwrap();
+            } else {
+                writeln!(out, "{ind}cpu.r[{rd}] = {sum}.wrapping_add({});", reg_read(ra)).unwrap();
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::HalfMul { cond, op, n_top, m_top, rd, ra, rm, rn } => {
+            let ind = wrap_cond(out, cond);
+            let hn = format!("eonrs_runtime::media::half({}, {n_top})", reg_read(rn));
+            let hm = format!("eonrs_runtime::media::half({}, {m_top})", reg_read(rm));
+            match op {
+                0 => writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::add_q(cpu, ({hn} * {hm}) as u32, {});", reg_read(ra)).unwrap(),
+                1 => {
+                    writeln!(out, "{ind}let p = ((({} as i32 as i64) * ({hm} as i64)) >> 16) as u32;", reg_read(rn)).unwrap();
+                    if n_top {
+                        writeln!(out, "{ind}cpu.r[{rd}] = p;").unwrap();
+                    } else {
+                        writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::add_q(cpu, p, {});", reg_read(ra)).unwrap();
+                    }
+                }
+                2 => {
+                    writeln!(out, "{ind}let acc = ((cpu.r[{rd}] as u64) << 32) | cpu.r[{ra}] as u64;").unwrap();
+                    writeln!(out, "{ind}let res = acc.wrapping_add(({hn} * {hm}) as i64 as u64);").unwrap();
+                    writeln!(out, "{ind}cpu.r[{ra}] = res as u32; cpu.r[{rd}] = (res >> 32) as u32;").unwrap();
+                }
+                _ => writeln!(out, "{ind}cpu.r[{rd}] = ({hn} * {hm}) as u32;").unwrap(),
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::DualMul { cond, sub, swap, long, rd, ra, rm, rn } => {
+            let ind = wrap_cond(out, cond);
+            let (n, m) = (reg_read(rn), reg_read(rm));
+            if long {
+                writeln!(out, "{ind}let acc = ((cpu.r[{rd}] as u64) << 32) | cpu.r[{ra}] as u64;").unwrap();
+                writeln!(out, "{ind}let res = eonrs_runtime::media::dual_mul_long({n}, {m}, acc, {sub}, {swap});").unwrap();
+                writeln!(out, "{ind}cpu.r[{ra}] = res as u32; cpu.r[{rd}] = (res >> 32) as u32;").unwrap();
+            } else {
+                let acc = if ra == 15 { "None".to_string() } else { format!("Some({})", reg_read(ra)) };
+                writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::dual_mul(cpu, {n}, {m}, {acc}, {sub}, {swap});").unwrap();
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::MostSigMul { cond, sub, round, rd, ra, rm, rn } => {
+            let ind = wrap_cond(out, cond);
+            let acc = if ra == 15 && !sub { "0".to_string() } else { reg_read(ra) };
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::most_sig_mul({}, {}, {acc}, {sub}, {round});", reg_read(rn), reg_read(rm)).unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::SatArith { cond, op, rd, rn, rm } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::qarith(cpu, {op}, {}, {});", reg_read(rm), reg_read(rn)).unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Umaal { cond, rd_hi, rd_lo, rm, rn } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(
+                out,
+                "{ind}let res = ({} as u64) * ({} as u64) + cpu.r[{rd_hi}] as u64 + cpu.r[{rd_lo}] as u64;",
+                reg_read(rn),
+                reg_read(rm)
+            )
+            .unwrap();
+            writeln!(out, "{ind}cpu.r[{rd_lo}] = res as u32; cpu.r[{rd_hi}] = (res >> 32) as u32;").unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Mrs { cond, rd } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(out, "{ind}cpu.r[{rd}] = cpu.cpsr();").unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Msr { cond, flags, ge, rm, imm } => {
+            let ind = wrap_cond(out, cond);
+            let v = match rm {
+                Some(r) => reg_read(r),
+                None => format!("0x{imm:08X}u32"),
+            };
+            writeln!(out, "{ind}cpu.write_apsr({v}, {flags}, {ge});").unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
         ArmInsn::Clz { cond, rd, rm } => {
             let ind = wrap_cond(out, cond);
             writeln!(out, "{ind}cpu.r[{rd}] = {}.leading_zeros();", reg_read(rm)).unwrap();

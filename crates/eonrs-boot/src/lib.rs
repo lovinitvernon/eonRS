@@ -62,6 +62,9 @@ pub struct LiftSummary {
     pub failed_functions: usize,
     pub gap_sites: usize,
     pub functions_with_gaps: usize,
+    /// What a straight linear decode of the same function slices would report.
+    pub linear_gap_sites: usize,
+    pub linear_gap_functions: usize,
     pub gap_classes: BTreeMap<String, usize>,
     pub failure_reasons: BTreeMap<String, usize>,
 }
@@ -91,6 +94,10 @@ pub struct BootReport {
     pub hle_tail: Vec<CallRec>,
     pub modules_loaded: Vec<ModuleRec>,
     pub threads_created: Vec<String>,
+    /// Guest thread that raised the stop (1 = main thread).
+    pub stop_thread: u32,
+    /// Scheduler thread switches during the run.
+    pub thread_switches: u64,
     pub ro_unsupported_relocations: usize,
     pub debug_output: Vec<String>,
     pub lift: LiftSummary,
@@ -194,6 +201,8 @@ pub fn lift_summary() -> LiftSummary {
         failed_functions: failed,
         gap_sites: sites,
         functions_with_gaps: fns.len(),
+        linear_gap_sites: eonrs_game::LINEAR_GAP_SITES,
+        linear_gap_functions: eonrs_game::LINEAR_GAP_FUNCS,
         gap_classes,
         failure_reasons,
     }
@@ -289,6 +298,8 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
     let _ = std::panic::take_hook();
 
     let os = rt.os.take().expect("os");
+    let stop_thread = os.sched.take_stop().map_or(eonrs_runtime::hle::sched::MAIN_THREAD, |s| s.thread);
+    let sched_threads = os.sched.threads();
     let map = Mapper::new(&image, Some(&os));
     let (stop_kind, stop_detail, gap_hit) = match result {
         Ok(()) => ("returned".to_string(), "entry function returned to the host".to_string(), None),
@@ -314,6 +325,7 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
             Some(Halt::OobSwitch { module, dispatch, index }) => ("switch out of range".into(), format!("{module} @0x{dispatch:08X} index {index}"), None),
             Some(Halt::Kernel(s)) => ("kernel stop".into(), s.clone(), None),
             Some(Halt::Budget { pc }) => ("block budget exhausted".into(), format!("{} blocks executed; next block 0x{pc:08X} (probable spin loop)", opts.max_blocks), None),
+            Some(Halt::ThreadExit) => ("thread exit".into(), "a guest thread exited".into(), None),
             None => {
                 let msg = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
                 ("host panic".into(), msg, None)
@@ -331,7 +343,21 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         .filter_map(|o| match o {
             KObj::Thread { id, entry, arg, stack_top, priority } => {
                 let f = map.fn_ref(*entry);
-                Some(format!("thread {id}: entry {}:{} arg 0x{arg:08X} stack 0x{stack_top:08X} prio 0x{priority:X}", f.module, f.offset))
+                let state = match sched_threads.iter().find(|t| t.id == *id) {
+                    Some(t) if t.done => "exited".to_string(),
+                    Some(t) => {
+                        let last = map.fn_ref(t.last_entered);
+                        format!(
+                            "ran {} time(s), last in {}:{}{}",
+                            t.switches_in,
+                            last.module,
+                            last.offset,
+                            t.waiting.as_ref().map(|w| format!(", waiting on {w}")).unwrap_or_default()
+                        )
+                    }
+                    None => "not started".to_string(),
+                };
+                Some(format!("thread {id}: entry {}:{} arg 0x{arg:08X} stack 0x{stack_top:08X} prio 0x{priority:X}; {state}", f.module, f.offset))
             }
             _ => None,
         })
@@ -358,6 +384,8 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
             .map(|m| ModuleRec { name: m.name.clone(), address: format!("0x{:08X}", m.address), size: format!("0x{:X}", m.size), lifted_functions: m.functions })
             .collect(),
         threads_created,
+        stop_thread,
+        thread_switches: os.sched.switches(),
         ro_unsupported_relocations: os.ro_diag.unsupported_relocations.len(),
         debug_output: os.debug_output.clone(),
         lift: lift_summary(),
@@ -392,7 +420,14 @@ pub fn markdown(r: &BootReport) -> String {
     if let Some(g) = &r.gap_hit {
         s.push_str(&format!("- Lifter gap hit: {}:{} word {} ({}, {}) in function {}\n", g.module, g.address, g.word, g.isa, g.class, g.function));
     }
-    s.push_str(&format!("- HLE calls: {}; modules mapped by ldr:ro: {}; guest threads created (not scheduled): {}\n\n", r.hle_calls, r.modules_loaded.len(), r.threads_created.len()));
+    s.push_str(&format!(
+        "- HLE calls: {}; modules mapped by ldr:ro: {}; guest threads created: {} ({} scheduler switches); stopped in thread {}\n\n",
+        r.hle_calls,
+        r.modules_loaded.len(),
+        r.threads_created.len(),
+        r.thread_switches,
+        r.stop_thread
+    ));
     s.push_str("## Backtrace (innermost first)\n\n");
     for f in &r.backtrace {
         s.push_str(&format!("- {}:{} ({})\n", f.module, f.offset, f.vaddr));
@@ -402,6 +437,10 @@ pub fn markdown(r: &BootReport) -> String {
     s.push_str(&format!(
         "- Atlas records: {} ({} skipped before lifting); {} extra entry points derived from direct branches; {} records extended past a fall-through end; attempted {}, lifted {}, failed {}\n- Untranslated instruction sites: {} in {} functions\n",
         l.atlas_records, l.skipped_records, l.derived_entries, l.extended_records, l.attempted, l.lifted, l.failed_functions, l.gap_sites, l.functions_with_gaps
+    ));
+    s.push_str(&format!(
+        "  - (a linear decode of the same slices, as before reachability decoding, would report {} sites in {} functions)\n",
+        l.linear_gap_sites, l.linear_gap_functions
     ));
     for (k, v) in &l.gap_classes {
         s.push_str(&format!("  - {k}: {v}\n"));
