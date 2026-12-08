@@ -1,0 +1,10 @@
+[package]
+name = "eonrs-loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Loader for user-supplied Pokémon ORAS code.bin, exheader.bin, static.crs, and CRO0 modules."
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

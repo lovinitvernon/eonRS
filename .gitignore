@@ -1,0 +1,33 @@
+# Build artifacts
+/target/
+**/*.rs.bk
+
+# NEVER commit game files, dumps, ROMs, or extracted binaries
+orig/
+dumps/
+romfs/
+exefs/
+*.3ds
+*.cci
+*.cia
+*.cxi
+*.cfa
+*.bin
+*.cro
+*.crs
+*.garc
+*.bcstm
+*.bcmdl
+
+# Local caches and databases (derived or user-local)
+.cache/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Editor / OS clutter
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

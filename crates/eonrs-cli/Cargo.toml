@@ -1,0 +1,11 @@
+[package]
+name = "eonrs-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI for loading user-dumped ORAS binaries, importing Progress Atlas metadata, and reporting coverage."
+
+[dependencies]
+eonrs-loader = { path = "../eonrs-loader" }
+eonrs-atlas = { path = "../eonrs-atlas" }
+serde_json.workspace = true
