@@ -1,5 +1,8 @@
-//! Differential test crate (`eonrs-diff`): exposes the 20 lifted ARMv6K Rust functions
-//! and the 20 natively compiled `oras-decomp` C++ shims for differential testing.
+//! Differential test crate (`eonrs-diff`): exposes the 20 lifted ARMv6K Rust functions,
+//! the 20 natively compiled `oras-decomp` C++ shims, and an independent ARMv6K reference
+//! interpreter for full register + CPSR-flag + guest-memory differential verification.
+
+pub mod arm_ref;
 
 #[cfg(has_diff_targets)]
 pub mod lifted {

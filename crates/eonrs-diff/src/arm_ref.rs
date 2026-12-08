@@ -1,0 +1,500 @@
+//! Independent ARMv6K reference interpreter (ARM mode only) for differential testing
+//! of `eonrs-lift` generated Rust code.
+//!
+//! Decodes raw 32-bit ARM words directly from the function's `.text` bytes using the
+//! ARMv6 Architecture Reference Manual bit encodings, completely independent of
+//! `eonrs-lift::arm_decode` and `eonrs-lift::codegen`.
+
+use eonrs_runtime::{CpuState, GuestMemory};
+
+/// Sentinel return address placed in `LR` (`r14`) before invoking a leaf function.
+pub const RETURN_SENTINEL: u32 = 0xDEAD_0000;
+
+/// Execute raw ARMv6K function bytes mapped at `entry_addr` until `PC == RETURN_SENTINEL`.
+pub fn run_arm_ref(
+    entry_addr: u32,
+    code_bytes: &[u8],
+    cpu: &mut CpuState,
+    mem: &mut GuestMemory,
+    max_steps: usize,
+) -> Result<usize, String> {
+    let code_end = entry_addr.wrapping_add(code_bytes.len() as u32);
+    cpu.r[15] = entry_addr;
+
+    let read_code_u32 = |addr: u32| -> Option<u32> {
+        if addr >= entry_addr && addr.wrapping_add(4) <= code_end {
+            let off = (addr - entry_addr) as usize;
+            let b = &code_bytes[off..off + 4];
+            Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        } else {
+            None
+        }
+    };
+
+    for step in 0..max_steps {
+        let pc = cpu.r[15];
+        if pc == RETURN_SENTINEL {
+            return Ok(step);
+        }
+        let w = read_code_u32(pc)
+            .ok_or_else(|| format!("PC 0x{pc:08X} outside code range [0x{entry_addr:08X}..0x{code_end:08X})"))?;
+        let next_pc = pc.wrapping_add(4);
+        let pc_plus_8 = pc.wrapping_add(8);
+
+        let cond = ((w >> 28) & 0xF) as u8;
+        if cond == 0xF {
+            return Err(format!("unconditional-space opcode 0x{w:08X} at 0x{pc:08X}"));
+        }
+        if !eval_cond(cond, cpu) {
+            cpu.r[15] = next_pc;
+            continue;
+        }
+
+        // BX Rm: cond 0001 0010 1111 1111 1111 0001 Rm
+        if (w & 0x0FFF_FFF0) == 0x012F_FF10 {
+            let rm = (w & 0xF) as usize;
+            let target = if rm == 15 { pc_plus_8 } else { cpu.r[rm] };
+            cpu.thumb = (target & 1) != 0;
+            cpu.r[15] = target & !1;
+            continue;
+        }
+
+        // CLZ: cond 0001 0110 1111 Rd 1111 0001 Rm
+        if (w & 0x0FFF_0FF0) == 0x016F_0F10 {
+            let rd = ((w >> 12) & 0xF) as usize;
+            let rm = (w & 0xF) as usize;
+            cpu.r[rd] = cpu.r[rm].leading_zeros();
+            cpu.r[15] = next_pc;
+            continue;
+        }
+
+        let op27_25 = (w >> 25) & 7;
+
+        // B / BL: cond 101 L imm24
+        if op27_25 == 0b101 {
+            let link = ((w >> 24) & 1) != 0;
+            if link {
+                cpu.r[14] = next_pc;
+            }
+            let imm24 = w & 0x00FF_FFFF;
+            let signed = if (imm24 & 0x0080_0000) != 0 {
+                (imm24 | 0xFF00_0000) as i32
+            } else {
+                imm24 as i32
+            };
+            cpu.r[15] = ((pc_plus_8 as i64) + ((signed as i64) << 2)) as u32;
+            continue;
+        }
+
+        // LDM / STM: cond 100 P U S W L Rn reg_mask
+        if op27_25 == 0b100 {
+            let p = ((w >> 24) & 1) != 0;
+            let u = ((w >> 23) & 1) != 0;
+            let wb = ((w >> 21) & 1) != 0;
+            let load = ((w >> 20) & 1) != 0;
+            let rn = ((w >> 16) & 0xF) as usize;
+            let mask = (w & 0xFFFF) as u16;
+            let count = mask.count_ones();
+            let base = cpu.r[rn];
+            let mut ea = match (u, p) {
+                (true, false) => base,
+                (true, true) => base.wrapping_add(4),
+                (false, false) => base.wrapping_sub(count * 4).wrapping_add(4),
+                (false, true) => base.wrapping_sub(count * 4),
+            };
+            let mut wrote_pc = false;
+            for r in 0..16usize {
+                if (mask & (1 << r)) != 0 {
+                    if load {
+                        let v = mem.read_u32(ea);
+                        if r == 15 {
+                            cpu.thumb = (v & 1) != 0;
+                            cpu.r[15] = v & !1;
+                            wrote_pc = true;
+                        } else {
+                            cpu.r[r] = v;
+                        }
+                    } else {
+                        let v = if r == 15 { pc.wrapping_add(12) } else { cpu.r[r] };
+                        mem.write_u32(ea, v);
+                    }
+                    ea = ea.wrapping_add(4);
+                }
+            }
+            if wb && (!load || (mask & (1 << rn)) == 0) {
+                cpu.r[rn] = if u {
+                    base.wrapping_add(count * 4)
+                } else {
+                    base.wrapping_sub(count * 4)
+                };
+            }
+            if !wrote_pc {
+                cpu.r[15] = next_pc;
+            }
+            continue;
+        }
+
+        // Single data transfer (LDR/STR/LDRB/STRB) & media extend
+        if op27_25 == 0b010 || op27_25 == 0b011 {
+            let is_reg = op27_25 == 0b011;
+            if is_reg && ((w >> 4) & 1) != 0 {
+                // SXTH/SXTB/UXTH/UXTB
+                if (w & 0x0FB0_F3F0) == 0x06A0_F070 {
+                    let signed = ((w >> 22) & 1) == 0;
+                    let half = ((w >> 20) & 1) == 1;
+                    let rd = ((w >> 12) & 0xF) as usize;
+                    let rm = (w & 0xF) as usize;
+                    let rot = (((w >> 10) & 3) * 8) as u32;
+                    let src = cpu.r[rm].rotate_right(rot);
+                    cpu.r[rd] = match (signed, half) {
+                        (true, true) => ((src as u16) as i16) as i32 as u32,
+                        (false, true) => src & 0xFFFF,
+                        (true, false) => ((src as u8) as i8) as i32 as u32,
+                        (false, false) => src & 0xFF,
+                    };
+                    cpu.r[15] = next_pc;
+                    continue;
+                }
+                return Err(format!("unsupported media opcode 0x{w:08X} at 0x{pc:08X}"));
+            }
+
+            let p = ((w >> 24) & 1) != 0;
+            let u = ((w >> 23) & 1) != 0;
+            let b = ((w >> 22) & 1) != 0;
+            let wb = ((w >> 21) & 1) != 0;
+            let load = ((w >> 20) & 1) != 0;
+            let rn = ((w >> 16) & 0xF) as usize;
+            let rd = ((w >> 12) & 0xF) as usize;
+
+            let off = if is_reg {
+                let rm = (w & 0xF) as usize;
+                let stype = ((w >> 5) & 3) as u8;
+                let imm5 = ((w >> 7) & 0x1F) as u8;
+                shift_imm(cpu.r[rm], stype, imm5, cpu.c).0
+            } else {
+                w & 0xFFF
+            };
+
+            let base = if rn == 15 { pc_plus_8 } else { cpu.r[rn] };
+            let indexed = if u {
+                base.wrapping_add(off)
+            } else {
+                base.wrapping_sub(off)
+            };
+            let ea = if p { indexed } else { base };
+
+            if load {
+                let val = if b {
+                    if let Some(word) = read_code_u32(ea & !3) {
+                        ((word >> ((ea & 3) * 8)) & 0xFF) as u32
+                    } else {
+                        mem.read_u8(ea) as u32
+                    }
+                } else if let Some(word) = read_code_u32(ea) {
+                    word
+                } else {
+                    mem.read_u32(ea)
+                };
+                if (!p || wb) && rn != 15 && rn != rd {
+                    cpu.r[rn] = indexed;
+                }
+                if rd == 15 {
+                    cpu.thumb = (val & 1) != 0;
+                    cpu.r[15] = val & !1;
+                } else {
+                    cpu.r[rd] = val;
+                    cpu.r[15] = next_pc;
+                }
+            } else {
+                let val = if rd == 15 { pc.wrapping_add(12) } else { cpu.r[rd] };
+                if b {
+                    mem.write_u8(ea, val as u8);
+                } else {
+                    mem.write_u32(ea, val);
+                }
+                if (!p || wb) && rn != 15 {
+                    cpu.r[rn] = indexed;
+                }
+                cpu.r[15] = next_pc;
+            }
+            continue;
+        }
+
+        // MUL / MLA and Extra Load/Store (LDRH/STRH/LDRSB/LDRSH)
+        if op27_25 == 0b000 {
+            let bits7_4 = (w >> 4) & 0xF;
+            if (w & 0x0FC0_00F0) == 0x0000_0090 {
+                let acc = ((w >> 21) & 1) != 0;
+                let s = ((w >> 20) & 1) != 0;
+                let rd = ((w >> 16) & 0xF) as usize;
+                let rn = ((w >> 12) & 0xF) as usize;
+                let rs = ((w >> 8) & 0xF) as usize;
+                let rm = (w & 0xF) as usize;
+                let mut res = cpu.r[rm].wrapping_mul(cpu.r[rs]);
+                if acc {
+                    res = res.wrapping_add(cpu.r[rn]);
+                }
+                cpu.r[rd] = res;
+                if s {
+                    cpu.n = (res as i32) < 0;
+                    cpu.z = res == 0;
+                }
+                cpu.r[15] = next_pc;
+                continue;
+            }
+
+            if (bits7_4 & 0b1001) == 0b1001 && (bits7_4 & 0b0110) != 0 {
+                let sh = (bits7_4 >> 1) & 3;
+                let p = ((w >> 24) & 1) != 0;
+                let u = ((w >> 23) & 1) != 0;
+                let is_imm = ((w >> 22) & 1) != 0;
+                let wb = ((w >> 21) & 1) != 0;
+                let load = ((w >> 20) & 1) != 0;
+                let rn = ((w >> 16) & 0xF) as usize;
+                let rd = ((w >> 12) & 0xF) as usize;
+                let off = if is_imm {
+                    (((w >> 8) & 0xF) << 4) | (w & 0xF)
+                } else {
+                    cpu.r[(w & 0xF) as usize]
+                };
+                let base = if rn == 15 { pc_plus_8 } else { cpu.r[rn] };
+                let indexed = if u {
+                    base.wrapping_add(off)
+                } else {
+                    base.wrapping_sub(off)
+                };
+                let ea = if p { indexed } else { base };
+
+                if load {
+                    let val = match sh {
+                        1 => mem.read_u16(ea) as u32,
+                        2 => (mem.read_u8(ea) as i8) as i32 as u32,
+                        3 => (mem.read_u16(ea) as i16) as i32 as u32,
+                        _ => return Err(format!("invalid sh={sh} at 0x{pc:08X}")),
+                    };
+                    if (!p || wb) && rn != 15 && rn != rd {
+                        cpu.r[rn] = indexed;
+                    }
+                    cpu.r[rd] = val;
+                } else {
+                    mem.write_u16(ea, cpu.r[rd] as u16);
+                    if (!p || wb) && rn != 15 {
+                        cpu.r[rn] = indexed;
+                    }
+                }
+                cpu.r[15] = next_pc;
+                continue;
+            }
+        }
+
+        // Data processing (immediate or register)
+        if op27_25 == 0b000 || op27_25 == 0b001 {
+            let opcode = (w >> 21) & 0xF;
+            let s = ((w >> 20) & 1) != 0;
+            let rn = ((w >> 16) & 0xF) as usize;
+            let rd = ((w >> 12) & 0xF) as usize;
+
+            let (rhs, shifter_c) = if op27_25 == 0b001 {
+                let rot = ((w >> 8) & 0xF) * 2;
+                let val = (w & 0xFF).rotate_right(rot);
+                let c_out = if rot == 0 { cpu.c } else { (val >> 31) != 0 };
+                (val, c_out)
+            } else {
+                let rm = (w & 0xF) as usize;
+                let stype = ((w >> 5) & 3) as u8;
+                let rm_val = if rm == 15 { pc_plus_8 } else { cpu.r[rm] };
+                if ((w >> 4) & 1) == 0 {
+                    let imm5 = ((w >> 7) & 0x1F) as u8;
+                    shift_imm(rm_val, stype, imm5, cpu.c)
+                } else {
+                    let rs = ((w >> 8) & 0xF) as usize;
+                    shift_reg(rm_val, stype, cpu.r[rs], cpu.c)
+                }
+            };
+
+            let rn_val = if rn == 15 { pc_plus_8 } else { cpu.r[rn] };
+            let mut writes_rd = true;
+            let res = match opcode {
+                0x0 => {
+                    let r = rn_val & rhs;
+                    if s { cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c; }
+                    r
+                }
+                0x1 => {
+                    let r = rn_val ^ rhs;
+                    if s { cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c; }
+                    r
+                }
+                0x2 => sub_with_flags(rn_val, rhs, s, cpu),
+                0x3 => sub_with_flags(rhs, rn_val, s, cpu),
+                0x4 => add_with_flags(rn_val, rhs, s, cpu),
+                0x5 => adc_with_flags(rn_val, rhs, s, cpu),
+                0x6 => sbc_with_flags(rn_val, rhs, s, cpu),
+                0x7 => sbc_with_flags(rhs, rn_val, s, cpu),
+                0x8 => {
+                    writes_rd = false;
+                    let r = rn_val & rhs;
+                    cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c;
+                    r
+                }
+                0x9 => {
+                    writes_rd = false;
+                    let r = rn_val ^ rhs;
+                    cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c;
+                    r
+                }
+                0xA => {
+                    writes_rd = false;
+                    sub_with_flags(rn_val, rhs, true, cpu)
+                }
+                0xB => {
+                    writes_rd = false;
+                    add_with_flags(rn_val, rhs, true, cpu)
+                }
+                0xC => {
+                    let r = rn_val | rhs;
+                    if s { cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c; }
+                    r
+                }
+                0xD => {
+                    let r = rhs;
+                    if s { cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c; }
+                    r
+                }
+                0xE => {
+                    let r = rn_val & !rhs;
+                    if s { cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c; }
+                    r
+                }
+                _ => {
+                    let r = !rhs;
+                    if s { cpu.n = (r as i32) < 0; cpu.z = r == 0; cpu.c = shifter_c; }
+                    r
+                }
+            };
+
+            if writes_rd {
+                if rd == 15 {
+                    cpu.r[15] = res;
+                } else {
+                    cpu.r[rd] = res;
+                    cpu.r[15] = next_pc;
+                }
+            } else {
+                cpu.r[15] = next_pc;
+            }
+            continue;
+        }
+
+        return Err(format!("unhandled ARM instruction 0x{w:08X} at 0x{pc:08X}"));
+    }
+
+    Err(format!("exceeded {max_steps} steps without returning"))
+}
+
+fn eval_cond(cond: u8, cpu: &CpuState) -> bool {
+    match cond {
+        0x0 => cpu.z,
+        0x1 => !cpu.z,
+        0x2 => cpu.c,
+        0x3 => !cpu.c,
+        0x4 => cpu.n,
+        0x5 => !cpu.n,
+        0x6 => cpu.v,
+        0x7 => !cpu.v,
+        0x8 => cpu.c && !cpu.z,
+        0x9 => !cpu.c || cpu.z,
+        0xA => cpu.n == cpu.v,
+        0xB => cpu.n != cpu.v,
+        0xC => !cpu.z && (cpu.n == cpu.v),
+        0xD => cpu.z || (cpu.n != cpu.v),
+        0xE => true,
+        _ => true,
+    }
+}
+
+fn add_with_flags(a: u32, b: u32, s: bool, cpu: &mut CpuState) -> u32 {
+    let (res, carry) = a.overflowing_add(b);
+    if s {
+        cpu.n = (res as i32) < 0;
+        cpu.z = res == 0;
+        cpu.c = carry;
+        cpu.v = ((!(a ^ b)) & (a ^ res)) >> 31 != 0;
+    }
+    res
+}
+
+fn adc_with_flags(a: u32, b: u32, s: bool, cpu: &mut CpuState) -> u32 {
+    let full = (a as u64) + (b as u64) + u64::from(cpu.c);
+    let res = full as u32;
+    if s {
+        cpu.n = (res as i32) < 0;
+        cpu.z = res == 0;
+        cpu.c = (full >> 32) != 0;
+        cpu.v = ((!(a ^ b)) & (a ^ res)) >> 31 != 0;
+    }
+    res
+}
+
+fn sub_with_flags(a: u32, b: u32, s: bool, cpu: &mut CpuState) -> u32 {
+    let (res, borrow) = a.overflowing_sub(b);
+    if s {
+        cpu.n = (res as i32) < 0;
+        cpu.z = res == 0;
+        cpu.c = !borrow;
+        cpu.v = ((a ^ b) & (a ^ res)) >> 31 != 0;
+    }
+    res
+}
+
+fn sbc_with_flags(a: u32, b: u32, s: bool, cpu: &mut CpuState) -> u32 {
+    let borrow_in = u64::from(!cpu.c);
+    let full = (a as u64).wrapping_sub(b as u64).wrapping_sub(borrow_in);
+    let res = full as u32;
+    if s {
+        cpu.n = (res as i32) < 0;
+        cpu.z = res == 0;
+        cpu.c = (a as u64) >= (b as u64) + borrow_in;
+        cpu.v = ((a ^ b) & (a ^ res)) >> 31 != 0;
+    }
+    res
+}
+
+fn shift_imm(val: u32, stype: u8, imm5: u8, c_in: bool) -> (u32, bool) {
+    match stype & 3 {
+        0 => if imm5 == 0 { (val, c_in) } else { (val << imm5, ((val >> (32 - imm5)) & 1) != 0) },
+        1 => if imm5 == 0 { (0, (val >> 31) != 0) } else { (val >> imm5, ((val >> (imm5 - 1)) & 1) != 0) },
+        2 => if imm5 == 0 {
+            let neg = (val as i32) < 0;
+            (if neg { u32::MAX } else { 0 }, neg)
+        } else {
+            (((val as i32) >> imm5) as u32, ((val >> (imm5 - 1)) & 1) != 0)
+        },
+        _ => if imm5 == 0 {
+            ((val >> 1) | (if c_in { 1 << 31 } else { 0 }), (val & 1) != 0)
+        } else {
+            let r = val.rotate_right(imm5 as u32);
+            (r, (r >> 31) != 0)
+        },
+    }
+}
+
+fn shift_reg(val: u32, stype: u8, rs: u32, c_in: bool) -> (u32, bool) {
+    let amt = rs & 0xFF;
+    if amt == 0 { return (val, c_in); }
+    match stype & 3 {
+        0 => if amt < 32 { (val << amt, ((val >> (32 - amt)) & 1) != 0) }
+             else if amt == 32 { (0, (val & 1) != 0) }
+             else { (0, false) },
+        1 => if amt < 32 { (val >> amt, ((val >> (amt - 1)) & 1) != 0) }
+             else if amt == 32 { (0, (val >> 31) != 0) }
+             else { (0, false) },
+        2 => if amt < 32 { (((val as i32) >> amt) as u32, ((val >> (amt - 1)) & 1) != 0) }
+             else { let neg = (val as i32) < 0; (if neg { u32::MAX } else { 0 }, neg) },
+        _ => {
+            let rot = amt & 31;
+            if rot == 0 { (val, (val >> 31) != 0) }
+            else { let r = val.rotate_right(rot); (r, (r >> 31) != 0) }
+        }
+    }
+}
