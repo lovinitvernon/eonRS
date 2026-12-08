@@ -7,6 +7,8 @@ public static class SettingsStore
 {
     private sealed class Settings
     {
+        public string BaseGamePath { get; set; } = "";
+        public string UpdateFilePath { get; set; } = "";
         public string DumpFolder { get; set; } = "";
         public string SelectedEdition { get; set; } = "alpha_sapphire";
         public string ResolutionScale { get; set; } = "3x";
@@ -23,6 +25,16 @@ public static class SettingsStore
     private static readonly string FilePath = Path.Combine(Folder, "settings.json");
     private static Settings _settings = Load();
 
+    public static string BaseGamePath
+    {
+        get => _settings.BaseGamePath;
+        set { _settings.BaseGamePath = value?.Trim() ?? ""; Save(); }
+    }
+    public static string UpdateFilePath
+    {
+        get => _settings.UpdateFilePath;
+        set { _settings.UpdateFilePath = value?.Trim() ?? ""; Save(); }
+    }
     public static string DumpFolder
     {
         get => _settings.DumpFolder;

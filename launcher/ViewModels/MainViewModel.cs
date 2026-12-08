@@ -14,6 +14,8 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     private readonly BridgeClient _bridge = new();
     private string _selectedPage = "home";
     private string _selectedEdition = SettingsStore.SelectedEdition;
+    private string _baseGamePath = SettingsStore.BaseGamePath;
+    private string _updateFilePath = SettingsStore.UpdateFilePath;
     private string _dumpFolder = SettingsStore.DumpFolder;
     private string _themeId = ThemePalette.Normalize(SettingsStore.ThemeId);
     private string _resolutionScale = SettingsStore.ResolutionScale;
@@ -46,6 +48,9 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             ThemeId = ThemePalette.Next(_themeId);
         });
 
+        BrowseBaseGameCommand = new RelayCommand(BrowseBaseGame);
+        BrowseUpdateCiaCommand = new RelayCommand(BrowseUpdateCia);
+        PrepareBuildCommand = new RelayCommand(() => _ = PrepareBuildAsync(), () => !IsBusy);
         BrowseDumpFolderCommand = new RelayCommand(BrowseDumpFolder);
         ValidateDumpCommand = new RelayCommand(() => _ = ValidateDumpAsync(), () => !IsBusy);
         PlayCommand = new RelayCommand(() => _ = PlayAsync(), () => !IsBusy);
@@ -58,6 +63,9 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public ICommand SelectAlphaSapphireCommand { get; }
     public ICommand SelectOmegaRubyCommand { get; }
     public ICommand CycleThemeCommand { get; }
+    public ICommand BrowseBaseGameCommand { get; }
+    public ICommand BrowseUpdateCiaCommand { get; }
+    public ICommand PrepareBuildCommand { get; }
     public ICommand BrowseDumpFolderCommand { get; }
     public ICommand ValidateDumpCommand { get; }
     public ICommand PlayCommand { get; }
@@ -133,6 +141,26 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         set { if (value) SelectedEdition = "omega_ruby"; }
     }
     public string EditionLabel => _selectedEdition == "omega_ruby" ? "Omega Ruby · v1.4 (Planned)" : "Alpha Sapphire · v1.4";
+
+    public string BaseGamePath
+    {
+        get => _baseGamePath;
+        set
+        {
+            if (SetProperty(ref _baseGamePath, value))
+                SettingsStore.BaseGamePath = value;
+        }
+    }
+
+    public string UpdateFilePath
+    {
+        get => _updateFilePath;
+        set
+        {
+            if (SetProperty(ref _updateFilePath, value))
+                SettingsStore.UpdateFilePath = value;
+        }
+    }
 
     public string DumpFolder
     {
@@ -278,6 +306,57 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             IsDumpValid = false;
             StatusHeadline = "Status check failed";
             StatusDetail = ex.Message;
+        }
+    }
+
+    private void BrowseBaseGame()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Select decrypted ORAS Base Game (.3ds, .cci, or .cia)",
+            Filter = "3DS Game Containers (*.3ds;*.cci;*.cia)|*.3ds;*.cci;*.cia|All Files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog() == true)
+            BaseGamePath = dialog.FileName;
+    }
+
+    private void BrowseUpdateCia()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Select decrypted ORAS v1.4 Update (.cia)",
+            Filter = "3DS Update CIA (*.cia)|*.cia|All Files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog() == true)
+            UpdateFilePath = dialog.FileName;
+    }
+
+    private async Task PrepareBuildAsync()
+    {
+        IsBusy = true;
+        SetupFeedback = "Parsing NCSD/CIA containers, decompressing code.bin, applying v1.4 overlay, and verifying SHA-256…";
+        try
+        {
+            var res = await _bridge.RequestAsync("prepare_build", new
+            {
+                base_path = _baseGamePath,
+                update_path = _updateFilePath,
+            });
+            if (res.TryGetProperty("output_dir", out var outDir) && outDir.GetString() is { } dir)
+                DumpFolder = dir;
+            SetupFeedback = res.TryGetProperty("summary", out var s) ? s.GetString() ?? "Game prepared." : "Game prepared.";
+            await RefreshStatusAsync();
+        }
+        catch (Exception ex)
+        {
+            IsDumpValid = false;
+            SetupFeedback = ex.Message;
+            StatusHeadline = "Setup failed";
+            StatusDetail = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 

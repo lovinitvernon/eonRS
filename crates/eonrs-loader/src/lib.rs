@@ -4,18 +4,29 @@
 //! No game files are bundled with this crate; callers pass paths to their own legally
 //! dumped game directory.
 
+pub mod blz;
 pub mod bundle;
 pub mod code_bin;
+pub mod container;
 pub mod cro;
 pub mod exheader;
+pub mod prepare;
+pub mod sha256;
 
+pub use blz::decompress_blz;
 pub use bundle::{GameImage, LoadOptions};
 pub use code_bin::{CodeBin, CodeSection, CodeSectionKind, LayoutSource};
+pub use container::{extract_container, extract_container_from_reader, ExtractedContainer};
 pub use cro::{
     CroHeader, CroModule, ExportedNamedSymbol, ImportModule, Relocation, Segment, SegmentId,
     SegmentTag,
 };
 pub use exheader::{CodeSetSectionInfo, ExHeader};
+pub use prepare::{
+    prepare_from_containers, OrasEdition, PreparedGameReport, AS_V14_CODE_SHA256,
+    OR_V14_CODE_SHA256,
+};
+pub use sha256::{sha256, sha256_hex};
 
 use thiserror::Error;
 
@@ -37,6 +48,15 @@ pub enum LoaderError {
 
     #[error("invalid CRO0/CRS module ({module}): {reason}")]
     InvalidCro { module: String, reason: String },
+
+    #[error("invalid 3DS container ({path}): {reason}")]
+    InvalidContainer { path: String, reason: String },
+
+    #[error("'{path}' is encrypted. eonRS never bundles or downloads encryption keys. Please decrypt your own dump on your 3DS using GodMode9 (select the .3ds/.cia -> NCSD/CIA image options -> Decrypt file) and try again.")]
+    EncryptedContainer { path: String },
+
+    #[error("extracted code.bin SHA-256 ({actual}) does not match verified Pokémon Alpha Sapphire v1.4 or Omega Ruby v1.4. Make sure you supplied a decrypted ORAS base game and the official v1.4 update CIA.")]
+    HashMismatch { actual: String },
 
     #[error("missing required game file: {0}")]
     MissingFile(String),

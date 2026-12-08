@@ -267,21 +267,63 @@
                 </Grid>
 
                 <!-- ========================================================= -->
-                <!-- PAGE 2: SETUP (User Dump Selection via eonrs-loader)      -->
+                <!-- PAGE 2: SETUP (Base .3ds/.cci/.cia + v1.4 Update .cia)    -->
                 <!-- ========================================================= -->
                 <ScrollViewer Grid.Row="0"
                               Visibility="{Binding IsSetupSelected, Converter={StaticResource BooleanVisibility}}"
                               VerticalScrollBarVisibility="Auto" Padding="34,52,34,24">
-                    <StackPanel MaxWidth="720" HorizontalAlignment="Left">
-                        <TextBlock Text="Game Dump Setup" FontSize="24" FontWeight="Bold" Margin="0,0,0,6" />
-                        <TextBlock Text="Point eonRS at your legally dumped ORAS folder containing exefs/code.bin and romfs/*.cro. No game files are ever copied into the repository."
+                    <StackPanel MaxWidth="740" HorizontalAlignment="Left">
+                        <TextBlock Text="Game Setup" FontSize="24" FontWeight="Bold" Margin="0,0,0,6" />
+                        <TextBlock Text="Pick your decrypted ORAS base game (.3ds, .cci, or .cia) and official v1.4 update (.cia). eonRS parses NCSD/CIA in memory, verifies SHA-256 hashes, and extracts only into your local AppData folder — never the repository."
                                    Foreground="{DynamicResource Launcher.TextMuted}" TextWrapping="Wrap" Margin="0,0,0,20" />
 
                         <Border Background="{DynamicResource Launcher.CardGlass}"
                                 BorderBrush="{DynamicResource Launcher.Border}"
-                                BorderThickness="1" CornerRadius="14" Padding="20">
+                                BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,0,0,16">
                             <StackPanel>
-                                <TextBlock Text="Extracted ORAS Dump Folder" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <TextBlock Text="Base Game (.3ds / .cci / .cia)" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding BaseGamePath, UpdateSourceTrigger=PropertyChanged}"
+                                             Padding="10,8" Margin="0,0,10,0" />
+                                    <Button Grid.Column="1" Content="Browse…" Command="{Binding BrowseBaseGameCommand}"
+                                            Padding="14,8" />
+                                </Grid>
+
+                                <TextBlock Text="v1.4 Update (.cia)" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                <Grid Margin="0,0,0,16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding UpdateFilePath, UpdateSourceTrigger=PropertyChanged}"
+                                             Padding="10,8" Margin="0,0,10,0" />
+                                    <Button Grid.Column="1" Content="Browse…" Command="{Binding BrowseUpdateCiaCommand}"
+                                            Padding="14,8" />
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Prepare Game" Command="{Binding PrepareBuildCommand}"
+                                            Padding="20,10" FontWeight="SemiBold"
+                                            Foreground="#FFFFFFFF"
+                                            Background="{DynamicResource Launcher.PlayGradient}"
+                                            BorderThickness="0" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding SetupFeedback}" Foreground="{DynamicResource Launcher.Accent}"
+                                           TextWrapping="Wrap" Margin="0,14,0,0" FontSize="12.5" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{DynamicResource Launcher.CardGlass}"
+                                BorderBrush="{DynamicResource Launcher.Border}"
+                                BorderThickness="1" CornerRadius="14" Padding="18">
+                            <StackPanel>
+                                <TextBlock Text="Or use an already-extracted dump folder (optional)" FontSize="12.5"
+                                           Foreground="{DynamicResource Launcher.TextMuted}" Margin="0,0,0,8" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -289,14 +331,12 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBox Grid.Column="0" Text="{Binding DumpFolder, UpdateSourceTrigger=PropertyChanged}"
-                                             Padding="10,8" Margin="0,0,10,0" />
+                                             Padding="10,7" Margin="0,0,10,0" />
                                     <Button Grid.Column="1" Content="Browse…" Command="{Binding BrowseDumpFolderCommand}"
-                                            Padding="14,8" Margin="0,0,8,0" />
-                                    <Button Grid.Column="2" Content="Verify Dump" Command="{Binding ValidateDumpCommand}"
-                                            Padding="14,8" />
+                                            Padding="12,7" Margin="0,0,8,0" />
+                                    <Button Grid.Column="2" Content="Verify" Command="{Binding ValidateDumpCommand}"
+                                            Padding="12,7" />
                                 </Grid>
-                                <TextBlock Text="{Binding SetupFeedback}" Foreground="{DynamicResource Launcher.Accent}"
-                                           TextWrapping="Wrap" Margin="0,12,0,0" FontSize="12.5" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

@@ -6,7 +6,7 @@
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
-use eonrs_loader::{GameImage, LoadOptions};
+use eonrs_loader::{prepare_from_containers, GameImage, LoadOptions, LoaderError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -207,6 +207,63 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
                 )
             }))
         }
+        "prepare_build" => {
+            let base_str = payload
+                .get("base_path")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ("invalid_request".to_string(), "Base game file (.3ds/.cci/.cia) is required.".to_string()))?;
+            let update_str = payload
+                .get("update_path")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ("invalid_request".to_string(), "v1.4 update file (.cia) is required.".to_string()))?;
+
+            let base_path = PathBuf::from(base_str);
+            let update_path = PathBuf::from(update_str);
+            if base_path == update_path {
+                return Err((
+                    "invalid_request".to_string(),
+                    "Base game and v1.4 update must be different files.".to_string(),
+                ));
+            }
+
+            let output_dir = payload
+                .get("output_dir")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(default_user_data_dir);
+
+            match prepare_from_containers(&base_path, &update_path, &output_dir) {
+                Ok(rep) => Ok(json!({
+                    "ready": true,
+                    "edition": rep.edition.label(),
+                    "code_sha256": rep.code_sha256,
+                    "code_bytes": rep.code_bytes,
+                    "cro_count": rep.cro_count,
+                    "has_static_crs": rep.has_static_crs,
+                    "output_dir": rep.output_dir,
+                    "summary": format!(
+                        "Verified {} — code.bin ({} B) + {} CRO0 modules extracted to {}",
+                        rep.edition.label(),
+                        rep.code_bytes,
+                        rep.cro_count,
+                        rep.output_dir
+                    )
+                })),
+                Err(e @ LoaderError::EncryptedContainer { .. }) => {
+                    Err(("encrypted_container".to_string(), e.to_string()))
+                }
+                Err(e @ LoaderError::HashMismatch { .. }) => {
+                    Err(("hash_mismatch".to_string(), e.to_string()))
+                }
+                Err(e) => Err(("prepare_failed".to_string(), e.to_string())),
+            }
+        }
         "launch" => Err((
             "runtime_not_ready".to_string(),
             "Whole-game static recompilation runtime is not built yet (currently at Step 4: 20/20 matched ARM functions verified).".to_string(),
@@ -224,6 +281,16 @@ struct DumpSummary {
     code_text_bytes: u32,
     total_text_bytes: u64,
     has_static_crs: bool,
+}
+
+fn default_user_data_dir() -> PathBuf {
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local_app_data).join("eonRS").join("data");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".local").join("share").join("eonRS").join("data");
+    }
+    std::env::temp_dir().join("eonRS-data")
 }
 
 fn inspect_dump(dir: PathBuf) -> Result<DumpSummary, String> {
