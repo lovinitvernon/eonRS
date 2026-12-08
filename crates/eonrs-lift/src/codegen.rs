@@ -33,14 +33,24 @@ pub struct LiftedFunction {
 /// Lift one ARM-mode function into a compilable Rust function taking
 /// `(&mut CpuState, &mut GuestMemory, &mut RuntimeCtx)`.
 pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
-    if input.bytes.is_empty() || (input.bytes.len() % 4) != 0 {
+    lift_function(input, false)
+}
+
+/// Lift Thumb-1 code, including paired BL/BLX instructions.
+pub fn lift_thumb_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
+    lift_function(input, true)
+}
+
+fn lift_function(input: &LiftInput<'_>, thumb: bool) -> Result<LiftedFunction> {
+    let stride = if thumb { 2 } else { 4 };
+    if input.bytes.is_empty() || (input.bytes.len() % stride as usize) != 0 {
         return Err(LiftError::InvalidSlice {
             name: input.symbol.to_string(),
             len: input.bytes.len(),
         });
     }
 
-    let entry = input.entry_addr;
+    let entry = input.entry_addr & !1;
     let end = entry.saturating_add(input.bytes.len() as u32);
 
     let read_word = |addr: u32| -> Option<u32> {
@@ -75,6 +85,7 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
     // Pass 1: decode instructions, find PC-relative literal pools and internal branch targets.
     let mut decoded: BTreeMap<u32, (u32, ArmInsn)> = BTreeMap::new();
     let mut lit_pool_values: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut widths = BTreeMap::new();
     let mut pc = entry;
 
     while pc < end {
@@ -82,8 +93,14 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
             pc = pc.saturating_add(4);
             continue;
         }
-        let w = read_word(pc).unwrap();
-        let insn = decode_arm(pc, w);
+        let (w, insn, width) = if thumb {
+            let off = (pc - entry) as usize;
+            let h = u16::from_le_bytes(input.bytes[off..off + 2].try_into().unwrap());
+            let suffix = input.bytes.get(off + 2..off + 4).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
+            let (insn, width) = crate::decode_thumb(pc, h, suffix);
+            (u32::from(h), insn, width)
+        } else { let w = read_word(pc).unwrap(); (w, decode_arm(pc, w), 4) };
+        widths.insert(pc, width);
 
         // Track PC-relative literal pool words so we fold them and don't decode them as code.
         if let ArmInsn::SingleTransfer {
@@ -96,7 +113,7 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
             ..
         } = insn
         {
-            let pc_val = pc.saturating_add(8);
+            let pc_val = if thumb { pc.wrapping_add(4) & !3 } else { pc.wrapping_add(8) };
             let lit_addr = if add {
                 pc_val.saturating_add(off)
             } else {
@@ -138,15 +155,16 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
         }
 
         decoded.insert(pc, (w, insn));
-        pc = pc.saturating_add(4);
+        pc = pc.saturating_add(width);
     }
 
     // Remove any decoded entries that turned out to be literal-pool words.
     for &d in &data_addrs {
         decoded.remove(&d);
+        if thumb { decoded.remove(&d.wrapping_add(2)); }
     }
 
-    let needs_loop = !internal_targets.is_empty() || !jt_by_dispatch.is_empty();
+    let needs_loop = thumb || !internal_targets.is_empty() || !jt_by_dispatch.is_empty();
 
     let mut out = String::new();
     writeln!(
@@ -169,6 +187,7 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
         // Group instructions into basic blocks starting at `entry` and every `internal_target`.
         let mut leaders: BTreeSet<u32> = BTreeSet::new();
         leaders.insert(entry);
+        if thumb { leaders.extend(decoded.keys().copied()); }
         for &t in &internal_targets {
             leaders.insert(t);
         }
@@ -213,14 +232,14 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
                             entry,
                             end,
                             &lit_pool_values,
-                            true,
+                            true, thumb, widths[&cur],
                         )?;
                     }
                     if terminated {
                         break;
                     }
                 }
-                cur = cur.saturating_add(4);
+                cur = cur.saturating_add(*widths.get(&cur).unwrap_or(&stride));
             }
             if !terminated {
                 if blk_end < end && decoded.contains_key(&blk_end) {
@@ -252,7 +271,7 @@ pub fn lift_arm_function(input: &LiftInput<'_>) -> Result<LiftedFunction> {
                 entry,
                 end,
                 &lit_pool_values,
-                false,
+                false, thumb, widths[&addr],
             )?;
             if terminated {
                 break;
@@ -310,8 +329,11 @@ fn emit_insn(
     fn_end: u32,
     lit_pool: &BTreeMap<u32, u32>,
     in_loop: bool,
+    thumb: bool,
+    width: u32,
 ) -> Result<bool> {
-    let pc_val = pc_addr.saturating_add(8);
+    let pc_val = pc_addr.wrapping_add(if thumb { 4 } else { 8 });
+    let return_addr = pc_addr.wrapping_add(width) | u32::from(thumb);
 
     let reg_read = |r: u8| -> String {
         if r == 15 {
@@ -340,20 +362,25 @@ fn emit_insn(
             let ind = wrap_cond(out, cond);
             if link {
                 writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
-                writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", pc_addr.saturating_add(4)).unwrap();
+                writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", return_addr).unwrap();
                 writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
-                writeln!(out, "{ind}rt.call_vaddr(tgt & !1, cpu, mem);").unwrap();
+                if thumb && in_loop {
+                    writeln!(out, "{ind}if cpu.thumb && (tgt & !1) >= 0x{fn_start:X} && (tgt & !1) < 0x{fn_end:X} {{ pc = tgt & !1; continue; }}").unwrap();
+                }
+                writeln!(out, "{ind}rt.call_vaddr(tgt & if cpu.thumb {{ !1 }} else {{ !3 }}, cpu, mem);").unwrap();
+                writeln!(out, "{ind}cpu.thumb = {thumb};").unwrap();
                 close_cond(out, cond);
                 Ok(false)
             } else {
-                if rm == 14 {
-                    writeln!(out, "{ind}return;").unwrap();
-                } else {
-                    writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
-                    writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
-                    writeln!(out, "{ind}rt.call_vaddr(tgt & !1, cpu, mem);").unwrap();
-                    writeln!(out, "{ind}return;").unwrap();
+                writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
+                writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
+                writeln!(out, "{ind}let tgt = tgt & if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
+                if in_loop {
+                    writeln!(out, "{ind}if cpu.thumb == {thumb} && tgt >= 0x{fn_start:X} && tgt < 0x{fn_end:X} {{ pc = tgt; continue; }}").unwrap();
                 }
+                writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
+                if rm != 14 { writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap(); }
+                writeln!(out, "{ind}return;").unwrap();
                 close_cond(out, cond);
                 Ok(cond == 0xE)
             }
@@ -362,8 +389,15 @@ fn emit_insn(
         ArmInsn::Branch { cond, link, target } => {
             let ind = wrap_cond(out, cond);
             if link {
-                writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", pc_addr.saturating_add(4)).unwrap();
-                writeln!(out, "{ind}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
+                writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", return_addr).unwrap();
+                if thumb && target >= fn_start && target < fn_end {
+                    writeln!(out, "{ind}pc = 0x{target:08X}; continue;").unwrap();
+                    close_cond(out, cond);
+                    return Ok(cond == 0xE);
+                } else {
+                    writeln!(out, "{ind}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
+                    writeln!(out, "{ind}cpu.thumb = {thumb};").unwrap();
+                }
                 close_cond(out, cond);
                 Ok(false)
             } else if target >= fn_start && target < fn_end && in_loop {
@@ -508,6 +542,12 @@ fn emit_insn(
 
             if writes_rd {
                 if rd == 15 {
+                    if thumb {
+                        writeln!(out, "{ind}let tgt = res & !1;").unwrap();
+                        writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
+                        if in_loop { writeln!(out, "{ind}if tgt >= 0x{fn_start:X} && tgt < 0x{fn_end:X} {{ pc = tgt; continue; }}").unwrap(); }
+                        if !matches!(rhs, ShiftedOperand::RegImm { rm: 14, .. }) { writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap(); }
+                    }
                     writeln!(out, "{ind}return;").unwrap();
                 } else {
                     writeln!(out, "{ind}cpu.r[{rd}] = res;").unwrap();
@@ -565,6 +605,7 @@ fn emit_insn(
             offset,
         } => {
             let ind = wrap_cond(out, cond);
+            let pc_val = if thumb { pc_val & !3 } else { pc_val };
             // Constant-fold static PC-relative literal pool loads!
             if load && !byte && pre_index && rn == 15 {
                 if let AddrOffset::Imm(off) = offset {
@@ -598,7 +639,7 @@ fn emit_insn(
                 }
             };
 
-            let base_expr = reg_read(rn);
+            let base_expr = if thumb && rn == 15 { format!("0x{pc_val:08X}u32") } else { reg_read(rn) };
             let op_fn = if add { "wrapping_add" } else { "wrapping_sub" };
             writeln!(out, "{ind}let base = {base_expr};").unwrap();
             writeln!(out, "{ind}let indexed = base.{op_fn}({off_expr});").unwrap();
@@ -710,6 +751,7 @@ fn emit_insn(
                             loads_pc = true;
                             writeln!(out, "{ind}let popped_pc = mem.read_u32(ea);").unwrap();
                             writeln!(out, "{ind}cpu.thumb = (popped_pc & 1) != 0;").unwrap();
+                            writeln!(out, "{ind}cpu.r[15] = popped_pc;").unwrap();
                         } else {
                             writeln!(out, "{ind}cpu.r[{r}] = mem.read_u32(ea);").unwrap();
                         }
@@ -724,6 +766,8 @@ fn emit_insn(
                 writeln!(out, "{ind}cpu.r[{rn}] = base.{wb_op}({total_bytes});").unwrap();
             }
             if loads_pc {
+                writeln!(out, "{ind}cpu.r[15] &= if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
+                if thumb && in_loop { writeln!(out, "{ind}if cpu.thumb && cpu.r[15] >= 0x{fn_start:X} && cpu.r[15] < 0x{fn_end:X} {{ pc = cpu.r[15]; continue; }}").unwrap(); }
                 writeln!(out, "{ind}return;").unwrap();
             }
             close_cond(out, cond);
@@ -755,6 +799,15 @@ fn emit_insn(
             Ok(false)
         }
 
+        ArmInsn::Reverse { rd, rm, kind } => {
+            let expr = match kind {
+                0 => format!("cpu.r[{rm}].swap_bytes()"),
+                1 => format!("((cpu.r[{rm}] & 0x00ff00ff) << 8) | ((cpu.r[{rm}] & 0xff00ff00) >> 8)"),
+                _ => format!("(cpu.r[{rm}] as u16).swap_bytes() as i16 as i32 as u32"),
+            };
+            writeln!(out, "{indent}cpu.r[{rd}] = {expr};").unwrap();
+            Ok(false)
+        }
         ArmInsn::Clz { cond, rd, rm } => {
             let ind = wrap_cond(out, cond);
             writeln!(out, "{ind}cpu.r[{rd}] = {}.leading_zeros();", reg_read(rm)).unwrap();
@@ -770,9 +823,10 @@ fn emit_insn(
         }
 
         ArmInsn::BlxImm { target } => {
-            writeln!(out, "{indent}cpu.r[14] = 0x{:08X};", pc_addr.wrapping_add(4)).unwrap();
-            writeln!(out, "{indent}cpu.thumb = true;").unwrap();
+            writeln!(out, "{indent}cpu.r[14] = 0x{:08X};", return_addr).unwrap();
+            writeln!(out, "{indent}cpu.thumb = {};", !thumb).unwrap();
             writeln!(out, "{indent}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
+            writeln!(out, "{indent}cpu.thumb = {thumb};").unwrap();
             Ok(false)
         }
 

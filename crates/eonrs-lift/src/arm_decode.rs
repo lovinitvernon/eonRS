@@ -1,4 +1,4 @@
-//! ARMv6K 32-bit instruction decoder (integer / load-store / branch subset; no Thumb or VFP).
+//! ARMv6K 32-bit instruction decoder (integer / load-store / branch subset and VFPv2).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataOp {
@@ -131,6 +131,7 @@ pub enum ArmInsn {
         rm: u8,
         rot: u8,
     },
+    Reverse { rd: u8, rm: u8, kind: u8 },
     Clz {
         cond: u8,
         rd: u8,

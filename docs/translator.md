@@ -233,3 +233,24 @@ During CFG construction and Rust codegen:
 2. **Differential lockstep against ARMv6 reference:** Run lifted Rust functions and a minimal ARMv6K reference interpreter on identical `(CpuState, GuestMemory)` snapshots and assert bit-exact register/flag/memory equality.
 3. **Differential lockstep against `oras-decomp`:** Once Step 4 lifts a module, run the same snapshots against `oras-decomp` C++ overrides as specified in [docs/plan.md](plan.md).
 4. **VFP (Step 6A):** `scripts/verify_arm_ref_unicorn.py --parts vfp` runs 200 random VFP sequences (including NaN/SNaN, ±inf, denormals, −0, and random RMode/FZ/DN) through `arm_ref` and Unicorn, comparing d0–d15 and FPSCR bit-for-bit. `tests/diff_vfp_50.rs` runs 50 VFP functions (every matched VFP function plus atlas functions picked for op coverage) lifted vs `arm_ref`. Lifted runs get B blocks and `arm_ref` gets B×(insn count) steps, so a one-sided timeout is only reported as a disagreement when it is provable.
+
+### Thumb-1 implementation (Step 6B-1)
+
+`eonrs_lift::lift_thumb_function` accepts halfword-aligned Thumb code and lowers
+`thumb_decode::decode_thumb` output into the existing integer code generator.
+Instruction widths remain 2 bytes except paired BL/BLX (4 bytes). High-register
+ADD/MOV read PC+4 without word alignment; ADR and literal LDR use aligned PC+4.
+MOV/ADD to PC stay in Thumb; BX/BLX and POP PC apply interworking. External calls
+use the existing dispatch table, with the target ISA set in `cpu.thumb` and the
+caller ISA restored on return. A function slice has one ISA; ARM and Thumb
+callees are lifted separately and registered in the dispatch table.
+
+The independent reference interpreter selects its initial ISA from `cpu.thumb`
+and follows interworking within its byte range. Unsupported system instructions
+and malformed long-branch pairs are rejected. No Thumb-2 support is implied.
+`verify_arm_ref_unicorn.py --parts thumb` checks 200 seeded random sequences,
+including mixed ARM/Thumb calls, registers, NZCV, memory, and the final T bit.
+`diff_thumb.rs` compiles synthetic lifted programs and checks PC idioms, literal
+pools, arithmetic, transfers, loops, long branches and interworking in both
+directions without requiring game assets. Atlas-wide Thumb lifting is outside
+this step.

@@ -1,4 +1,4 @@
-//! Independent ARMv6K reference interpreter (ARM mode only) for differential testing
+//! Independent ARMv6K reference interpreter (ARM and Thumb-1) for differential testing
 //! of `eonrs-lift` generated Rust code.
 //!
 //! Decodes raw 32-bit ARM words directly from the function's `.text` bytes using the
@@ -10,7 +10,8 @@ use eonrs_runtime::{CpuState, GuestMemory};
 /// Sentinel return address placed in `LR` (`r14`) before invoking a leaf function.
 pub const RETURN_SENTINEL: u32 = 0xDEAD_0000;
 
-/// Execute raw ARMv6K function bytes mapped at `entry_addr` until `PC == RETURN_SENTINEL`.
+/// Execute raw ARMv6K function bytes until `PC == RETURN_SENTINEL`.
+/// `cpu.thumb` selects the initial ISA; BX/BLX and PC loads change it at runtime.
 pub fn run_arm_ref(
     entry_addr: u32,
     code_bytes: &[u8],
@@ -36,6 +37,7 @@ pub fn run_arm_ref_with_calls<F>(
 where
     F: FnMut(u32, &mut CpuState, &mut GuestMemory),
 {
+    let entry_addr = entry_addr & !1;
     let code_end = entry_addr.wrapping_add(code_bytes.len() as u32);
     cpu.r[15] = entry_addr;
 
@@ -54,6 +56,22 @@ where
         if pc == RETURN_SENTINEL {
             return Ok(step);
         }
+        if cpu.thumb {
+            let off = pc.wrapping_sub(entry_addr) as usize;
+            let bytes = code_bytes.get(off..off.saturating_add(2)).ok_or_else(|| format!("Thumb PC outside code: {pc:08X}"))?;
+            let h = u16::from_le_bytes(bytes.try_into().unwrap());
+            let suffix = code_bytes.get(off + 2..off + 4).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
+            exec_thumb(h, suffix, pc, cpu, mem, &read_code_u32)?;
+            let target = cpu.r[15];
+            if target != RETURN_SENTINEL && (target < entry_addr || target >= code_end) {
+                on_external_call(target, cpu, mem);
+                if (h & 0xff00 == 0x4700 && h & 0x80 != 0) || h & 0xf800 == 0xf000 {
+                    cpu.r[15] = pc.wrapping_add(if h & 0xf800 == 0xf000 { 4 } else { 2 });
+                    cpu.thumb = true;
+                } else { cpu.r[15] = RETURN_SENTINEL; }
+            }
+            continue;
+        }
         let w = read_code_u32(pc)
             .ok_or_else(|| format!("PC 0x{pc:08X} outside code range [0x{entry_addr:08X}..0x{code_end:08X})"))?;
         let next_pc = pc.wrapping_add(4);
@@ -67,8 +85,8 @@ where
                 let target = pc_plus_8.wrapping_add(off);
                 cpu.r[14] = next_pc;
                 cpu.thumb = true;
-                on_external_call(target, cpu, mem);
-                cpu.r[15] = next_pc;
+                if target >= entry_addr && target < code_end { cpu.r[15] = target; }
+                else { on_external_call(target, cpu, mem); cpu.thumb = false; cpu.r[15] = next_pc; }
                 continue;
             }
             return Err(format!("unconditional-space opcode 0x{w:08X} at 0x{pc:08X}"));
@@ -84,11 +102,11 @@ where
             let rm = (w & 0xF) as usize;
             let target = if rm == 15 { pc_plus_8 } else { cpu.r[rm] };
             cpu.thumb = (target & 1) != 0;
-            let aligned = target & !1;
+            let aligned = target & if cpu.thumb { !1 } else { !3 };
             if link {
                 cpu.r[14] = next_pc;
-                on_external_call(aligned, cpu, mem);
-                cpu.r[15] = next_pc;
+                if aligned >= entry_addr && aligned < code_end { cpu.r[15] = aligned; }
+                else { on_external_call(aligned, cpu, mem); cpu.thumb = false; cpu.r[15] = next_pc; }
             } else if aligned == RETURN_SENTINEL {
                 cpu.r[15] = RETURN_SENTINEL;
             } else if aligned >= entry_addr && aligned < code_end {
@@ -129,8 +147,8 @@ where
             let target = ((pc_plus_8 as i64) + ((signed as i64) << 2)) as u32;
             if link {
                 cpu.r[14] = next_pc;
-                on_external_call(target, cpu, mem);
-                cpu.r[15] = next_pc;
+                if target >= entry_addr && target < code_end { cpu.r[15] = target; }
+                else { on_external_call(target, cpu, mem); cpu.thumb = false; cpu.r[15] = next_pc; }
             } else if target >= entry_addr && target < code_end {
                 cpu.r[15] = target;
             } else {
@@ -818,5 +836,267 @@ where
         }
         _ => return undef(),
     }
+    Ok(())
+}
+
+// Independent Thumb execution: raw halfword fields, no dependency on the lifter IR.
+fn exec_thumb<R: Fn(u32) -> Option<u32>>(
+    h: u16,
+    suffix: Option<u16>,
+    pc: u32,
+    cpu: &mut CpuState,
+    mem: &mut GuestMemory,
+    read_code: &R,
+) -> Result<(), String> {
+    let w = u32::from(h);
+    let d = (h & 7) as usize;
+    let n = ((h >> 3) & 7) as usize;
+    let m = ((h >> 6) & 7) as usize;
+    let next = pc.wrapping_add(2);
+    cpu.r[15] = pc.wrapping_add(4);
+    let mut dest = next;
+    match h {
+        0x0000..=0x17ff => {
+            let (v, c) = shift_imm(cpu.r[n], (h >> 11) as u8, ((h >> 6) & 31) as u8, cpu.c);
+            cpu.r[d] = v;
+            cpu.n = v >> 31 != 0;
+            cpu.z = v == 0;
+            cpu.c = c;
+        }
+        0x1800..=0x1fff => {
+            let b = if h & 0x400 != 0 { m as u32 } else { cpu.r[m] };
+            cpu.r[d] = if h & 0x200 == 0 {
+                add_with_flags(cpu.r[n], b, true, cpu)
+            } else {
+                sub_with_flags(cpu.r[n], b, true, cpu)
+            };
+        }
+        0x2000..=0x3fff => {
+            let r = ((h >> 8) & 7) as usize;
+            let b = w & 255;
+            match (h >> 11) & 3 {
+                0 => {
+                    cpu.r[r] = b;
+                    cpu.n = false;
+                    cpu.z = b == 0;
+                }
+                1 => {
+                    sub_with_flags(cpu.r[r], b, true, cpu);
+                }
+                2 => cpu.r[r] = add_with_flags(cpu.r[r], b, true, cpu),
+                _ => cpu.r[r] = sub_with_flags(cpu.r[r], b, true, cpu),
+            }
+        }
+        0x4000..=0x43ff => {
+            let a = cpu.r[d];
+            let b = cpu.r[n];
+            let op = (h >> 6) & 15;
+            let v = match op {
+                0 => a & b,
+                1 => a ^ b,
+                2 | 3 | 4 | 7 => {
+                    let (v, c) = shift_reg(
+                        a,
+                        match op {
+                            2 => 0,
+                            3 => 1,
+                            4 => 2,
+                            _ => 3,
+                        },
+                        b,
+                        cpu.c,
+                    );
+                    cpu.c = c;
+                    v
+                }
+                5 => adc_with_flags(a, b, true, cpu),
+                6 => sbc_with_flags(a, b, true, cpu),
+                8 => a & b,
+                9 => sub_with_flags(0, b, true, cpu),
+                10 => sub_with_flags(a, b, true, cpu),
+                11 => add_with_flags(a, b, true, cpu),
+                12 => a | b,
+                13 => a.wrapping_mul(b),
+                14 => a & !b,
+                _ => !b,
+            };
+            cpu.n = v >> 31 != 0;
+            cpu.z = v == 0;
+            if !matches!(op, 8 | 10 | 11) {
+                cpu.r[d] = v;
+            }
+        }
+        0x4400..=0x47ff => {
+            let d = d | ((h >> 4) & 8) as usize;
+            let m = ((h >> 3) & 15) as usize;
+            let b = cpu.r[m];
+            match (h >> 8) & 3 {
+                0 | 2 => {
+                    let v = if h & 0x200 == 0 {
+                        cpu.r[d].wrapping_add(b)
+                    } else {
+                        b
+                    };
+                    if d == 15 {
+                        dest = v & !1;
+                    } else {
+                        cpu.r[d] = v;
+                    }
+                }
+                1 => {
+                    sub_with_flags(cpu.r[d], b, true, cpu);
+                }
+                _ if h & 7 == 0 => {
+                    if h & 0x80 != 0 {
+                        cpu.r[14] = next | 1;
+                    }
+                    cpu.thumb = b & 1 != 0;
+                    dest = b & if cpu.thumb { !1 } else { !3 };
+                }
+                _ => return Err(format!("invalid Thumb BX {h:04X}")),
+            }
+        }
+        0x4800..=0x4fff => {
+            let ea = (pc.wrapping_add(4) & !3).wrapping_add((w & 255) * 4);
+            cpu.r[((h >> 8) & 7) as usize] = read_code(ea).unwrap_or_else(|| mem.read_u32(ea));
+        }
+        0x5000..=0x9fff => {
+            let (r, ea, op) = if h < 0x6000 {
+                (d, cpu.r[n].wrapping_add(cpu.r[m]), (h >> 9) & 7)
+            } else if h < 0x8000 {
+                let byte = h & 0x1000 != 0;
+                (
+                    d,
+                    cpu.r[n].wrapping_add(((w >> 6) & 31) * if byte { 1 } else { 4 }),
+                    if h & 0x800 != 0 { 4 } else { 0 } | if byte { 2 } else { 0 },
+                )
+            } else if h < 0x9000 {
+                (
+                    d,
+                    cpu.r[n].wrapping_add(((w >> 6) & 31) * 2),
+                    if h & 0x800 != 0 { 5 } else { 1 },
+                )
+            } else {
+                (
+                    ((h >> 8) & 7) as usize,
+                    cpu.r[13].wrapping_add((w & 255) * 4),
+                    if h & 0x800 != 0 { 4 } else { 0 },
+                )
+            };
+            match op {
+                0 => mem.write_u32(ea, cpu.r[r]),
+                1 => mem.write_u16(ea, cpu.r[r] as u16),
+                2 => mem.write_u8(ea, cpu.r[r] as u8),
+                3 => cpu.r[r] = mem.read_u8(ea) as i8 as i32 as u32,
+                4 => cpu.r[r] = read_code(ea).unwrap_or_else(|| mem.read_u32(ea)),
+                5 => cpu.r[r] = mem.read_u16(ea) as u32,
+                6 => cpu.r[r] = mem.read_u8(ea) as u32,
+                _ => cpu.r[r] = mem.read_u16(ea) as i16 as i32 as u32,
+            }
+        }
+        0xa000..=0xafff => {
+            cpu.r[((h >> 8) & 7) as usize] = (if h & 0x800 == 0 {
+                pc.wrapping_add(4) & !3
+            } else {
+                cpu.r[13]
+            })
+            .wrapping_add((w & 255) * 4)
+        }
+        0xb000..=0xb0ff => {
+            cpu.r[13] = if h & 0x80 == 0 {
+                cpu.r[13].wrapping_add((w & 127) * 4)
+            } else {
+                cpu.r[13].wrapping_sub((w & 127) * 4)
+            }
+        }
+        0xb200..=0xb2ff => {
+            cpu.r[d] = match (h >> 6) & 3 {
+                0 => cpu.r[n] as i16 as i32 as u32,
+                1 => cpu.r[n] as i8 as i32 as u32,
+                2 => cpu.r[n] & 65535,
+                _ => cpu.r[n] & 255,
+            }
+        }
+        0xba00..=0xbaff if h & 0xc0 != 0x80 => {
+            cpu.r[d] = match (h >> 6) & 3 {
+                0 => cpu.r[n].swap_bytes(),
+                1 => (cpu.r[n] & 0xff00ff00) >> 8 | (cpu.r[n] & 0x00ff00ff) << 8,
+                _ => (cpu.r[n] as u16).swap_bytes() as i16 as i32 as u32,
+            }
+        }
+        0xb400..=0xb5ff | 0xbc00..=0xbdff | 0xc000..=0xcfff => {
+            let stack = h < 0xc000;
+            let load = h & 0x800 != 0;
+            let base_reg = if stack { 13 } else { ((h >> 8) & 7) as usize };
+            let mask = (h & 255)
+                | if stack && h & 0x100 != 0 {
+                    1 << if load { 15 } else { 14 }
+                } else {
+                    0
+                };
+            if mask == 0 {
+                return Err("empty Thumb register list".into());
+            }
+            let base = cpu.r[base_reg];
+            let size = mask.count_ones() * 4;
+            let mut ea = if stack && !load {
+                base.wrapping_sub(size)
+            } else {
+                base
+            };
+            for r in 0..16 {
+                if mask & (1 << r) != 0 {
+                    if load {
+                        let v = mem.read_u32(ea);
+                        if r == 15 {
+                            cpu.thumb = v & 1 != 0;
+                            dest = v & if cpu.thumb { !1 } else { !3 };
+                        } else {
+                            cpu.r[r] = v;
+                        }
+                    } else {
+                        mem.write_u32(ea, cpu.r[r]);
+                    }
+                    ea = ea.wrapping_add(4);
+                }
+            }
+            if !load || mask & (1 << base_reg) == 0 {
+                cpu.r[base_reg] = if stack && !load {
+                    base.wrapping_sub(size)
+                } else {
+                    base.wrapping_add(size)
+                };
+            }
+        }
+        0xd000..=0xddff => {
+            if eval_cond(((h >> 8) & 15) as u8, cpu) {
+                dest = pc
+                    .wrapping_add(4)
+                    .wrapping_add((h as u8 as i8 as i32 * 2) as u32);
+            }
+        }
+        0xe000..=0xe7ff => {
+            dest = pc
+                .wrapping_add(4)
+                .wrapping_add((((w & 2047) as i32) << 21 >> 20) as u32)
+        }
+        0xf000..=0xf7ff => {
+            let s = suffix.ok_or("truncated Thumb BL/BLX")?;
+            if s & 0xf800 != 0xf800 && s & 0xf801 != 0xe800 {
+                return Err("invalid Thumb BL/BLX suffix".into());
+            }
+            dest = pc
+                .wrapping_add(4)
+                .wrapping_add(((w as i32) << 21 >> 9) as u32)
+                .wrapping_add(u32::from(s & 2047) * 2);
+            cpu.r[14] = pc.wrapping_add(4) | 1;
+            if s & 0x1000 == 0 {
+                cpu.thumb = false;
+                dest &= !3;
+            }
+        }
+        _ => return Err(format!("unsupported Thumb {h:04X} at {pc:08X}")),
+    }
+    cpu.r[15] = dest;
     Ok(())
 }

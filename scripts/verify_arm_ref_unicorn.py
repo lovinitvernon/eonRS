@@ -7,7 +7,8 @@
      random FPSCR RMode/FZ/DN), comparing d0..d15 and FPSCR bit-for-bit as well.
 Compares ALL r0..r14 registers, N/Z/C/V CPSR flags, and guest memory.
 
-Usage: verify_arm_ref_unicorn.py [--parts arm,vfp]
+  4. 200 random Thumb-1 sequences, including BL/BLX and ARM/Thumb interworking.
+Usage: verify_arm_ref_unicorn.py [--parts arm,vfp,thumb]
 """
 
 import argparse
@@ -66,7 +67,7 @@ MATCHED_20 = [
 
 
 def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool, bool, bool, bool], mem_bytes: bytes,
-                vfp: list[int] | None = None, fpscr: int = 0):
+                vfp: list[int] | None = None, fpscr: int = 0, thumb: bool = False):
     mu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     mu.ctl_set_cpu_model(UC_CPU_ARM_1176)
     code_page = entry_addr & ~0xFFF
@@ -92,7 +93,8 @@ def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool
             mu.reg_write(UC_ARM_REG_D0 + i, vfp[2 * i] | (vfp[2 * i + 1] << 32))
         mu.reg_write(UC_ARM_REG_FPSCR, fpscr)
 
-    mu.emu_start(entry_addr, RETURN_SENTINEL, count=4096)
+    mu.emu_start(entry_addr | int(thumb), RETURN_SENTINEL, count=4096)
+    assert mu.reg_read(UC_ARM_REG_PC) == RETURN_SENTINEL, "Unicorn did not return"
 
     out_r = [mu.reg_read(rid) & 0xFFFFFFFF for rid in UC_REGS]
     out_cpsr = mu.reg_read(UC_ARM_REG_CPSR)
@@ -109,6 +111,8 @@ def run_unicorn(entry_addr: int, code: bytes, regs: list[int], flags: tuple[bool
             d = mu.reg_read(UC_ARM_REG_D0 + i)
             out_vfp += [d & 0xFFFFFFFF, d >> 32]
         return out_r, out_flags, out_mem, out_vfp, mu.reg_read(UC_ARM_REG_FPSCR) & 0xFFFFFFFF
+    if thumb:
+        return out_r, out_flags, out_mem, bool(out_cpsr & 32)
     return out_r, out_flags, out_mem
 
 
@@ -184,6 +188,60 @@ def gen_random_arm_seq(rng: random.Random, length: int = 8) -> bytes:
         words.append(w)
     words.append(0xE12FFF1E)  # bx lr
     return b"".join(struct.pack("<I", w) for w in words)
+
+
+def gen_random_thumb_seq(rng: random.Random, length: int) -> bytes:
+    # r0..r5 scratch, r6 data base, r7 aligned offset. Preserve LR around calls.
+    hs = [0xB500]
+    for _ in range(length):
+        d, n = rng.randrange(6), rng.randrange(6)
+        kind = rng.randrange(19)
+        if kind == 0:
+            hs.append((rng.randrange(3) << 11) | (rng.randrange(32) << 6) | (n << 3) | d)
+        elif kind == 1:
+            hs.append(0x1800 | (rng.randrange(4) << 9) | (rng.randrange(6) << 6) | (n << 3) | d)
+        elif kind == 2:
+            hs.append(0x2000 | (rng.randrange(4) << 11) | (d << 8) | rng.randrange(256))
+        elif kind == 3:
+            hs.append(0x4000 | (rng.randrange(16) << 6) | (n << 3) | d)
+        elif kind == 4:
+            hs.append(0x5000 | (rng.randrange(8) << 9) | (7 << 6) | (6 << 3) | d)
+        elif kind == 5:
+            hs.append(0x6000 | (rng.randrange(4) << 11) | (rng.randrange(32) << 6) | (6 << 3) | d)
+        elif kind == 6:
+            hs.append(0x8000 | (rng.randrange(2) << 11) | (rng.randrange(32) << 6) | (6 << 3) | d)
+        elif kind == 7:
+            mask = rng.randrange(1, 64)
+            hs += [0xB400 | mask, 0xBC00 | mask]
+        elif kind == 8:
+            hs += [0xB084, 0x9000 | (d << 8) | rng.randrange(4), 0x9800 | (n << 8) | rng.randrange(4), 0xB004]
+        elif kind == 9:
+            hs += [0xA000 | (d << 8) | rng.randrange(256), 0x4478 | n]  # ADR; add rn, pc
+        elif kind == 10:
+            hs.append(0x4400 | (rng.randrange(3) << 8) | (n << 3) | d)
+        elif kind == 11:
+            hs.append(0xB200 | (rng.randrange(4) << 6) | (n << 3) | d)
+        elif kind == 12:
+            hs += [0xD000 | (rng.randrange(14) << 8), 0x2000 | (d << 8) | rng.randrange(256)]
+        elif kind == 13:
+            hs += [0x4678, 0x3002, 0x4687]  # mov r0,pc; adds r0,2; mov pc,r0
+        elif kind == 15:
+            hs += [0xF000, 0xF801, 0xE001, 0x3000 | rng.randrange(256), 0x4770]
+        elif kind == 16:
+            # BLX immediate to an inline ARM add/bx-lr stub, then back to Thumb.
+            if len(hs) & 1:
+                hs.append(0x46C0)
+            hs += [0xF000, 0xE802, 0xE004, 0x46C0, rng.randrange(256), 0xE280, 0xFF1E, 0xE12F]
+        elif kind == 18:
+            hs.append(0xBA00 | (rng.choice([0, 1, 3]) << 6) | (n << 3) | d)
+        elif kind == 17:
+            hs += [0x467D, 0x3507, 0x47A8, 0xE002, 0x46C0, 0x3000 | rng.randrange(256), 0x4770]
+        else:
+            # STM/LDM with base writeback restored through high r8.
+            mask = rng.randrange(1, 64)
+            hs += [0x46B0, 0xC600 | mask, 0x4646, 0xCE00 | mask, 0x4646]
+    hs += [0xBD00]  # pop pc; return to ARM sentinel
+    return b"".join(struct.pack("<H", h) for h in hs)
 
 
 F32_SPECIALS = [
@@ -371,7 +429,7 @@ def main():
         sys.exit(1)
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--parts", default="arm,vfp")
+    ap.add_argument("--parts", default="arm,vfp,thumb")
     parts = set(ap.parse_args().parts.split(","))
 
     orig_dir = Path(os.environ.get("ORAS_ORIG_DIR", r"e:\Projects\oras-decomp\orig\as-v1.4"))
@@ -382,9 +440,10 @@ def main():
         text=True,
     )
 
-    def run_ref(entry_addr, code, regs, flags, mem_bytes, vfp=None, fpscr=0):
+    def run_ref(entry_addr, code, regs, flags, mem_bytes, vfp=None, fpscr=0, thumb=False):
         req = {
             "entry_addr": entry_addr,
+            "thumb": thumb,
             "code_hex": code.hex(),
             "r": regs,
             "n": flags[0], "z": flags[1], "c": flags[2], "v": flags[3],
@@ -403,7 +462,8 @@ def main():
             return (resp["r"], (resp["n"], resp["z"], resp["c"], resp["v"]), bytes.fromhex(resp["mem_hex"]),
                     resp["vfp"], resp["fpscr"])
         assert resp["ok"], f"arm_ref error: {resp['error']}"
-        return resp["r"], (resp["n"], resp["z"], resp["c"], resp["v"]), bytes.fromhex(resp["mem_hex"])
+        result = resp["r"], (resp["n"], resp["z"], resp["c"], resp["v"]), bytes.fromhex(resp["mem_hex"])
+        return result + (resp["thumb"],) if thumb else result
 
     rng = random.Random(0x5EED_0005)
 
@@ -482,6 +542,21 @@ def main():
             detail["fpscr"] = (hex(ref[4]), hex(uc[4]))
         vfp_mismatches.append(detail)
 
+    trng = random.Random(0x5EED_0007)
+    thumb_agreed = 0
+    thumb_mismatches = []
+    for idx in range(200 if "thumb" in parts else 0):
+        code = gen_random_thumb_seq(trng, trng.randint(15, 35))
+        regs = [trng.getrandbits(32) for _ in range(6)] + [OBJ_ADDR, trng.randrange(0, 128, 4)] + [0] * 5 + [SP_ADDR, RETURN_SENTINEL]
+        flags = tuple(bool(trng.getrandbits(1)) for _ in range(4))
+        mem = trng.randbytes(RAM_SIZE)
+        ref = run_ref(0x100000, code, regs, flags, mem, thumb=True)
+        uc = run_unicorn(0x100000, code, regs, flags, mem, thumb=True)
+        if ref == uc:
+            thumb_agreed += 1
+        else:
+            thumb_mismatches.append((idx, code.hex(), [name for name,a,b in zip(["regs", "flags", "mem", "thumb"], ref, uc) if a != b]))
+
     proc.stdin.close()
     proc.wait()
 
@@ -500,6 +575,11 @@ def main():
         for m in vfp_mismatches[:8]:
             print("   ", m)
         ok &= vfp_agreed == 200
+    if "thumb" in parts:
+        print(f"  200 random Thumb-1 sequences: {thumb_agreed} / 200 agreed")
+        for mismatch in thumb_mismatches[:5]:
+            print(mismatch)
+        ok &= thumb_agreed == 200
     sys.exit(0 if ok else 1)
 
 

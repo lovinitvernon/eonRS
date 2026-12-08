@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 struct CaseIn {
     entry_addr: u32,
+    #[serde(default)]
+    thumb: bool,
     code_hex: String,
     r: [u32; 15],
     n: bool,
@@ -26,6 +28,7 @@ struct CaseIn {
 
 #[derive(Serialize)]
 struct CaseOut {
+    thumb: bool,
     ok: bool,
     error: Option<String>,
     r: [u32; 15],
@@ -81,6 +84,7 @@ fn main() {
         let mut cpu = CpuState::default();
         cpu.r[..15].copy_from_slice(&inp.r);
         cpu.r[14] = RETURN_SENTINEL;
+        cpu.thumb = inp.thumb;
         cpu.n = inp.n;
         cpu.z = inp.z;
         cpu.c = inp.c;
@@ -93,6 +97,7 @@ fn main() {
         r_out.copy_from_slice(&cpu.r[..15]);
 
         let out = CaseOut {
+            thumb: cpu.thumb,
             ok: res.is_ok(),
             error: res.err(),
             r: r_out,

@@ -47,7 +47,36 @@ const TARGETS: &[TargetFn] = &[
     TargetFn { module: "DllField",  addr: 0x000E5E98, size: 12, symbol: "f_DllField_000E5E98" },
 ];
 
+#[path = "tests/thumb_cases.rs"]
+mod thumb_cases;
+
+fn build_thumb_tests() {
+    println!("cargo:rerun-if-changed=tests/thumb_cases.rs");
+    let mut source = String::new();
+    for &(name, hs) in thumb_cases::THUMB_CASES {
+        let bytes: Vec<u8> = hs.iter().flat_map(|h| h.to_le_bytes()).collect();
+        let lifted = eonrs_lift::lift_thumb_function(&LiftInput {
+            module: "synthetic", symbol: name, entry_addr: 0x1000, bytes: &bytes, jump_tables: &[],
+        }).unwrap();
+        source.push_str(&lifted.rust_source);
+    }
+    for (name, words) in [
+        ("arm_calls_thumb_imm", vec![0xe92d4000u32, 0xfa0003fd, 0xe8bd8000]),
+        ("arm_calls_thumb_reg", vec![0xe92d4000u32, 0xe12fff35, 0xe8bd8000]),
+        ("arm_bx_thumb", vec![0xe12fff15u32]),
+    ] {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        source.push_str(&lift_arm_function(&LiftInput { module: "synthetic", symbol: name, entry_addr: 0x1000, bytes: &bytes, jump_tables: &[] }).unwrap().rust_source);
+    }
+    source.push_str(&eonrs_lift::lift_thumb_function(&LiftInput { module: "synthetic", symbol: "thumb_callee", entry_addr: 0x2000, bytes: &[1, 0x30, 0x70, 0x47], jump_tables: &[] }).unwrap().rust_source);
+    source.push_str("pub const FUNCTIONS: &[eonrs_runtime::LiftedFn] = &[");
+    for &(name, _) in thumb_cases::THUMB_CASES { write!(source, "{name},").unwrap(); }
+    source.push_str("];\n");
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("thumb_tests.rs"), source).unwrap();
+}
+
 fn main() {
+    build_thumb_tests();
     println!("cargo:rustc-check-cfg=cfg(has_diff_targets)");
     println!("cargo:rerun-if-env-changed=ORAS_DECOMP_DIR");
     println!("cargo:rerun-if-env-changed=ORAS_ORIG_DIR");
