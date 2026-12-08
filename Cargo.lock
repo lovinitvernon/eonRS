@@ -96,6 +96,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "eonrs-boot"
+version = "0.1.0"
+dependencies = [
+ "eonrs-game",
+ "eonrs-loader",
+ "eonrs-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "eonrs-cli"
 version = "0.1.0"
 dependencies = [
@@ -117,6 +128,192 @@ dependencies = [
  "eonrs-runtime",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "eonrs-game"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-game-s00",
+ "eonrs-game-s01",
+ "eonrs-game-s02",
+ "eonrs-game-s03",
+ "eonrs-game-s04",
+ "eonrs-game-s05",
+ "eonrs-game-s06",
+ "eonrs-game-s07",
+ "eonrs-game-s08",
+ "eonrs-game-s09",
+ "eonrs-game-s10",
+ "eonrs-game-s11",
+ "eonrs-game-s12",
+ "eonrs-game-s13",
+ "eonrs-game-s14",
+ "eonrs-game-s15",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s00"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s01"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s02"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s03"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s04"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s05"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s06"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s07"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s08"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s09"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s10"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s11"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s12"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s13"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s14"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
+]
+
+[[package]]
+name = "eonrs-game-s15"
+version = "0.1.0"
+dependencies = [
+ "eonrs-atlas",
+ "eonrs-lift",
+ "eonrs-loader",
+ "eonrs-runtime",
 ]
 
 [[package]]

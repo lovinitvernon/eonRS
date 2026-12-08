@@ -8,6 +8,9 @@ members = [
     "crates/eonrs-diff",
     "crates/eonrs-cli",
     "crates/eonrs-mods",
+    "crates/eonrs-game",
+    "crates/eonrs-boot",
+    "crates/eonrs-game/shards/*",
 ]
 
 [workspace.package]
@@ -22,3 +25,57 @@ thiserror = "2"
 toml = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+
+# The lifter runs inside build scripts over ~74k functions; optimise them.
+[profile.dev.build-override]
+opt-level = 3
+[profile.release.build-override]
+opt-level = 3
+
+[profile.dev.package.eonrs-game-s00]
+debug = false
+
+[profile.dev.package.eonrs-game-s01]
+debug = false
+
+[profile.dev.package.eonrs-game-s02]
+debug = false
+
+[profile.dev.package.eonrs-game-s03]
+debug = false
+
+[profile.dev.package.eonrs-game-s04]
+debug = false
+
+[profile.dev.package.eonrs-game-s05]
+debug = false
+
+[profile.dev.package.eonrs-game-s06]
+debug = false
+
+[profile.dev.package.eonrs-game-s07]
+debug = false
+
+[profile.dev.package.eonrs-game-s08]
+debug = false
+
+[profile.dev.package.eonrs-game-s09]
+debug = false
+
+[profile.dev.package.eonrs-game-s10]
+debug = false
+
+[profile.dev.package.eonrs-game-s11]
+debug = false
+
+[profile.dev.package.eonrs-game-s12]
+debug = false
+
+[profile.dev.package.eonrs-game-s13]
+debug = false
+
+[profile.dev.package.eonrs-game-s14]
+debug = false
+
+[profile.dev.package.eonrs-game-s15]
+debug = false

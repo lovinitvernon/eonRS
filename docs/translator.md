@@ -1,6 +1,6 @@
 # eonRS ARMv6K / Thumb-1 to Rust Static Lifter Design
 
-> **Status:** Design document only (Step 3). No CPU translator code is implemented yet.
+> **Status:** Implemented through Step 7 (first boot); see the step sections at the end.
 
 ## 1. Pipeline Overview
 
@@ -298,3 +298,80 @@ external-call arguments/modes, using a deterministic external-call stub and
 100 match at an identical 10,000-instruction budget, including PC. No timeout
 is skipped or counted as a completed return. This is bounded differential
 validation, not proof of complete game behavior or real external callee effects.
+
+### First boot (Step 7)
+
+**Whole-atlas lift.** `crates/eonrs-game` lifts every Progress Atlas record
+(`functions.csv`, 74,085 records: code.bin plus all 145 CROs; ARM, Thumb and VFP) at
+build time from the player's prepared files. The shared generator
+(`crates/eonrs-game/gen/lift_all.rs`) applies the Step 6B-2 Thumb→ARM/data corrections
+(hash-checked), attaches recovered jump tables, and splits the functions into 16 shard
+crates (`crates/eonrs-game/shards/sNN`) so rustc compiles them in parallel. Inputs are
+`$ORAS_ORIG_DIR`, then `%LOCALAPPDATA%\eonRS\data\as-v1.4`, then
+`../oras-decomp/orig/as-v1.4`; without a dump (or with `EONRS_SKIP_LIFT=1`) the tables
+are empty and everything still builds.
+
+Lifting uses `lift_with_options` in boot mode:
+- An instruction the lifter cannot translate becomes `rt.lift_gap(module, addr, word)`
+  (a `Halt::LiftGap` stop) and is listed, with its address and a coarse class, in the
+  shard's `GAPS` table. A function whose byte slice cannot be decoded at all (e.g. an
+  odd-sized "ARM" record) is listed in `FAILED`. Nothing fails the build.
+  ARM bodies are decoded linearly, so unreferenced trailing data in a record also
+  shows up as gap sites; the boot report separates gaps in functions that actually ran.
+- CRO functions are position independent: `entry_addr` stays the module offset, the
+  prologue reads `let base = rt.module_base(slot)`, every materialised code/data
+  address is `base + offset`, and PC-relative literal words are read from relocated
+  guest memory instead of being folded.
+- ARM `LDR PC, [...]` (other than `ldr pc, [sp], #4`) and `MOV PC, Rm` (other than
+  `lr`) dispatch to their target instead of being treated as returns (CRO import
+  veneers, tail calls through pointers).
+- `MRC p15, 0, Rd, c13, c0, 3` (TPIDRURO) is decoded and reads `cpu.tpidruro`.
+- In boot mode the block budget (`rt.max_blocks`) stops the run with `Halt::Budget`.
+- New decodes: `LDREX`/`STREX` (+B/H/D), `CLREX`, `LDRD`/`STRD`, long multiplies, NOP-class
+  hints and `PLD`. Other encodings in the multiply and misc spaces that used to alias
+  ordinary data-processing or halfword instructions now decode as `Unknown`.
+
+The atlas is not a perfect function list, so the generator also repairs entry points:
+- **Derived entries.** A direct `BL`/`BLX`/`B` target, or a static-constructor target
+  from the crt0 `.init_array` walk, that lands strictly inside a record becomes an extra
+  entry lifted to the end of that record. The branch kind decides the ISA, because the
+  record's label can be wrong (e.g. ARM→Thumb veneers inside Thumb records).
+- **Fall-through extension.** If a record's last instruction (ignoring literal-pool
+  words) can fall through, the slice is extended to the next unconditional terminator
+  that lies past every forward branch seen (at most 16 KiB). This repairs functions
+  whose tail the atlas split off as a separate, often wrongly labelled, record.
+
+**Runtime.** `GuestMemory` gains a sparse 4 KiB page-table mode (`GuestMemory::new_paged`)
+covering the full 32-bit space; pages can alias one frame, which the RO service needs.
+Stops are raised as `Halt` panic payloads from inside lifted code and caught by the
+runner; `RuntimeCtx::call_stack` is left intact by the unwind and doubles as a backtrace.
+
+**CRO loader (`eonrs_runtime::ro`).** Mirrors the 3DS `ldr:ro` service as reimplemented
+by Citra/Azahar's `CROHelper`: `Initialize` aliases the game's `static.crs` buffer at its
+mapped address and rebases it; `LoadCRO`/`LoadCRO_New` alias the CRO buffer, rebase the
+header and tables, point `.data`/`.bss` at the caller's buffers, reset external
+relocations to `OnUnresolved`, apply static-anonymous symbols to the CRS, internal
+relocations (data-segment targets in the original in-file copy) and the
+`__aeabi_atexit → nnroAeabiAtexit_` exit relocation, then (with auto-link) resolve named,
+indexed and anonymous imports against the CRS + auto-link list and export this module's
+symbols to the already loaded ones, register it in the list and apply `fix_level`.
+Branch-type relocations (10/28/29/42) are skipped as in the reference, but recorded. When
+a module is mapped, its lifted functions are registered at `base + offset` and its slot's
+base is set.
+
+**HLE (`eonrs_runtime::hle`).** Kernel SVCs used during startup (memory, threads, sync
+objects, timers, memory blocks, address arbiters, IPC, tick/info queries) and the
+services `srv:`, `fs:USER` (RomFS archive 3 served from a level-3 image built from the
+extracted `romfs/`, in-memory save data), `apt:*`, `gsp::Gpu` (accepted, no GPU work;
+waits on its interrupt event receive VBlank interrupts), `hid:*`, `cfg:*`, `ptm:*`,
+`ndm:*` and `ldr:ro`. Every call is logged with its name and raw arguments. Unknown
+calls answer success with zeroed outputs and are marked unimplemented; the first one
+is reported. Guest threads are created but not scheduled yet, so an infinite wait
+that only another thread could satisfy stops the run with a description of the wait.
+
+**Runner.** `cargo run -p eonrs-boot [-- --orig <dir> --out <dir> --max-blocks N]` maps
+code.bin (`.text`/`.rodata`/`.data`/`.bss`), the main stack below `0x1000_0000` (size
+from the ExHeader), config memory, the shared page and TLS, registers the code.bin
+functions, starts at the entry point and writes `boot_report.{md,json}`,
+`hle_calls.csv`, `lift_gaps.csv` and `lift_failed_functions.csv` (default
+`target/boot-report`).

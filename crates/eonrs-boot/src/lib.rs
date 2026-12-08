@@ -1,0 +1,434 @@
+//! First boot: map the player's prepared ORAS files into a paged guest address space, start
+//! the lifted code at the entry point under the HLE kernel, and report how far it gets.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use eonrs_loader::{GameImage, LoadOptions};
+use eonrs_runtime::hle::{BootConfig, CallStatus, HleCall, KObj, Os, CONFIG_MEM, SHARED_PAGE, TLS_BASE};
+use eonrs_runtime::{CpuState, GuestMemory, Halt, RuntimeCtx};
+use serde::Serialize;
+
+/// Initial main-thread stack top used by the 3DS kernel for applications.
+pub const STACK_TOP: u32 = 0x1000_0000;
+/// FPSCR the kernel gives new threads (default NaN, flush-to-zero, round towards zero).
+pub const INITIAL_FPSCR: u32 = 0x03C0_0000;
+
+#[derive(Debug, Clone)]
+pub struct BootOptions {
+    pub orig_dir: PathBuf,
+    /// Basic-block budget before the run is stopped as a probable spin loop.
+    pub max_blocks: u32,
+    pub log_limit: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FnRef {
+    pub vaddr: String,
+    pub module: String,
+    pub offset: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CallRec {
+    pub seq: u64,
+    pub kind: String,
+    pub name: String,
+    pub args: Vec<String>,
+    pub status: String,
+    pub result: String,
+    pub caller: FnRef,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GapRec {
+    pub module: String,
+    pub function: String,
+    pub address: String,
+    pub word: String,
+    pub isa: String,
+    pub class: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LiftSummary {
+    pub atlas_records: usize,
+    pub skipped_records: usize,
+    pub attempted: usize,
+    pub derived_entries: usize,
+    pub extended_records: usize,
+    pub lifted: usize,
+    pub failed_functions: usize,
+    pub gap_sites: usize,
+    pub functions_with_gaps: usize,
+    pub gap_classes: BTreeMap<String, usize>,
+    pub failure_reasons: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModuleRec {
+    pub name: String,
+    pub address: String,
+    pub size: String,
+    pub lifted_functions: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BootReport {
+    pub orig_dir: String,
+    pub entry: String,
+    pub stop_kind: String,
+    pub stop_detail: String,
+    pub last_function: FnRef,
+    pub backtrace: Vec<FnRef>,
+    pub guest_calls: u64,
+    pub distinct_functions_entered: usize,
+    pub registered_functions: usize,
+    pub first_unimplemented: Option<CallRec>,
+    pub unimplemented_counts: BTreeMap<String, u64>,
+    pub hle_calls: u64,
+    pub hle_tail: Vec<CallRec>,
+    pub modules_loaded: Vec<ModuleRec>,
+    pub threads_created: Vec<String>,
+    pub ro_unsupported_relocations: usize,
+    pub debug_output: Vec<String>,
+    pub lift: LiftSummary,
+    pub gap_hit: Option<GapRec>,
+    /// Gaps inside functions that were entered during the run (whether or not the gap
+    /// instruction itself executed; gaps halt the run, so at most one is "hit").
+    pub gaps_in_entered_functions: Vec<GapRec>,
+    /// Every logged HLE call (written to `hle_calls.csv`, not to the JSON).
+    #[serde(skip)]
+    pub hle_log: Vec<CallRec>,
+}
+
+struct Mapper {
+    text: (u32, u32),
+    modules: Vec<(String, u32, u32)>,
+}
+
+impl Mapper {
+    fn new(image: &GameImage, os: Option<&Os>) -> Self {
+        let text = (image.code_bin.text.vaddr, image.code_bin.text_end_vaddr());
+        let modules = os
+            .map(|o| o.loaded_modules.iter().map(|m| (m.name.clone(), m.address, m.size)).collect())
+            .unwrap_or_default();
+        Self { text, modules }
+    }
+
+    fn locate(&self, vaddr: u32) -> (String, u32) {
+        if vaddr >= self.text.0 && vaddr < self.text.1 {
+            return ("main".into(), vaddr);
+        }
+        for (name, base, size) in &self.modules {
+            if vaddr >= *base && vaddr < base + size {
+                return (name.clone(), vaddr - base);
+            }
+        }
+        ("?".into(), vaddr)
+    }
+
+    fn fn_ref(&self, vaddr: u32) -> FnRef {
+        let (module, offset) = self.locate(vaddr);
+        FnRef { vaddr: format!("0x{vaddr:08X}"), module, offset: format!("0x{offset:08X}") }
+    }
+}
+
+fn status_str(s: CallStatus) -> &'static str {
+    match s {
+        CallStatus::Handled => "handled",
+        CallStatus::Stubbed => "stubbed",
+        CallStatus::Unimplemented => "unimplemented",
+    }
+}
+
+fn call_rec(c: &HleCall, map: &Mapper) -> CallRec {
+    CallRec {
+        seq: c.seq,
+        kind: c.kind.into(),
+        name: c.name.clone(),
+        args: c.args.iter().map(|a| format!("0x{a:08X}")).collect(),
+        status: status_str(c.status).into(),
+        result: format!("0x{:08X}", c.result),
+        caller: map.fn_ref(c.caller),
+        note: c.note.clone(),
+    }
+}
+
+fn gap_rec(g: &eonrs_game::Gap) -> GapRec {
+    GapRec {
+        module: g.0.into(),
+        function: format!("0x{:08X}", g.1),
+        address: format!("0x{:08X}", g.2),
+        word: format!("0x{:08X}", g.3),
+        isa: if g.4 { "thumb" } else { "arm" }.into(),
+        class: g.5.into(),
+    }
+}
+
+/// Summary of the build-time lift (independent of any run).
+pub fn lift_summary() -> LiftSummary {
+    let mut gap_classes = BTreeMap::new();
+    let mut fns = BTreeSet::new();
+    let mut sites = 0;
+    for g in eonrs_game::gaps() {
+        sites += 1;
+        *gap_classes.entry(g.5.to_string()).or_insert(0) += 1;
+        fns.insert((g.0, g.1));
+    }
+    let mut failure_reasons = BTreeMap::new();
+    let mut failed = 0;
+    for f in eonrs_game::failed() {
+        failed += 1;
+        let reason = if f.3.contains("misaligned") { "size not a multiple of the ISA width" } else { "other" };
+        *failure_reasons.entry(reason.to_string()).or_insert(0) += 1;
+    }
+    LiftSummary {
+        atlas_records: eonrs_game::ATLAS_RECORDS,
+        skipped_records: eonrs_game::SKIPPED.len(),
+        attempted: eonrs_game::ATTEMPTED,
+        derived_entries: eonrs_game::DERIVED,
+        extended_records: eonrs_game::EXTENDED,
+        lifted: eonrs_game::LIFTED,
+        failed_functions: failed,
+        gap_sites: sites,
+        functions_with_gaps: fns.len(),
+        gap_classes,
+        failure_reasons,
+    }
+}
+
+/// Write every lifter gap and failed function as CSV.
+pub fn write_lift_report(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut s = String::from("module,function,address,word,isa,class\n");
+    for g in eonrs_game::gaps() {
+        let r = gap_rec(g);
+        s.push_str(&format!("{},{},{},{},{},{}\n", r.module, r.function, r.address, r.word, r.isa, r.class));
+    }
+    std::fs::write(dir.join("lift_gaps.csv"), s)?;
+    let mut s = String::from("module,function,isa,error\n");
+    for f in eonrs_game::failed() {
+        s.push_str(&format!("{},0x{:08X},{},\"{}\"\n", f.0, f.1, if f.2 { "thumb" } else { "arm" }, f.3.replace('"', "'")));
+    }
+    for f in eonrs_game::SKIPPED {
+        s.push_str(&format!("{},0x{:08X},-,\"skipped: {}\"\n", f.0, f.1, f.2));
+    }
+    std::fs::write(dir.join("lift_failed_functions.csv"), s)
+}
+
+fn read_stack_size(opts: &LoadOptions) -> u32 {
+    opts.exheader
+        .as_ref()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| b.get(0x1C..0x20).map(|s| u32::from_le_bytes(s.try_into().unwrap())))
+        .filter(|&s| s != 0)
+        .unwrap_or(0x4000)
+}
+
+fn setup_memory(image: &GameImage, mem: &mut GuestMemory, stack_size: u32) {
+    let cb = &image.code_bin;
+    for (sec, bytes) in [(&cb.text, cb.text_bytes()), (&cb.rodata, cb.rodata_bytes()), (&cb.data, cb.data_bytes())] {
+        if sec.size > 0 {
+            mem.pages().map_new(sec.vaddr, sec.size);
+            mem.write_bytes(sec.vaddr, bytes);
+        }
+    }
+    if cb.bss.size > 0 {
+        mem.pages().map_new(cb.bss.vaddr, cb.bss.size);
+    }
+    let stack_size = (stack_size + 0xFFF) & !0xFFF;
+    mem.pages().map_new(STACK_TOP - stack_size, stack_size);
+    // Config memory, shared page and TLS for up to 8 threads.
+    mem.pages().map_new(CONFIG_MEM, 0x3000);
+    let kver = 0x0237_0000; // kernel/FIRM 2.55-0 (system 11.x)
+    for (off, v) in [(0x00, kver), (0x10, 2), (0x14, 1), (0x30, 0), (0x40, 0x0400_0000), (0x44, 0x02C0_0000), (0x48, 0x0140_0000), (0x60, kver), (0x64, 0)] {
+        mem.write_u32(CONFIG_MEM + off, v);
+    }
+    // Shared page: running hardware = retail, date/time = 2026-12-08 12:00 (ms since 1900).
+    let ms: u64 = ((126 * 365 + 31 + 341) * 86_400 + 12 * 3600) * 1000;
+    mem.write_u32(SHARED_PAGE + 0x04, 1);
+    mem.write_u32(SHARED_PAGE + 0x20, ms as u32);
+    mem.write_u32(SHARED_PAGE + 0x24, (ms >> 32) as u32);
+    mem.write_u32(SHARED_PAGE + 0x30, 0x0FFC_0000); // tick-to-ms ratio placeholder
+}
+
+/// Run the game from its entry point until it stops.
+pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
+    let load = LoadOptions::from_orig_dir(&opts.orig_dir).map_err(|e| e.to_string())?;
+    let image = GameImage::load(&load).map_err(|e| e.to_string())?;
+    let modules = eonrs_game::modules();
+    if modules.is_empty() {
+        return Err("eonrs-game was built without a dump: no lifted functions (set ORAS_ORIG_DIR and rebuild)".into());
+    }
+
+    let mut mem = GuestMemory::new_paged();
+    setup_memory(&image, &mut mem, read_stack_size(&load));
+    let cfg = BootConfig { romfs_dir: Some(load.romfs_dir.clone()), log_limit: opts.log_limit };
+    let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, modules))), max_blocks: opts.max_blocks, ..Default::default() };
+    rt.module_bases = vec![0; modules.len()];
+    rt.trace_calls = std::env::var("EONRS_TRACE").is_ok_and(|v| v == "1");
+    for &(off, _, f) in modules[0].funcs {
+        rt.dispatch.register(off, f);
+    }
+    let registered = rt.dispatch.len();
+    let entry = image.code_bin.text.vaddr;
+    let mut cpu = CpuState { tpidruro: TLS_BASE, fpscr: INITIAL_FPSCR, ..Default::default() };
+    cpu.r[13] = STACK_TOP;
+    cpu.r[15] = entry;
+
+    // Silence the default hook for expected halts; keep it for genuine host panics.
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info.payload().downcast_ref::<Halt>().is_none() {
+            prev(info);
+        }
+    }));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.call_vaddr(entry, &mut cpu, &mut mem)));
+    let _ = std::panic::take_hook();
+
+    let os = rt.os.take().expect("os");
+    let map = Mapper::new(&image, Some(&os));
+    let (stop_kind, stop_detail, gap_hit) = match result {
+        Ok(()) => ("returned".to_string(), "entry function returned to the host".to_string(), None),
+        Err(p) => match p.downcast_ref::<Halt>() {
+            Some(Halt::Fault { addr, width, write }) => (
+                "memory fault".into(),
+                format!("{} of {width} byte(s) at unmapped 0x{addr:08X} (r0-r3 {:08X?}, sp 0x{:08X}, lr 0x{:08X})", if *write { "write" } else { "read" }, &cpu.r[..4], cpu.r[13], cpu.r[14]),
+                None,
+            ),
+            Some(Halt::UnregisteredTarget { vaddr }) => {
+                let f = map.fn_ref(*vaddr);
+                let failed = eonrs_game::failed().find(|x| x.0 == f.module && format!("0x{:08X}", x.1) == f.offset);
+                let why = match failed {
+                    Some(x) => format!("; the atlas has a function there but it was not lifted: {}", x.3),
+                    None => "; no atlas function starts there".into(),
+                };
+                ("unregistered call target".into(), format!("call/jump to {}:{} ({}){why}", f.module, f.offset, f.vaddr), None)
+            }
+            Some(Halt::LiftGap { module, addr, word }) => {
+                let g = eonrs_game::gaps().find(|g| g.0 == *module && g.2 == *addr);
+                ("lifter gap".into(), format!("untranslated instruction 0x{word:08X} at {module}:0x{addr:08X}"), g.map(gap_rec))
+            }
+            Some(Halt::OobSwitch { module, dispatch, index }) => ("switch out of range".into(), format!("{module} @0x{dispatch:08X} index {index}"), None),
+            Some(Halt::Kernel(s)) => ("kernel stop".into(), s.clone(), None),
+            Some(Halt::Budget { pc }) => ("block budget exhausted".into(), format!("{} blocks executed; next block 0x{pc:08X} (probable spin loop)", opts.max_blocks), None),
+            None => {
+                let msg = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                ("host panic".into(), msg, None)
+            }
+        },
+    };
+
+    // Gaps in functions that ran.
+    let entered: BTreeSet<(String, u32)> = rt.entered.iter().map(|&v| map.locate(v)).collect();
+    let gaps_in_entered: Vec<GapRec> = eonrs_game::gaps().filter(|g| entered.contains(&(g.0.to_string(), g.1))).map(gap_rec).collect();
+
+    let threads_created = os
+        .handles
+        .values()
+        .filter_map(|o| match o {
+            KObj::Thread { id, entry, arg, stack_top, priority } => {
+                let f = map.fn_ref(*entry);
+                Some(format!("thread {id}: entry {}:{} arg 0x{arg:08X} stack 0x{stack_top:08X} prio 0x{priority:X}", f.module, f.offset))
+            }
+            _ => None,
+        })
+        .collect();
+    let backtrace = rt.call_stack.iter().rev().take(24).map(|&v| map.fn_ref(v)).collect();
+    let hle_tail = os.log.iter().rev().take(40).rev().map(|c| call_rec(c, &map)).collect();
+    Ok(BootReport {
+        orig_dir: opts.orig_dir.display().to_string(),
+        entry: format!("0x{entry:08X}"),
+        stop_kind,
+        stop_detail,
+        last_function: map.fn_ref(rt.last_entered),
+        backtrace,
+        guest_calls: rt.calls,
+        distinct_functions_entered: rt.entered.len(),
+        registered_functions: registered,
+        first_unimplemented: os.first_unimplemented.as_ref().map(|c| call_rec(c, &map)),
+        unimplemented_counts: os.unimplemented_counts.clone(),
+        hle_calls: os.seq,
+        hle_tail,
+        modules_loaded: os
+            .loaded_modules
+            .iter()
+            .map(|m| ModuleRec { name: m.name.clone(), address: format!("0x{:08X}", m.address), size: format!("0x{:X}", m.size), lifted_functions: m.functions })
+            .collect(),
+        threads_created,
+        ro_unsupported_relocations: os.ro_diag.unsupported_relocations.len(),
+        debug_output: os.debug_output.clone(),
+        lift: lift_summary(),
+        gap_hit,
+        gaps_in_entered_functions: gaps_in_entered,
+        hle_log: os.log.iter().map(|c| call_rec(c, &map)).collect(),
+    })
+}
+
+/// Full HLE call log as CSV (for the report directory).
+pub fn hle_log_csv(report: &BootReport) -> String {
+    let mut s = String::from("seq,kind,name,status,result,caller,args,note\n");
+    for c in &report.hle_log {
+        s.push_str(&format!("{},{},{},{},{},{}:{},{},\"{}\"\n", c.seq, c.kind, c.name, c.status, c.result, c.caller.module, c.caller.offset, c.args.join(" "), c.note.replace('"', "'")));
+    }
+    s
+}
+
+/// Human-readable summary.
+pub fn markdown(r: &BootReport) -> String {
+    let mut s = String::new();
+    s.push_str("# eonRS first boot report\n\n");
+    s.push_str(&format!("- Dump: `{}`\n- Entry: {}\n- Stop: **{}**: {}\n", r.orig_dir, r.entry, r.stop_kind, r.stop_detail));
+    s.push_str(&format!(
+        "- Last function entered: {}:{} ({})\n- Guest calls dispatched: {} ({} distinct functions; {} code.bin functions registered at start)\n",
+        r.last_function.module, r.last_function.offset, r.last_function.vaddr, r.guest_calls, r.distinct_functions_entered, r.registered_functions
+    ));
+    match &r.first_unimplemented {
+        Some(c) => s.push_str(&format!("- First unimplemented SVC/service call: `{}` (#{}, args {}) from {}:{}\n", c.name, c.seq, c.args.join(" "), c.caller.module, c.caller.offset)),
+        None => s.push_str("- First unimplemented SVC/service call: none reached\n"),
+    }
+    if let Some(g) = &r.gap_hit {
+        s.push_str(&format!("- Lifter gap hit: {}:{} word {} ({}, {}) in function {}\n", g.module, g.address, g.word, g.isa, g.class, g.function));
+    }
+    s.push_str(&format!("- HLE calls: {}; modules mapped by ldr:ro: {}; guest threads created (not scheduled): {}\n\n", r.hle_calls, r.modules_loaded.len(), r.threads_created.len()));
+    s.push_str("## Backtrace (innermost first)\n\n");
+    for f in &r.backtrace {
+        s.push_str(&format!("- {}:{} ({})\n", f.module, f.offset, f.vaddr));
+    }
+    s.push_str("\n## Lift\n\n");
+    let l = &r.lift;
+    s.push_str(&format!(
+        "- Atlas records: {} ({} skipped before lifting); {} extra entry points derived from direct branches; {} records extended past a fall-through end; attempted {}, lifted {}, failed {}\n- Untranslated instruction sites: {} in {} functions\n",
+        l.atlas_records, l.skipped_records, l.derived_entries, l.extended_records, l.attempted, l.lifted, l.failed_functions, l.gap_sites, l.functions_with_gaps
+    ));
+    for (k, v) in &l.gap_classes {
+        s.push_str(&format!("  - {k}: {v}\n"));
+    }
+    s.push_str(&format!("- Gaps inside functions entered this run: {}\n", r.gaps_in_entered_functions.len()));
+    for g in r.gaps_in_entered_functions.iter().take(30) {
+        s.push_str(&format!("  - {}:{} {} ({})\n", g.module, g.address, g.word, g.class));
+    }
+    s.push_str("\n## Unimplemented calls\n\n");
+    for (k, v) in &r.unimplemented_counts {
+        s.push_str(&format!("- {k}: {v}\n"));
+    }
+    s.push_str("\n## Last HLE calls\n\n");
+    for c in &r.hle_tail {
+        s.push_str(&format!("- #{} {} [{}] -> {} {}\n", c.seq, c.name, c.status, c.result, c.note));
+    }
+    if !r.modules_loaded.is_empty() {
+        s.push_str("\n## Modules mapped\n\n");
+        for m in &r.modules_loaded {
+            s.push_str(&format!("- {} at {} (+{}), {} lifted functions registered\n", m.name, m.address, m.size, m.lifted_functions));
+        }
+    }
+    if !r.threads_created.is_empty() {
+        s.push_str("\n## Threads created\n\n");
+        for t in &r.threads_created {
+            s.push_str(&format!("- {t}\n"));
+        }
+    }
+    s
+}

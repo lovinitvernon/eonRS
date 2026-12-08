@@ -32,7 +32,7 @@ fn compiled_thumb_matches_independent_reference() {
             let mut mem = GuestMemory {
                 base_vaddr: 0x8000,
                 data: vec![0xa5; 4096],
-                wrap_addresses: false,
+                wrap_addresses: false, paged: None,
             };
             let mut expected = cpu.clone();
             let mut expected_mem = mem.clone();
@@ -89,7 +89,7 @@ fn arm_to_thumb_interworking_executes_lifted_callee() {
         let mut mem = GuestMemory {
             base_vaddr: 0x8000,
             data: vec![0; 4096],
-            wrap_addresses: false,
+            wrap_addresses: false, paged: None,
         };
         let mut expected = cpu.clone();
         let mut expected_mem = mem.clone();
@@ -117,7 +117,7 @@ fn switch8_matches_raw_arm_helper_including_default_and_flags() {
         let mut mem = GuestMemory {
             base_vaddr: 0x8000,
             data: vec![0; 4096],
-            wrap_addresses: false,
+            wrap_addresses: false, paged: None,
         };
         let mut expected = cpu.clone();
         let mut expected_mem = mem.clone();
@@ -145,7 +145,7 @@ fn switch8_matches_raw_arm_helper_including_default_and_flags() {
         let mut intrinsic_mem = GuestMemory {
             base_vaddr: 0x8000,
             data: vec![0; 4096],
-            wrap_addresses: false,
+            wrap_addresses: false, paged: None,
         };
         eonrs_diff::arm_ref::run_arm_ref_with_switch8(
             0x1000,

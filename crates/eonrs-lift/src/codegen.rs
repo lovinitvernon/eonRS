@@ -28,6 +28,53 @@ pub struct LiftedFunction {
     pub entry_addr: u32,
     pub rust_source: String,
     pub insn_count: usize,
+    /// Instructions the lifter could not translate (`(address, word)`); only non-empty in
+    /// lenient (`boot`) mode, where each becomes a `rt.lift_gap(..)` trap.
+    pub gaps: Vec<(u32, u32)>,
+}
+
+/// Options for [`lift_with_options`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LiftOptions<'a> {
+    pub thumb: bool,
+    pub switch8_helpers: &'a [u32],
+    /// Lift as position-independent CRO code: `entry_addr` is a module offset and every
+    /// materialised address is `rt.module_base(slot) + offset`. Literal-pool words are read
+    /// from (relocated) guest memory instead of being folded.
+    pub base_slot: Option<u32>,
+    /// Boot mode: unknown instructions become `rt.lift_gap` traps instead of errors, and
+    /// ARM `LDR PC`/`MOV PC` jumps that are not returns dispatch to their target.
+    pub boot: bool,
+}
+
+/// Per-function emission context.
+struct Cx {
+    reloc: bool,
+    boot: bool,
+}
+
+impl Cx {
+    /// Expression for a (module-relative) code/data address.
+    fn abs(&self, addr: u32) -> String {
+        if self.reloc {
+            format!("base.wrapping_add(0x{addr:08X})")
+        } else {
+            format!("0x{addr:08X}u32")
+        }
+    }
+    /// Convert a runtime absolute address expression to the function's `pc` space.
+    fn rel(&self, expr: &str) -> String {
+        if self.reloc {
+            format!("({expr}).wrapping_sub(base)")
+        } else {
+            expr.to_string()
+        }
+    }
+}
+
+/// Lift with explicit options (ISA, CRO relocation, boot-mode gap handling).
+pub fn lift_with_options(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunction> {
+    lift_impl(input, opts)
 }
 
 /// Lift one ARM-mode function into a compilable Rust function taking
@@ -47,6 +94,13 @@ pub fn lift_thumb_function_with_switch8(input: &LiftInput<'_>, helpers: &[u32]) 
 }
 
 fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) -> Result<LiftedFunction> {
+    lift_impl(input, &LiftOptions { thumb, switch8_helpers, base_slot: None, boot: false })
+}
+
+fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunction> {
+    let thumb = opts.thumb;
+    let switch8_helpers = opts.switch8_helpers;
+    let cx = Cx { reloc: opts.base_slot.is_some(), boot: opts.boot };
     let stride = if thumb { 2 } else { 4 };
     if input.bytes.is_empty() || (input.bytes.len() % stride as usize) != 0 {
         return Err(LiftError::InvalidSlice {
@@ -241,6 +295,14 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) ->
         input.symbol
     )
     .unwrap();
+    if let Some(slot) = opts.base_slot {
+        writeln!(out, "    let base: u32 = rt.module_base({slot});").unwrap();
+    }
+    let gaps: Vec<(u32, u32)> = if opts.boot {
+        decoded.iter().filter_map(|(&a, &(w, i))| matches!(i, ArmInsn::Unknown(_)).then_some((a, w))).collect()
+    } else {
+        Vec::new()
+    };
 
     if needs_loop {
         // Group instructions into basic blocks starting at `entry` and every `internal_target`.
@@ -265,7 +327,11 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) ->
         writeln!(out, "    let mut pc: u32 = 0x{entry:08X};").unwrap();
         writeln!(out, "    loop {{").unwrap();
         writeln!(out, "        if rt.max_blocks != 0 {{").unwrap();
-        writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.timed_out = true; cpu.r[15] = pc; return; }}").unwrap();
+        if cx.boot {
+            writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.budget_exhausted({}); }}", if cx.reloc { "base.wrapping_add(pc)" } else { "pc" }).unwrap();
+        } else {
+            writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.timed_out = true; cpu.r[15] = pc; return; }}").unwrap();
+        }
         writeln!(out, "            rt.blocks_executed += 1;").unwrap();
         writeln!(out, "        }}").unwrap();
         writeln!(out, "        match pc {{").unwrap();
@@ -280,13 +346,13 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) ->
                 if let Some(&(w, insn)) = decoded.get(&cur) {
                     if let Some(targets) = switches.get(&cur) {
                         let count = targets.len() - 1;
-                        writeln!(out, "                cpu.r[14] = 0x{:X};", (cur + 4) | 1).unwrap();
+                        writeln!(out, "                cpu.r[14] = {} | 1;", cx.abs(cur + 4)).unwrap();
                         writeln!(out, "                let index = cpu.r[3];").unwrap();
                         writeln!(out, "                let _ = cpu.sub_flags(index, {count}, true);").unwrap();
                         writeln!(out, "                let targets: &[u32] = &{:?};", targets).unwrap();
                         writeln!(out, "                let target = targets[(index as usize).min({count})];").unwrap();
                         writeln!(out, "                cpu.r[3] = (target - 0x{:X}) / 2;", cur + 4).unwrap();
-                        writeln!(out, "                cpu.r[12] = target | 1; cpu.thumb = true; pc = target; continue;").unwrap();
+                        writeln!(out, "                cpu.r[12] = {} | 1; cpu.thumb = true; pc = target; continue;", if cx.reloc { "base.wrapping_add(target)" } else { "target" }).unwrap();
                         terminated = true;
                     } else if let Some(jt) = jt_by_dispatch.get(&cur) {
                         emit_jump_table(&mut out, "                ", jt, w);
@@ -301,7 +367,7 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) ->
                             entry,
                             end,
                             &lit_pool_values,
-                            true, thumb, widths[&cur],
+                            true, thumb, widths[&cur], &cx,
                         )?;
                     }
                     if terminated {
@@ -340,7 +406,7 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) ->
                 entry,
                 end,
                 &lit_pool_values,
-                false, thumb, widths[&addr],
+                false, thumb, widths[&addr], &cx,
             )?;
             if terminated {
                 break;
@@ -356,6 +422,7 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) ->
         entry_addr: entry,
         rust_source: out,
         insn_count: decoded.len(),
+        gaps,
     })
 }
 
@@ -400,13 +467,14 @@ fn emit_insn(
     in_loop: bool,
     thumb: bool,
     width: u32,
+    cx: &Cx,
 ) -> Result<bool> {
     let pc_val = pc_addr.wrapping_add(if thumb { 4 } else { 8 });
     let return_addr = pc_addr.wrapping_add(width) | u32::from(thumb);
 
     let reg_read = |r: u8| -> String {
         if r == 15 {
-            format!("0x{pc_val:08X}u32")
+            cx.abs(pc_val)
         } else {
             format!("cpu.r[{r}]")
         }
@@ -431,10 +499,10 @@ fn emit_insn(
             let ind = wrap_cond(out, cond);
             if link {
                 writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
-                writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", return_addr).unwrap();
+                writeln!(out, "{ind}cpu.r[14] = {};", cx.abs(return_addr)).unwrap();
                 writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
                 if thumb && in_loop {
-                    writeln!(out, "{ind}if cpu.thumb && (tgt & !1) >= 0x{fn_start:X} && (tgt & !1) < 0x{fn_end:X} {{ pc = tgt & !1; continue; }}").unwrap();
+                    { let r = cx.rel("tgt & !1"); writeln!(out, "{ind}if cpu.thumb && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap(); }
                 }
                 writeln!(out, "{ind}rt.call_vaddr(tgt & if cpu.thumb {{ !1 }} else {{ !3 }}, cpu, mem);").unwrap();
                 writeln!(out, "{ind}cpu.thumb = {thumb};").unwrap();
@@ -445,7 +513,7 @@ fn emit_insn(
                 writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
                 writeln!(out, "{ind}let tgt = tgt & if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
                 if in_loop {
-                    writeln!(out, "{ind}if cpu.thumb == {thumb} && tgt >= 0x{fn_start:X} && tgt < 0x{fn_end:X} {{ pc = tgt; continue; }}").unwrap();
+                    { let r = cx.rel("tgt"); writeln!(out, "{ind}if cpu.thumb == {thumb} && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap(); }
                 }
                 writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
                 if rm != 14 { writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap(); }
@@ -458,13 +526,13 @@ fn emit_insn(
         ArmInsn::Branch { cond, link, target } => {
             let ind = wrap_cond(out, cond);
             if link {
-                writeln!(out, "{ind}cpu.r[14] = 0x{:08X};", return_addr).unwrap();
+                writeln!(out, "{ind}cpu.r[14] = {};", cx.abs(return_addr)).unwrap();
                 if thumb && target >= fn_start && target < fn_end {
                     writeln!(out, "{ind}pc = 0x{target:08X}; continue;").unwrap();
                     close_cond(out, cond);
                     return Ok(cond == 0xE);
                 } else {
-                    writeln!(out, "{ind}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
+                    writeln!(out, "{ind}rt.call_vaddr({}, cpu, mem);", cx.abs(target)).unwrap();
                     writeln!(out, "{ind}cpu.thumb = {thumb};").unwrap();
                 }
                 close_cond(out, cond);
@@ -474,7 +542,7 @@ fn emit_insn(
                 close_cond(out, cond);
                 Ok(cond == 0xE)
             } else {
-                writeln!(out, "{ind}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
+                writeln!(out, "{ind}rt.call_vaddr({}, cpu, mem);", cx.abs(target)).unwrap();
                 writeln!(out, "{ind}return;").unwrap();
                 close_cond(out, cond);
                 Ok(cond == 0xE)
@@ -611,10 +679,11 @@ fn emit_insn(
 
             if writes_rd {
                 if rd == 15 {
-                    if thumb {
-                        writeln!(out, "{ind}let tgt = res & !1;").unwrap();
+                    if thumb || cx.boot {
+                        writeln!(out, "{ind}let tgt = res & !{};", if thumb { 1 } else { 3 }).unwrap();
                         writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
-                        if in_loop { writeln!(out, "{ind}if tgt >= 0x{fn_start:X} && tgt < 0x{fn_end:X} {{ pc = tgt; continue; }}").unwrap(); }
+                        let r = cx.rel("tgt");
+                        if in_loop { writeln!(out, "{ind}if {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap(); }
                         if !matches!(rhs, ShiftedOperand::RegImm { rm: 14, .. }) { writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap(); }
                     }
                     writeln!(out, "{ind}return;").unwrap();
@@ -684,7 +753,11 @@ fn emit_insn(
                         pc_val.saturating_sub(off)
                     };
                     if let Some(&const_val) = lit_pool.get(&lit_addr) {
-                        writeln!(out, "{ind}cpu.r[{rd}] = 0x{const_val:08X}; // literal pool @ 0x{lit_addr:08X}").unwrap();
+                        if cx.reloc {
+                            writeln!(out, "{ind}cpu.r[{rd}] = mem.read_u32(base.wrapping_add(0x{lit_addr:08X})); // literal pool (file value 0x{const_val:08X})").unwrap();
+                        } else {
+                            writeln!(out, "{ind}cpu.r[{rd}] = 0x{const_val:08X}; // literal pool @ 0x{lit_addr:08X}").unwrap();
+                        }
                         close_cond(out, cond);
                         return Ok(false);
                     }
@@ -708,7 +781,7 @@ fn emit_insn(
                 }
             };
 
-            let base_expr = if thumb && rn == 15 { format!("0x{pc_val:08X}u32") } else { reg_read(rn) };
+            let base_expr = if thumb && rn == 15 { cx.abs(pc_val) } else { reg_read(rn) };
             let op_fn = if add { "wrapping_add" } else { "wrapping_sub" };
             writeln!(out, "{ind}let base = {base_expr};").unwrap();
             writeln!(out, "{ind}let indexed = base.{op_fn}({off_expr});").unwrap();
@@ -724,13 +797,23 @@ fn emit_insn(
                     writeln!(out, "{ind}cpu.r[{rn}] = indexed;").unwrap();
                 }
                 if rd == 15 {
+                    if cx.boot {
+                        // `ldr pc, [sp], #4` is a return; anything else (CRO import veneers,
+                        // `ldr pc, [pc, #-4]`, function-pointer tail calls) is a jump.
+                        writeln!(out, "{ind}cpu.thumb = (val & 1) != 0;").unwrap();
+                        writeln!(out, "{ind}let tgt = val & if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
+                        writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
+                        if rn != 13 {
+                            writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap();
+                        }
+                    }
                     writeln!(out, "{ind}return;").unwrap();
                 } else {
                     writeln!(out, "{ind}cpu.r[{rd}] = val;").unwrap();
                 }
             } else {
                 let val_expr = if rd == 15 {
-                    format!("0x{:08X}u32", pc_addr.saturating_add(12))
+                    cx.abs(pc_addr.saturating_add(12))
                 } else {
                     format!("cpu.r[{rd}]")
                 };
@@ -836,7 +919,7 @@ fn emit_insn(
             }
             if loads_pc {
                 writeln!(out, "{ind}cpu.r[15] &= if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
-                if thumb && in_loop { writeln!(out, "{ind}if cpu.thumb && cpu.r[15] >= 0x{fn_start:X} && cpu.r[15] < 0x{fn_end:X} {{ pc = cpu.r[15]; continue; }}").unwrap(); }
+                if thumb && in_loop { let r = cx.rel("cpu.r[15]"); writeln!(out, "{ind}if cpu.thumb && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap(); }
                 writeln!(out, "{ind}return;").unwrap();
             }
             close_cond(out, cond);
@@ -892,18 +975,113 @@ fn emit_insn(
         }
 
         ArmInsn::BlxImm { target } => {
-            writeln!(out, "{indent}cpu.r[14] = 0x{:08X};", return_addr).unwrap();
+            writeln!(out, "{indent}cpu.r[14] = {};", cx.abs(return_addr)).unwrap();
             writeln!(out, "{indent}cpu.thumb = {};", !thumb).unwrap();
-            writeln!(out, "{indent}rt.call_vaddr(0x{target:08X}, cpu, mem);").unwrap();
+            writeln!(out, "{indent}rt.call_vaddr({}, cpu, mem);", cx.abs(target)).unwrap();
             writeln!(out, "{indent}cpu.thumb = {thumb};").unwrap();
             Ok(false)
         }
 
         ArmInsn::Vfp { cond, op } => {
             let ind = wrap_cond(out, cond);
-            emit_vfp(out, &ind, pc_addr, op, lit_pool);
+            emit_vfp(out, &ind, pc_addr, op, lit_pool, cx);
             close_cond(out, cond);
             Ok(false)
+        }
+
+        ArmInsn::LongMul { cond, signed, accumulate, s, rd_hi, rd_lo, rs, rm } => {
+            let ind = wrap_cond(out, cond);
+            if signed {
+                writeln!(out, "{ind}let mut res = ((({}) as i32 as i64).wrapping_mul(({}) as i32 as i64)) as u64;", reg_read(rm), reg_read(rs)).unwrap();
+            } else {
+                writeln!(out, "{ind}let mut res = (({}) as u64).wrapping_mul(({}) as u64);", reg_read(rm), reg_read(rs)).unwrap();
+            }
+            if accumulate {
+                writeln!(out, "{ind}res = res.wrapping_add(((cpu.r[{rd_hi}] as u64) << 32) | cpu.r[{rd_lo}] as u64);").unwrap();
+            }
+            writeln!(out, "{ind}cpu.r[{rd_lo}] = res as u32;").unwrap();
+            writeln!(out, "{ind}cpu.r[{rd_hi}] = (res >> 32) as u32;").unwrap();
+            if s {
+                writeln!(out, "{ind}cpu.n = (res >> 63) != 0; cpu.z = res == 0;").unwrap();
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::LoadExclusive { cond, size, rt, rn } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(out, "{ind}let ea = cpu.r[{rn}];").unwrap();
+            writeln!(out, "{ind}cpu.exclusive_addr = Some(ea);").unwrap();
+            match size {
+                1 => writeln!(out, "{ind}cpu.r[{rt}] = mem.read_u8(ea) as u32;").unwrap(),
+                2 => writeln!(out, "{ind}cpu.r[{rt}] = mem.read_u16(ea) as u32;").unwrap(),
+                4 => writeln!(out, "{ind}cpu.r[{rt}] = mem.read_u32(ea);").unwrap(),
+                _ => writeln!(out, "{ind}cpu.r[{rt}] = mem.read_u32(ea); cpu.r[{}] = mem.read_u32(ea.wrapping_add(4));", rt + 1).unwrap(),
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::StoreExclusive { cond, size, rd, rt, rn } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(out, "{ind}let ea = cpu.r[{rn}];").unwrap();
+            writeln!(out, "{ind}if cpu.exclusive_addr == Some(ea) {{").unwrap();
+            match size {
+                1 => writeln!(out, "{ind}    mem.write_u8(ea, cpu.r[{rt}] as u8);").unwrap(),
+                2 => writeln!(out, "{ind}    mem.write_u16(ea, cpu.r[{rt}] as u16);").unwrap(),
+                4 => writeln!(out, "{ind}    mem.write_u32(ea, cpu.r[{rt}]);").unwrap(),
+                _ => writeln!(out, "{ind}    mem.write_u32(ea, cpu.r[{rt}]); mem.write_u32(ea.wrapping_add(4), cpu.r[{}]);", rt + 1).unwrap(),
+            }
+            writeln!(out, "{ind}    cpu.r[{rd}] = 0;").unwrap();
+            writeln!(out, "{ind}}} else {{ cpu.r[{rd}] = 1; }}").unwrap();
+            writeln!(out, "{ind}cpu.exclusive_addr = None;").unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::DoubleTransfer { cond, load, pre_index, add, writeback, rn, rt, offset } => {
+            let ind = wrap_cond(out, cond);
+            let off_expr = match offset {
+                HalfOffset::Imm(imm) => format!("0x{imm:X}u32"),
+                HalfOffset::Reg(rm) => reg_read(rm),
+            };
+            let op_fn = if add { "wrapping_add" } else { "wrapping_sub" };
+            writeln!(out, "{ind}let base = {};", reg_read(rn)).unwrap();
+            writeln!(out, "{ind}let indexed = base.{op_fn}({off_expr});").unwrap();
+            let ea = if pre_index { "indexed" } else { "base" };
+            if load {
+                writeln!(out, "{ind}let lo = mem.read_u32({ea}); let hi = mem.read_u32({ea}.wrapping_add(4));").unwrap();
+                if (!pre_index || writeback) && rn != 15 {
+                    writeln!(out, "{ind}cpu.r[{rn}] = indexed;").unwrap();
+                }
+                writeln!(out, "{ind}cpu.r[{rt}] = lo; cpu.r[{}] = hi;", rt + 1).unwrap();
+            } else {
+                writeln!(out, "{ind}mem.write_u32({ea}, {}); mem.write_u32({ea}.wrapping_add(4), {});", reg_read(rt), reg_read(rt + 1)).unwrap();
+                if (!pre_index || writeback) && rn != 15 {
+                    writeln!(out, "{ind}cpu.r[{rn}] = indexed;").unwrap();
+                }
+            }
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::ClearExclusive => {
+            writeln!(out, "{indent}cpu.exclusive_addr = None;").unwrap();
+            Ok(false)
+        }
+
+        ArmInsn::Hint { .. } => Ok(false),
+
+        ArmInsn::ReadTls { cond, rd } => {
+            let ind = wrap_cond(out, cond);
+            writeln!(out, "{ind}cpu.r[{rd}] = cpu.tpidruro;").unwrap();
+            close_cond(out, cond);
+            Ok(false)
+        }
+
+        ArmInsn::Unknown(w) if cx.boot => {
+            writeln!(out, "{indent}rt.lift_gap({module:?}, 0x{pc_addr:08X}, 0x{w:08X});").unwrap();
+            Ok(true)
         }
 
         ArmInsn::Unknown(w) => Err(LiftError::UnsupportedInstruction {
@@ -932,11 +1110,11 @@ fn vreg_set(double: bool, i: u8, val: &str) -> String {
 }
 
 /// Emit one VFPv2 instruction (scalar only; FPSCR.LEN/STRIDE are assumed zero).
-fn emit_vfp(out: &mut String, ind: &str, pc_addr: u32, op: VfpInsn, lit_pool: &BTreeMap<u32, u32>) {
+fn emit_vfp(out: &mut String, ind: &str, pc_addr: u32, op: VfpInsn, lit_pool: &BTreeMap<u32, u32>, cx: &Cx) {
     const V: &str = "eonrs_runtime::vfp";
     let base_expr = |rn: u8| -> String {
         if rn == 15 {
-            format!("0x{:08X}u32", pc_addr.wrapping_add(8) & !3)
+            cx.abs(pc_addr.wrapping_add(8) & !3)
         } else {
             format!("cpu.r[{rn}]")
         }

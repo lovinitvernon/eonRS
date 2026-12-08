@@ -1,0 +1,31 @@
+[package]
+name = "eonrs-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Statically lifted Pokémon ORAS code.bin + CROs (generated at build time from the player's own dump), gathered into runtime dispatch tables."
+publish = false
+
+[dependencies]
+eonrs-runtime = { path = "../eonrs-runtime" }
+eonrs-game-s00 = { path = "shards/s00" }
+eonrs-game-s01 = { path = "shards/s01" }
+eonrs-game-s02 = { path = "shards/s02" }
+eonrs-game-s03 = { path = "shards/s03" }
+eonrs-game-s04 = { path = "shards/s04" }
+eonrs-game-s05 = { path = "shards/s05" }
+eonrs-game-s06 = { path = "shards/s06" }
+eonrs-game-s07 = { path = "shards/s07" }
+eonrs-game-s08 = { path = "shards/s08" }
+eonrs-game-s09 = { path = "shards/s09" }
+eonrs-game-s10 = { path = "shards/s10" }
+eonrs-game-s11 = { path = "shards/s11" }
+eonrs-game-s12 = { path = "shards/s12" }
+eonrs-game-s13 = { path = "shards/s13" }
+eonrs-game-s14 = { path = "shards/s14" }
+eonrs-game-s15 = { path = "shards/s15" }
+
+[build-dependencies]
+eonrs-atlas = { path = "../eonrs-atlas" }
+eonrs-lift = { path = "../eonrs-lift" }
+eonrs-loader = { path = "../eonrs-loader" }

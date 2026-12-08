@@ -1,0 +1,710 @@
+//! High-level emulation of the 3DS kernel (SVCs) and the system services a title talks to
+//! during startup. Only what first boot needs: every call is logged with its name and raw
+//! arguments, and anything not implemented is marked so the boot report can name the first
+//! one. Unimplemented calls return success with zeroed outputs, which is what most callers
+//! tolerate; blocking waits that nothing could ever satisfy stop the run instead.
+//!
+//! Guest threads created with `svcCreateThread` are recorded but not scheduled yet.
+
+pub mod romfs;
+mod services;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use crate::ro::{CroHelper, RoDiagnostics};
+use crate::{CpuState, GuestMemory, Halt, ModuleFns, RuntimeCtx};
+
+pub use services::Session;
+
+/// Result code returned for a wait that timed out.
+pub const RESULT_TIMEOUT: u32 = 0x0940_1BFE;
+pub const RESULT_NOT_FOUND: u32 = 0xC880_4478;
+pub const RESULT_INVALID_HANDLE: u32 = 0xD8E0_07F7;
+
+pub const TLS_BASE: u32 = 0x1FF8_2000;
+pub const CONFIG_MEM: u32 = 0x1FF8_0000;
+pub const SHARED_PAGE: u32 = 0x1FF8_1000;
+pub const HEAP_BASE: u32 = 0x0800_0000;
+pub const LINEAR_BASE: u32 = 0x3000_0000;
+/// Backing store for kernel-allocated shared memory blocks (never visible to the guest
+/// except through `svcMapMemoryBlock` aliases).
+const KERNEL_BACKING: u32 = 0xE000_0000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallStatus {
+    /// Implemented (possibly minimally).
+    Handled,
+    /// Known call deliberately answered without doing the work (e.g. GPU commands).
+    Stubbed,
+    /// Not implemented; answered with success and zeroed outputs.
+    Unimplemented,
+}
+
+#[derive(Debug, Clone)]
+pub struct HleCall {
+    pub seq: u64,
+    pub kind: &'static str,
+    pub name: String,
+    pub args: Vec<u32>,
+    pub status: CallStatus,
+    pub result: u32,
+    /// Most recently entered guest function when the call was made.
+    pub caller: u32,
+    pub note: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum KObj {
+    Session(Session),
+    Event { signaled: bool, oneshot: bool, name: String },
+    Mutex { locked: bool },
+    Semaphore { count: i32, max: i32 },
+    Timer { signaled: bool, armed: bool, oneshot: bool },
+    MemBlock { backing: u32, size: u32 },
+    Thread { id: u32, entry: u32, arg: u32, stack_top: u32, priority: u32 },
+    AddressArbiter,
+    Process,
+    ResourceLimit,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedModule {
+    pub name: String,
+    pub address: u32,
+    pub size: u32,
+    pub slot: Option<usize>,
+    pub functions: usize,
+}
+
+/// Configuration for a boot run.
+#[derive(Debug, Clone, Default)]
+pub struct BootConfig {
+    /// Extracted `romfs/` directory served as archive 3.
+    pub romfs_dir: Option<PathBuf>,
+    /// Maximum HLE calls kept in the detailed log (counts are always kept).
+    pub log_limit: usize,
+}
+
+/// The HLE operating system state for one process.
+pub struct Os {
+    pub handles: BTreeMap<u32, KObj>,
+    next_handle: u32,
+    pub log: Vec<HleCall>,
+    pub log_limit: usize,
+    pub seq: u64,
+    pub first_unimplemented: Option<HleCall>,
+    pub unimplemented_counts: BTreeMap<String, u64>,
+    pub heap_end: u32,
+    pub linear_next: u32,
+    kernel_next: u32,
+    pub romfs: Vec<u8>,
+    pub romfs_files: usize,
+    pub save: BTreeMap<String, Vec<u8>>,
+    pub save_formatted: bool,
+    pub crs: Option<CroHelper>,
+    pub ro_diag: RoDiagnostics,
+    pub loaded_modules: Vec<LoadedModule>,
+    pub modules: &'static [ModuleFns],
+    pub tick: u64,
+    pub gsp: Option<(u32, u32)>, // (interrupt event handle, shared memory backing)
+    pub debug_output: Vec<String>,
+    next_thread_id: u32,
+}
+
+impl Os {
+    pub fn new(cfg: &BootConfig, modules: &'static [ModuleFns]) -> Self {
+        let (romfs, romfs_files) = match &cfg.romfs_dir {
+            Some(dir) => {
+                let img = romfs::build_level3(dir).unwrap_or_default();
+                let count = std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0);
+                (img, count)
+            }
+            None => (Vec::new(), 0),
+        };
+        Self {
+            handles: BTreeMap::new(),
+            next_handle: 0x0001_0000,
+            log: Vec::new(),
+            log_limit: if cfg.log_limit == 0 { 100_000 } else { cfg.log_limit },
+            seq: 0,
+            first_unimplemented: None,
+            unimplemented_counts: BTreeMap::new(),
+            heap_end: HEAP_BASE,
+            linear_next: LINEAR_BASE,
+            kernel_next: KERNEL_BACKING,
+            romfs,
+            romfs_files,
+            save: BTreeMap::new(),
+            save_formatted: false,
+            crs: None,
+            ro_diag: RoDiagnostics::default(),
+            loaded_modules: Vec::new(),
+            modules,
+            tick: 0,
+            gsp: None,
+            debug_output: Vec::new(),
+            next_thread_id: 2,
+        }
+    }
+
+    pub fn new_handle(&mut self, obj: KObj) -> u32 {
+        let h = self.next_handle;
+        self.next_handle += 1;
+        self.handles.insert(h, obj);
+        h
+    }
+
+    /// Allocate kernel-owned backing pages (for shared memory a service hands out).
+    pub fn alloc_backing(&mut self, mem: &mut GuestMemory, size: u32) -> u32 {
+        let size = (size + 0xFFF) & !0xFFF;
+        let addr = self.kernel_next;
+        self.kernel_next += size + 0x1000;
+        mem.pages().map_new(addr, size);
+        addr
+    }
+
+    pub fn record(&mut self, kind: &'static str, name: String, args: Vec<u32>, status: CallStatus, result: u32, caller: u32, note: String) {
+        self.seq += 1;
+        let call = HleCall { seq: self.seq, kind, name, args, status, result, caller, note };
+        if status == CallStatus::Unimplemented {
+            *self.unimplemented_counts.entry(call.name.clone()).or_default() += 1;
+            if self.first_unimplemented.is_none() {
+                self.first_unimplemented = Some(call.clone());
+            }
+        }
+        if self.log.len() < self.log_limit {
+            self.log.push(call);
+        }
+    }
+
+    fn halt(&self, why: String) -> ! {
+        std::panic::panic_any(Halt::Kernel(why))
+    }
+
+    // ---- synchronisation ----------------------------------------------------------
+
+    /// Try to acquire `h` without blocking. Advances simulated time for objects that only
+    /// the (absent) hardware would signal: armed timers fire and the GSP interrupt event
+    /// receives a VBlank pair.
+    fn try_acquire(&mut self, mem: &mut GuestMemory, h: u32) -> bool {
+        if let Some((gsp_event, shmem)) = self.gsp {
+            if h == gsp_event {
+                // Queue PDC0 + PDC1 (VBlank top/bottom) for interrupt thread 0.
+                let q = shmem;
+                let count = mem.read_u8(q + 1);
+                if count < 0x30 {
+                    let start = mem.read_u8(q);
+                    for id in [2u8, 3] {
+                        let n = mem.read_u8(q + 1);
+                        let slot = (u32::from(start) + u32::from(n)) % 0x34;
+                        mem.write_u8(q + 0xC + slot, id);
+                        mem.write_u8(q + 1, n + 1);
+                    }
+                }
+                if let Some(KObj::Event { signaled, .. }) = self.handles.get_mut(&h) {
+                    *signaled = true;
+                }
+            }
+        }
+        match self.handles.get_mut(&h) {
+            Some(KObj::Event { signaled, oneshot, .. }) => {
+                if *signaled {
+                    if *oneshot {
+                        *signaled = false;
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            Some(KObj::Semaphore { count, .. }) => {
+                if *count > 0 {
+                    *count -= 1;
+                    true
+                } else {
+                    false
+                }
+            }
+            Some(KObj::Mutex { locked }) => {
+                // Single running thread: a recursive lock is fine.
+                *locked = true;
+                true
+            }
+            Some(KObj::Timer { signaled, armed, oneshot }) => {
+                if *signaled || *armed {
+                    *signaled = !*oneshot;
+                    if *oneshot {
+                        *armed = false;
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn describe(&self, h: u32) -> String {
+        match self.handles.get(&h) {
+            Some(KObj::Event { name, .. }) => format!("0x{h:X}=event({name})"),
+            Some(KObj::Session(s)) => format!("0x{h:X}=session({})", s.label()),
+            Some(KObj::Thread { id, entry, .. }) => format!("0x{h:X}=thread(id {id}, entry 0x{entry:08X})"),
+            Some(o) => format!("0x{h:X}={}", format!("{o:?}").split([' ', '{']).next().unwrap_or("?")),
+            None => format!("0x{h:X}=invalid"),
+        }
+    }
+
+    fn wait(&mut self, mem: &mut GuestMemory, handles: &[u32], wait_all: bool, timeout_ns: i64) -> (u32, u32) {
+        if wait_all {
+            if handles.iter().all(|&h| self.is_ready(h)) {
+                for &h in handles {
+                    self.try_acquire(mem, h);
+                }
+                return (0, 0);
+            }
+        } else {
+            for (i, &h) in handles.iter().enumerate() {
+                if self.try_acquire(mem, h) {
+                    return (0, i as u32);
+                }
+            }
+        }
+        if timeout_ns >= 0 {
+            self.tick += (timeout_ns as u64).saturating_mul(268) / 1000;
+            return (RESULT_TIMEOUT, 0);
+        }
+        let threads: Vec<String> = self
+            .handles
+            .values()
+            .filter_map(|o| match o {
+                KObj::Thread { id, entry, .. } => Some(format!("id {id} @0x{entry:08X}")),
+                _ => None,
+            })
+            .collect();
+        let objs: Vec<String> = handles.iter().map(|&h| self.describe(h)).collect();
+        self.halt(format!(
+            "main thread blocks forever on WaitSynchronization([{}], wait_all={wait_all}); guest threads are not scheduled yet (created: [{}])",
+            objs.join(", "),
+            threads.join(", ")
+        ))
+    }
+
+    fn is_ready(&self, h: u32) -> bool {
+        match self.handles.get(&h) {
+            Some(KObj::Event { signaled, .. }) => *signaled,
+            Some(KObj::Semaphore { count, .. }) => *count > 0,
+            Some(KObj::Mutex { .. }) => true,
+            Some(KObj::Timer { signaled, armed, .. }) => *signaled || *armed,
+            _ => false,
+        }
+    }
+
+    // ---- SVC dispatch ---------------------------------------------------------------
+
+    pub fn svc(&mut self, imm: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) {
+        let caller = rt.last_entered;
+        let args = cpu.r[0..6].to_vec();
+        let mut status = CallStatus::Handled;
+        let mut note = String::new();
+        let r = &mut cpu.r;
+        let name: &str = match imm {
+            0x01 => {
+                let (op, addr0, _addr1, size) = (r[0], r[1], r[2], r[3]);
+                let size = (size + 0xFFF) & !0xFFF;
+                match op & 0xFF {
+                    3 => {
+                        let addr = if op & 0x10000 != 0 {
+                            let a = if addr0 == 0 { self.linear_next } else { addr0 };
+                            self.linear_next = self.linear_next.max(a + size);
+                            a
+                        } else {
+                            let a = if addr0 == 0 { self.heap_end } else { addr0 };
+                            self.heap_end = self.heap_end.max(a + size);
+                            a
+                        };
+                        mem.pages().map_new(addr, size);
+                        note = format!("commit 0x{addr:08X}+0x{size:X}");
+                        r[0] = 0;
+                        r[1] = addr;
+                    }
+                    1 => {
+                        mem.pages().unmap(addr0, size);
+                        r[0] = 0;
+                        r[1] = addr0;
+                    }
+                    6 => {
+                        r[0] = 0;
+                    }
+                    _ => {
+                        status = CallStatus::Unimplemented;
+                        r[0] = 0;
+                    }
+                }
+                "ControlMemory"
+            }
+            0x02 => {
+                let addr = r[2] & !0xFFF;
+                let p = mem.pages();
+                let mapped = p.is_mapped(addr);
+                let mut lo = addr;
+                let mut hi = addr;
+                while lo >= 0x1000 && p.is_mapped(lo - 0x1000) == mapped {
+                    lo -= 0x1000;
+                }
+                while hi < 0xFFFF_F000 && p.is_mapped(hi + 0x1000) == mapped {
+                    hi += 0x1000;
+                }
+                r[0] = 0;
+                r[1] = lo;
+                r[2] = hi + 0x1000 - lo;
+                r[3] = if mapped { 3 } else { 0 };
+                r[4] = if mapped { 9 } else { 0 };
+                r[5] = 0;
+                "QueryMemory"
+            }
+            0x03 => {
+                self.record("svc", "ExitProcess".into(), args, status, 0, caller, note);
+                self.halt("guest called svcExitProcess".into());
+            }
+            0x08 => {
+                let id = self.next_thread_id;
+                self.next_thread_id += 1;
+                let (prio, entry, arg, stack_top) = (r[0], r[1], r[2], r[3]);
+                let h = self.new_handle(KObj::Thread { id, entry, arg, stack_top, priority: prio });
+                note = format!("thread {id} entry 0x{entry:08X} arg 0x{arg:08X} not scheduled");
+                r[0] = 0;
+                r[1] = h;
+                "CreateThread"
+            }
+            0x09 => {
+                self.record("svc", "ExitThread".into(), args, status, 0, caller, note);
+                self.halt("main thread called svcExitThread".into());
+            }
+            0x0A => {
+                let ns = (u64::from(r[1]) << 32) | u64::from(r[0]);
+                self.tick += ns.saturating_mul(268) / 1000;
+                "SleepThread"
+            }
+            0x0B => {
+                r[0] = 0;
+                r[1] = 0x30;
+                "GetThreadPriority"
+            }
+            0x0C => {
+                r[0] = 0;
+                "SetThreadPriority"
+            }
+            0x13 => {
+                let h = self.new_handle(KObj::Mutex { locked: r[1] != 0 });
+                r[0] = 0;
+                r[1] = h;
+                "CreateMutex"
+            }
+            0x14 => {
+                if let Some(KObj::Mutex { locked }) = self.handles.get_mut(&r[0]) {
+                    *locked = false;
+                }
+                r[0] = 0;
+                "ReleaseMutex"
+            }
+            0x15 => {
+                let h = self.new_handle(KObj::Semaphore { count: r[1] as i32, max: r[2] as i32 });
+                r[0] = 0;
+                r[1] = h;
+                "CreateSemaphore"
+            }
+            0x16 => {
+                let (h, n) = (r[1], r[2] as i32);
+                let prev = match self.handles.get_mut(&h) {
+                    Some(KObj::Semaphore { count, max }) => {
+                        let p = *count;
+                        *count = (*count + n).min(*max);
+                        p
+                    }
+                    _ => 0,
+                };
+                r[0] = 0;
+                r[1] = prev as u32;
+                "ReleaseSemaphore"
+            }
+            0x17 => {
+                let h = self.new_handle(KObj::Event { signaled: false, oneshot: r[1] == 0, name: "user".into() });
+                r[0] = 0;
+                r[1] = h;
+                "CreateEvent"
+            }
+            0x18 => {
+                if let Some(KObj::Event { signaled, .. }) = self.handles.get_mut(&r[0]) {
+                    *signaled = true;
+                }
+                r[0] = 0;
+                "SignalEvent"
+            }
+            0x19 => {
+                if let Some(KObj::Event { signaled, .. }) = self.handles.get_mut(&r[0]) {
+                    *signaled = false;
+                }
+                r[0] = 0;
+                "ClearEvent"
+            }
+            0x1A => {
+                let h = self.new_handle(KObj::Timer { signaled: false, armed: false, oneshot: r[1] == 0 });
+                r[0] = 0;
+                r[1] = h;
+                "CreateTimer"
+            }
+            0x1B => {
+                if let Some(KObj::Timer { armed, .. }) = self.handles.get_mut(&r[0]) {
+                    *armed = true;
+                }
+                r[0] = 0;
+                "SetTimer"
+            }
+            0x1C | 0x1D => {
+                if let Some(KObj::Timer { armed, signaled, .. }) = self.handles.get_mut(&r[0]) {
+                    if imm == 0x1C {
+                        *armed = false;
+                    } else {
+                        *signaled = false;
+                    }
+                }
+                r[0] = 0;
+                if imm == 0x1C { "CancelTimer" } else { "ClearTimer" }
+            }
+            0x1E => {
+                let (addr, size) = (r[1], r[2]);
+                let backing = if addr == 0 { self.alloc_backing(mem, size) } else { addr };
+                let h = self.new_handle(KObj::MemBlock { backing, size });
+                r[0] = 0;
+                r[1] = h;
+                "CreateMemoryBlock"
+            }
+            0x1F => {
+                let (h, addr) = (r[0], r[1]);
+                match self.handles.get(&h) {
+                    Some(&KObj::MemBlock { backing, size }) => {
+                        if backing != addr && !mem.pages().alias(addr, backing, size) {
+                            status = CallStatus::Unimplemented;
+                            note = "backing not mapped".into();
+                        }
+                        r[0] = 0;
+                    }
+                    _ => {
+                        r[0] = RESULT_INVALID_HANDLE;
+                    }
+                }
+                "MapMemoryBlock"
+            }
+            0x20 => {
+                r[0] = 0;
+                "UnmapMemoryBlock"
+            }
+            0x21 => {
+                let h = self.new_handle(KObj::AddressArbiter);
+                r[0] = 0;
+                r[1] = h;
+                "CreateAddressArbiter"
+            }
+            0x22 => {
+                let (addr, ty, value) = (r[1], r[2], r[3] as i32);
+                let cur = mem.read_u32(addr) as i32;
+                match ty {
+                    0 => r[0] = 0,
+                    1 | 2 => {
+                        if cur < value {
+                            if ty == 2 {
+                                mem.write_u32(addr, (cur - 1) as u32);
+                            }
+                            self.record("svc", "ArbitrateAddress".into(), args, status, 0, caller, note);
+                            self.halt(format!(
+                                "main thread blocks forever in ArbitrateAddress(type {ty}, *0x{addr:08X} = {cur} < {value}); guest threads are not scheduled yet"
+                            ));
+                        }
+                        r[0] = 0;
+                    }
+                    3 | 4 => {
+                        if cur < value {
+                            if ty == 4 {
+                                mem.write_u32(addr, (cur - 1) as u32);
+                            }
+                            r[0] = RESULT_TIMEOUT;
+                        } else {
+                            r[0] = 0;
+                        }
+                    }
+                    _ => {
+                        status = CallStatus::Unimplemented;
+                        r[0] = 0;
+                    }
+                }
+                "ArbitrateAddress"
+            }
+            0x23 => {
+                // Handles are never reused, so closed objects can stay in the table.
+                r[0] = 0;
+                "CloseHandle"
+            }
+            0x24 => {
+                let h = r[0];
+                let timeout = ((u64::from(r[3]) << 32) | u64::from(r[2])) as i64;
+                let regs = args.clone();
+                self.record("svc", "WaitSynchronization1".into(), regs, status, 0, caller, self.describe(h));
+                let (res, _) = self.wait(mem, &[h], false, timeout);
+                cpu.r[0] = res;
+                return;
+            }
+            0x25 => {
+                let (ptr, count, all) = (r[1], r[2], r[3] != 0);
+                let timeout = ((u64::from(r[4]) << 32) | u64::from(r[0])) as i64;
+                let hs: Vec<u32> = (0..count.min(64)).map(|i| mem.read_u32(ptr + 4 * i)).collect();
+                let objs: Vec<String> = hs.iter().map(|&h| self.describe(h)).collect();
+                self.record("svc", "WaitSynchronizationN".into(), args, status, 0, caller, objs.join(", "));
+                let (res, idx) = self.wait(mem, &hs, all, timeout);
+                cpu.r[0] = res;
+                cpu.r[1] = idx;
+                return;
+            }
+            0x27 => {
+                let obj = self.handles.get(&r[1]).cloned();
+                match obj {
+                    Some(o) => {
+                        let h = self.new_handle(o);
+                        r[0] = 0;
+                        r[1] = h;
+                    }
+                    None => {
+                        // 0xFFFF8000 (current thread) / 0xFFFF8001 (current process).
+                        r[0] = 0;
+                        r[1] = self.new_handle(KObj::Process);
+                    }
+                }
+                "DuplicateHandle"
+            }
+            0x28 => {
+                self.tick += 1_000;
+                r[0] = self.tick as u32;
+                r[1] = (self.tick >> 32) as u32;
+                "GetSystemTick"
+            }
+            0x2A => {
+                let (ty, param) = (r[1], r[2]);
+                let v: u64 = match (ty, param) {
+                    (0, 1) => 0x0400_0000, // APPLICATION region used
+                    (0, _) => 0x0080_0000,
+                    (26, _) => 5,
+                    _ => {
+                        status = CallStatus::Stubbed;
+                        0
+                    }
+                };
+                r[0] = 0;
+                r[1] = v as u32;
+                r[2] = (v >> 32) as u32;
+                "GetSystemInfo"
+            }
+            0x2B => {
+                let ty = r[2];
+                let v: u64 = match ty {
+                    0 => u64::from(self.heap_end - HEAP_BASE) + u64::from(self.linear_next - LINEAR_BASE),
+                    2 => u64::from(self.heap_end - HEAP_BASE),
+                    20 => u64::from(0x2000_0000u32.wrapping_sub(LINEAR_BASE)),
+                    _ => {
+                        status = CallStatus::Stubbed;
+                        0
+                    }
+                };
+                r[0] = 0;
+                r[1] = v as u32;
+                r[2] = (v >> 32) as u32;
+                "GetProcessInfo"
+            }
+            0x2D => {
+                let name = mem.read_cstr(cpu.r[1], 12);
+                let h = self.new_handle(KObj::Session(Session::Service(name.clone())));
+                note = name;
+                cpu.r[0] = 0;
+                cpu.r[1] = h;
+                "ConnectToPort"
+            }
+            0x32 => {
+                let h = cpu.r[0];
+                cpu.r[0] = self.send_sync_request(h, cpu, mem, rt);
+                return;
+            }
+            0x35 => {
+                r[0] = 0;
+                r[1] = 0x28;
+                "GetProcessId"
+            }
+            0x37 => {
+                r[0] = 0;
+                r[1] = match self.handles.get(&r[1]) {
+                    Some(KObj::Thread { id, .. }) => *id,
+                    _ => 1,
+                };
+                "GetThreadId"
+            }
+            0x38 => {
+                let h = self.new_handle(KObj::ResourceLimit);
+                r[0] = 0;
+                r[1] = h;
+                "GetResourceLimit"
+            }
+            0x39 | 0x3A => {
+                let (out, names, count) = (r[0], r[2], r[3]);
+                for i in 0..count.min(16) {
+                    let name = mem.read_u32(names + 4 * i);
+                    let v: u64 = match (imm, name) {
+                        (0x39, 0) => 0x30,         // priority
+                        (0x39, 1) => 0x0400_0000,   // commit
+                        (0x39, 2) => 32,            // threads
+                        (0x39, _) => 32,
+                        (_, 1) => u64::from(self.heap_end - HEAP_BASE),
+                        _ => 1,
+                    };
+                    mem.write_u32(out + 8 * i, v as u32);
+                    mem.write_u32(out + 8 * i + 4, (v >> 32) as u32);
+                }
+                cpu.r[0] = 0;
+                if imm == 0x39 { "GetResourceLimitLimitValues" } else { "GetResourceLimitCurrentValues" }
+            }
+            0x3C => {
+                self.record("svc", "Break".into(), args, status, 0, caller, note);
+                self.halt(format!("guest called svcBreak(reason {})", cpu.r[0]));
+            }
+            0x3D => {
+                let s = mem.read_cstr(cpu.r[0], cpu.r[1].min(0x400) as usize);
+                note = s.clone();
+                self.debug_output.push(s);
+                "OutputDebugString"
+            }
+            _ => {
+                status = CallStatus::Unimplemented;
+                cpu.r[0] = 0;
+                ""
+            }
+        };
+        let name = if name.is_empty() { format!("svc 0x{imm:02X}") } else { name.to_string() };
+        let res = cpu.r[0];
+        self.record("svc", name, args, status, res, caller, note);
+    }
+
+    /// Register lifted functions for a module the RO service just mapped.
+    pub(crate) fn on_module_loaded(&mut self, rt: &mut RuntimeCtx, name: String, address: u32, size: u32) {
+        let slot = self.modules.iter().position(|m| m.name == name);
+        let mut functions = 0;
+        if let Some(s) = slot {
+            if rt.module_bases.len() <= s {
+                rt.module_bases.resize(s + 1, 0);
+            }
+            rt.module_bases[s] = address;
+            for &(off, _thumb, f) in self.modules[s].funcs {
+                rt.dispatch.register(address.wrapping_add(off), f);
+                functions += 1;
+            }
+        }
+        self.loaded_modules.push(LoadedModule { name, address, size, slot, functions });
+    }
+}

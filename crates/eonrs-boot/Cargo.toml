@@ -1,0 +1,14 @@
+[package]
+name = "eonrs-boot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "First-boot runner: maps the player's prepared ORAS files, starts lifted code at the entry point under the HLE kernel, and reports how far it gets."
+publish = false
+
+[dependencies]
+eonrs-runtime = { path = "../eonrs-runtime" }
+eonrs-loader = { path = "../eonrs-loader" }
+eonrs-game = { path = "../eonrs-game" }
+serde.workspace = true
+serde_json.workspace = true

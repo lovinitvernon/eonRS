@@ -314,6 +314,12 @@ where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
             continue;
         }
 
+        // NOP / YIELD / WFE / WFI / SEV (MSR-immediate hint space): no architectural effect.
+        if (w & 0x0FFF_FFF0) == 0x0320_F000 && (w & 0xF) <= 4 {
+            cpu.r[15] = next_pc;
+            continue;
+        }
+
         // MUL / MLA and Extra Load/Store (LDRH/STRH/LDRSB/LDRSH)
         if op27_25 == 0b000 {
             let bits7_4 = (w >> 4) & 0xF;
@@ -331,6 +337,33 @@ where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
                 cpu.r[rd] = res;
                 if s {
                     cpu.n = (res as i32) < 0;
+                    cpu.z = res == 0;
+                }
+                cpu.r[15] = next_pc;
+                continue;
+            }
+
+            // UMULL / UMLAL / SMULL / SMLAL
+            if (w & 0x0F80_00F0) == 0x0080_0090 {
+                let signed = ((w >> 22) & 1) != 0;
+                let acc = ((w >> 21) & 1) != 0;
+                let s = ((w >> 20) & 1) != 0;
+                let hi = ((w >> 16) & 0xF) as usize;
+                let lo = ((w >> 12) & 0xF) as usize;
+                let rs = ((w >> 8) & 0xF) as usize;
+                let rm = (w & 0xF) as usize;
+                let mut res = if signed {
+                    (cpu.r[rm] as i32 as i64).wrapping_mul(cpu.r[rs] as i32 as i64) as u64
+                } else {
+                    (cpu.r[rm] as u64).wrapping_mul(cpu.r[rs] as u64)
+                };
+                if acc {
+                    res = res.wrapping_add(((cpu.r[hi] as u64) << 32) | cpu.r[lo] as u64);
+                }
+                cpu.r[lo] = res as u32;
+                cpu.r[hi] = (res >> 32) as u32;
+                if s {
+                    cpu.n = (res as i64) < 0;
                     cpu.z = res == 0;
                 }
                 cpu.r[15] = next_pc;
@@ -370,6 +403,28 @@ where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
                         cpu.r[rn] = indexed;
                     }
                     cpu.r[rd] = val;
+                } else if sh == 2 {
+                    // LDRD (L=0, SH=10)
+                    if rd & 1 != 0 || rd == 14 {
+                        return Err(format!("invalid LDRD rt={rd} at 0x{pc:08X}"));
+                    }
+                    let lo = mem.read_u32(ea);
+                    let hi = mem.read_u32(ea.wrapping_add(4));
+                    if (!p || wb) && rn != 15 {
+                        cpu.r[rn] = indexed;
+                    }
+                    cpu.r[rd] = lo;
+                    cpu.r[rd + 1] = hi;
+                } else if sh == 3 {
+                    // STRD (L=0, SH=11)
+                    if rd & 1 != 0 || rd == 14 {
+                        return Err(format!("invalid STRD rt={rd} at 0x{pc:08X}"));
+                    }
+                    mem.write_u32(ea, cpu.r[rd]);
+                    mem.write_u32(ea.wrapping_add(4), cpu.r[rd + 1]);
+                    if (!p || wb) && rn != 15 {
+                        cpu.r[rn] = indexed;
+                    }
                 } else {
                     mem.write_u16(ea, cpu.r[rd] as u16);
                     if (!p || wb) && rn != 15 {

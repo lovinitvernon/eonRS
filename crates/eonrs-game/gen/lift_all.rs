@@ -1,0 +1,590 @@
+// Shared build-script generator for the lifted game (`eonrs-game` and its shard crates).
+#![allow(dead_code)]
+//
+// Lifts every Progress Atlas function (ARM, Thumb, VFP) in code.bin and all CROs from
+// the player's prepared files. Instructions the lifter cannot translate become
+// `rt.lift_gap(..)` traps and are listed in the shard's gap table instead of failing the
+// build. Functions are split into `SHARDS` contiguous slices so separate crates can be
+// compiled in parallel.
+//
+// Inputs (first match wins):
+//   dump:      $ORAS_ORIG_DIR, %LOCALAPPDATA%/eonRS/data/as-v1.4, ../oras-decomp/orig/as-v1.4
+//   atlas:     $ORAS_DECOMP_DIR/config/as-v1.4/functions.csv (default ../oras-decomp)
+//   switches:  <repo>/.cache/jump_tables.json (optional)
+//   ISA fixes: <repo>/config/as-v1.4/thumb_atlas_corrections.csv
+// Set EONRS_SKIP_LIFT=1 to build empty tables.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use eonrs_atlas::JumpTable;
+use eonrs_lift::{lift_with_options, LiftInput, LiftOptions};
+use eonrs_loader::{GameImage, LoadOptions};
+
+pub const SHARDS: usize = 16;
+
+pub struct Inputs {
+    pub orig_dir: PathBuf,
+    pub functions_csv: PathBuf,
+    pub jump_tables: Option<PathBuf>,
+    pub corrections: PathBuf,
+}
+
+pub fn repo_root() -> PathBuf {
+    // Every user of this file lives at crates/<name>[/<sub>]; walk up to the workspace.
+    let mut p = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    while !p.join("config").join("as-v1.4").is_dir() {
+        if !p.pop() {
+            panic!("could not locate the eonRS workspace root");
+        }
+    }
+    p
+}
+
+pub fn find_inputs() -> Option<Inputs> {
+    for v in ["ORAS_ORIG_DIR", "ORAS_DECOMP_DIR", "EONRS_SKIP_LIFT", "LOCALAPPDATA"] {
+        println!("cargo:rerun-if-env-changed={v}");
+    }
+    if std::env::var("EONRS_SKIP_LIFT").is_ok_and(|v| v == "1") {
+        return None;
+    }
+    let root = repo_root();
+    let decomp = std::env::var("ORAS_DECOMP_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("..").join("oras-decomp"));
+    let mut candidates = Vec::new();
+    if let Ok(d) = std::env::var("ORAS_ORIG_DIR") {
+        candidates.push(PathBuf::from(d));
+    }
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        candidates.push(Path::new(&l).join("eonRS").join("data").join("as-v1.4"));
+    }
+    candidates.push(decomp.join("orig").join("as-v1.4"));
+    let orig_dir = candidates.into_iter().find(|d| d.join("exefs").join("code.bin").is_file() || d.join("code.bin").is_file())?;
+    let functions_csv = decomp.join("config").join("as-v1.4").join("functions.csv");
+    if !functions_csv.is_file() {
+        return None;
+    }
+    let jt = root.join(".cache").join("jump_tables.json");
+    Some(Inputs {
+        orig_dir,
+        functions_csv,
+        jump_tables: jt.is_file().then_some(jt),
+        corrections: root.join("config").join("as-v1.4").join("thumb_atlas_corrections.csv"),
+    })
+}
+
+/// One function to lift.
+#[derive(Clone)]
+pub struct Job {
+    pub module: String,
+    pub addr: u32,
+    pub size: u32,
+    pub thumb: bool,
+    /// Entry point found from a direct branch into the middle of an atlas record.
+    pub derived: bool,
+    /// Bytes appended because the record's last instruction falls through.
+    pub extended: u32,
+}
+
+pub struct Plan {
+    pub image: GameImage,
+    pub modules: Vec<String>,
+    pub jobs: Vec<Job>,
+    pub jump_tables: BTreeMap<String, Vec<JumpTable>>,
+    pub switch8: Vec<u32>,
+    /// Atlas records skipped before lifting (data reclassifications, duplicates, bad bounds).
+    pub skipped: Vec<(String, u32, String)>,
+}
+
+pub fn fn_bytes<'a>(image: &'a GameImage, module: &str, addr: u32, size: u32) -> Option<&'a [u8]> {
+    if module == "main" {
+        let off = addr.checked_sub(image.code_bin.text.vaddr)? as usize;
+        image.code_bin.text_bytes().get(off..off + size as usize)
+    } else {
+        image.cros.get(module)?.raw_bytes.get(addr as usize..(addr + size) as usize)
+    }
+}
+
+pub fn plan(inputs: &Inputs) -> Plan {
+    println!("cargo:rerun-if-changed={}", inputs.functions_csv.display());
+    println!("cargo:rerun-if-changed={}", inputs.corrections.display());
+    let image = GameImage::load(&LoadOptions::from_orig_dir(&inputs.orig_dir).expect("dump layout")).expect("load dump");
+    let mut modules = vec!["main".to_string()];
+    modules.extend(image.cros.keys().cloned());
+
+    let corrections: BTreeMap<u32, Vec<String>> = std::fs::read_to_string(&inputs.corrections)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let c: Vec<String> = l.split(',').map(str::to_string).collect();
+            (u32::from_str_radix(&c[0], 16).unwrap(), c)
+        })
+        .collect();
+
+    let mut seen = BTreeSet::new();
+    let mut jobs = Vec::new();
+    let mut skipped = Vec::new();
+    for line in std::fs::read_to_string(&inputs.functions_csv).unwrap().lines().skip(1) {
+        let c: Vec<&str> = line.split(',').collect();
+        if c.len() < 5 {
+            continue;
+        }
+        // Atlas uses file names; CROs are keyed by their internal name (case can differ,
+        // e.g. DllEshop.cro is "DllEShop").
+        let module = if c[0] == "code.bin" {
+            "main".to_string()
+        } else {
+            modules.iter().find(|m| m.eq_ignore_ascii_case(c[0])).cloned().unwrap_or_else(|| c[0].to_string())
+        };
+        let mut addr = u32::from_str_radix(c[1], 16).unwrap();
+        let mut size: u32 = c[3].parse().unwrap();
+        let mut thumb = c[4] == "thumb";
+        if thumb && module == "main" {
+            if let Some(fix) = corrections.get(&addr) {
+                let ok = fix[1].parse::<u32>().ok() == Some(size)
+                    && fn_bytes(&image, &module, addr, size).is_some_and(|b| eonrs_loader::sha256_hex(b) == fix[8]);
+                if ok {
+                    if fix[4] == "data" {
+                        skipped.push((module, addr, "reclassified as data".into()));
+                        continue;
+                    }
+                    addr = u32::from_str_radix(&fix[2], 16).unwrap();
+                    size = fix[3].parse().unwrap();
+                    thumb = false;
+                }
+            }
+        }
+        if !modules.contains(&module) {
+            skipped.push((module, addr, "module not in dump".into()));
+            continue;
+        }
+        if !seen.insert((module.clone(), addr)) {
+            skipped.push((module, addr, "duplicate entry after ISA correction".into()));
+            continue;
+        }
+        if fn_bytes(&image, &module, addr, size).is_none() || size == 0 {
+            skipped.push((module, addr, format!("bounds outside module (size {size})")));
+            continue;
+        }
+        jobs.push(Job { module, addr, size, thumb, derived: false, extended: 0 });
+    }
+    for j in jobs.iter_mut() {
+        extend_fallthrough(&image, j);
+    }
+    let derived = derive_entries(&image, &jobs);
+    jobs.extend(derived);
+    jobs.sort_by(|a, b| {
+        let ia = modules.iter().position(|m| *m == a.module);
+        let ib = modules.iter().position(|m| *m == b.module);
+        (ia, a.addr).cmp(&(ib, b.addr))
+    });
+
+    let mut jump_tables: BTreeMap<String, Vec<JumpTable>> = BTreeMap::new();
+    if let Some(p) = &inputs.jump_tables {
+        println!("cargo:rerun-if-changed={}", p.display());
+        for jt in eonrs_atlas::load_jump_tables_json(p).expect("jump_tables.json") {
+            let m = if jt.module == "code.bin" {
+                "main".to_string()
+            } else {
+                modules.iter().find(|m| m.eq_ignore_ascii_case(&jt.module)).cloned().unwrap_or(jt.module.clone())
+            };
+            jump_tables.entry(m).or_default().push(jt);
+        }
+    }
+
+    let helper_words = [0xe55ec001u32, 0xe153000c, 0x27de300c, 0x37de3003, 0xe08ec083, 0xe12fff1c];
+    let signature: Vec<u8> = helper_words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let switch8 = image
+        .code_bin
+        .text_bytes()
+        .windows(signature.len())
+        .enumerate()
+        .filter(|(off, b)| off % 4 == 0 && *b == signature.as_slice())
+        .map(|(off, _)| image.code_bin.text.vaddr + off as u32)
+        .collect();
+
+    Plan { image, modules, jobs, jump_tables, switch8, skipped }
+}
+
+fn is_arm_terminator(insn: eonrs_lift::ArmInsn) -> bool {
+    use eonrs_lift::{ArmInsn, DataOp};
+    match insn {
+        ArmInsn::Branch { cond: 14, link: false, .. } | ArmInsn::Bx { cond: 14, link: false, .. } => true,
+        ArmInsn::BlockTransfer { cond: 14, load: true, reg_mask, .. } => reg_mask & 0x8000 != 0,
+        ArmInsn::SingleTransfer { cond: 14, load: true, rd: 15, .. } => true,
+        ArmInsn::DataProc { cond: 14, rd: 15, op, .. } => !matches!(op, DataOp::Tst | DataOp::Teq | DataOp::Cmp | DataOp::Cmn),
+        _ => false,
+    }
+}
+
+/// Atlas records sometimes stop before the end of an ARM function (the tail was
+/// mislabelled as a separate, often Thumb, record). If the last instruction can fall
+/// through, extend the slice to the next unconditional terminator (at most 16 KiB).
+fn extend_fallthrough(image: &GameImage, j: &mut Job) {
+    if j.thumb {
+        return extend_fallthrough_thumb(image, j);
+    }
+    if j.size < 4 {
+        return;
+    }
+    use eonrs_lift::{arm_decode::AddrOffset, ArmInsn, VfpInsn};
+    let word = |a: u32| fn_bytes(image, &j.module, a, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    // Words read by PC-relative loads are literal pool data, not the final instruction.
+    let end = j.addr + (j.size & !3);
+    let mut literals = BTreeSet::new();
+    let mut a = j.addr;
+    while a < end {
+        match eonrs_lift::decode_arm(a, word(a).unwrap_or(0)) {
+            ArmInsn::SingleTransfer { load: true, pre_index: true, rn: 15, add, offset: AddrOffset::Imm(off), .. } => {
+                literals.insert(if add { a + 8 + off } else { (a + 8).wrapping_sub(off) });
+            }
+            ArmInsn::Vfp { op: VfpInsn::LoadStore { load: true, rn: 15, add, imm, double, .. }, .. } => {
+                let l = if add { a + 8 + imm } else { (a + 8).wrapping_sub(imm) };
+                literals.insert(l);
+                if double {
+                    literals.insert(l + 4);
+                }
+            }
+            _ => {}
+        }
+        a += 4;
+    }
+    let mut last = end - 4;
+    while last > j.addr && literals.contains(&last) {
+        last -= 4;
+    }
+    match word(last) {
+        Some(w) if is_arm_terminator(eonrs_lift::decode_arm(last, w)) => return,
+        None => return,
+        _ => {}
+    }
+    let mut reach = branch_reach(j.addr, end, |a| word(a).map(|w| (eonrs_lift::decode_arm(a, w), 4)));
+    let mut a = last + 4;
+    while a < j.addr + j.size + 0x4000 {
+        let Some(w) = word(a) else { return };
+        let insn = eonrs_lift::decode_arm(a, w);
+        reach = reach.max(forward_target(a, insn));
+        if is_arm_terminator(insn) && a >= reach {
+            let new_size = a + 4 - j.addr;
+            j.extended = new_size - j.size;
+            j.size = new_size;
+            return;
+        }
+        a += 4;
+    }
+}
+
+/// Target of a non-linking direct branch that jumps forward by less than 16 KiB, else 0.
+fn forward_target(pc: u32, insn: eonrs_lift::ArmInsn) -> u32 {
+    match insn {
+        eonrs_lift::ArmInsn::Branch { link: false, target, .. } if target > pc && target - pc < 0x4000 => target,
+        _ => 0,
+    }
+}
+
+/// Furthest forward branch target in `[start, end)`, decoded with `decode` (which
+/// returns the instruction and its width). Literal-pool words may decode as branches;
+/// that only makes the extension continue a little further.
+fn branch_reach(start: u32, end: u32, decode: impl Fn(u32) -> Option<(eonrs_lift::ArmInsn, u32)>) -> u32 {
+    let mut reach = 0;
+    let mut a = start;
+    while a < end {
+        let Some((insn, width)) = decode(a) else { break };
+        reach = reach.max(forward_target(a, insn));
+        a += width;
+    }
+    reach
+}
+
+/// Thumb variant of [`extend_fallthrough`]: decode linearly (skipping literal-pool
+/// words named by `LDR rd, [pc, #imm]`); if the last instruction can fall through,
+/// continue to the next unconditional terminator. Stops at an atlas ARM record's
+/// boundary only via the 16 KiB cap, since mislabelled ARM tails are the usual cause.
+fn extend_fallthrough_thumb(image: &GameImage, j: &mut Job) {
+    use eonrs_lift::{arm_decode::AddrOffset, ArmInsn};
+    if j.size < 2 {
+        return;
+    }
+    let half = |a: u32| fn_bytes(image, &j.module, a, 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let decode = |a: u32| -> Option<(ArmInsn, u32)> {
+        let h = half(a)?;
+        let (insn, width) = eonrs_lift::decode_thumb(a, h, half(a + 2));
+        Some((insn, width))
+    };
+    let end = j.addr + j.size;
+    let mut literals = BTreeSet::new();
+    let mut a = j.addr;
+    let mut last = None;
+    while a < end {
+        if literals.contains(&(a & !3)) {
+            a += 2;
+            continue;
+        }
+        let Some((insn, width)) = decode(a) else { return };
+        if a + width > end {
+            break;
+        }
+        if let ArmInsn::SingleTransfer { load: true, rn: 15, offset: AddrOffset::Imm(off), .. } = insn {
+            let l = ((a + 4) & !3) + off;
+            literals.insert(l);
+        }
+        last = Some(insn);
+        a += width;
+    }
+    match last {
+        Some(insn) if !is_arm_terminator(insn) => {}
+        _ => return,
+    }
+    let mut reach = branch_reach(j.addr, a, decode);
+    let mut a = a;
+    while a < end + 0x4000 {
+        let Some((insn, width)) = decode(a) else { return };
+        reach = reach.max(forward_target(a, insn));
+        if is_arm_terminator(insn) && a >= reach {
+            let new_size = a + width - j.addr;
+            j.extended = new_size - j.size;
+            j.size = new_size;
+            return;
+        }
+        a += width;
+    }
+}
+
+/// Direct `BL`/`BLX`/`B` targets that land strictly inside an atlas record of the
+/// become extra entry points (the atlas sometimes merges a function into
+/// its predecessor). Each is lifted from the target to the end of the containing record.
+fn derive_entries(image: &GameImage, jobs: &[Job]) -> Vec<Job> {
+    use eonrs_lift::{decode_arm, decode_thumb, ArmInsn};
+    let mut by_module: BTreeMap<&str, Vec<&Job>> = BTreeMap::new();
+    for j in jobs {
+        by_module.entry(&j.module).or_default().push(j);
+    }
+    for v in by_module.values_mut() {
+        v.sort_by_key(|j| j.addr);
+    }
+    let starts: BTreeSet<(&str, u32)> = jobs.iter().map(|j| (j.module.as_str(), j.addr)).collect();
+    let mut found: BTreeMap<(String, u32), Job> = BTreeMap::new();
+    for j in jobs {
+        let bytes = fn_bytes(image, &j.module, j.addr, j.size).unwrap();
+        let mut targets: Vec<(u32, bool)> = Vec::new();
+        if j.thumb {
+            let mut off = 0usize;
+            while off + 2 <= bytes.len() {
+                let pc = j.addr + off as u32;
+                let h = u16::from_le_bytes([bytes[off], bytes[off + 1]]);
+                let suffix = bytes.get(off + 2..off + 4).map(|b| u16::from_le_bytes([b[0], b[1]]));
+                let (insn, width) = decode_thumb(pc, h, suffix);
+                match insn {
+                    ArmInsn::Branch { link: true, target, .. } => targets.push((target, true)),
+                    ArmInsn::BlxImm { target } => targets.push((target, false)),
+                    _ => {}
+                }
+                off += width as usize;
+            }
+        } else {
+            for (i, c) in bytes.chunks_exact(4).enumerate() {
+                let pc = j.addr + 4 * i as u32;
+                match decode_arm(pc, u32::from_le_bytes([c[0], c[1], c[2], c[3]])) {
+                    ArmInsn::Branch { link, target, .. } if link || target < j.addr || target >= j.addr + j.size => targets.push((target, false)),
+                    ArmInsn::BlxImm { target } => targets.push((target, true)),
+                    _ => {}
+                }
+            }
+        }
+        add_targets(&mut found, &by_module, &starts, &j.module, targets);
+    }
+    add_targets(&mut found, &by_module, &starts, "main", init_array_targets(image));
+    found.into_values().collect()
+}
+
+/// Record each target that starts strictly inside a record as a derived job running
+/// to the end of that record.
+fn add_targets(found: &mut BTreeMap<(String, u32), Job>, by_module: &BTreeMap<&str, Vec<&Job>>, starts: &BTreeSet<(&str, u32)>, module: &str, targets: Vec<(u32, bool)>) {
+    let Some(list) = by_module.get(module) else { return };
+    for (t, thumb) in targets {
+        if (!thumb && t & 3 != 0) || starts.contains(&(module, t)) {
+            continue;
+        }
+        // Containing record: last start <= t.
+        let idx = list.partition_point(|r| r.addr <= t);
+        if idx == 0 {
+            continue;
+        }
+        let r = list[idx - 1];
+        // The branch kind says which ISA the target is; the record's label may be
+        // wrong (crt0 veneers such as `add ip, pc, #1; bx ip` sit inside Thumb records).
+        if t >= r.addr + r.size {
+            continue;
+        }
+        found.entry((module.to_string(), t)).or_insert(Job { module: module.to_string(), addr: t, size: r.addr + r.size - t, thumb, derived: true, extended: 0 });
+    }
+}
+
+/// Static constructors of code.bin. The crt0 init loop (`ldr r4,=rel; add r4,pc;
+/// ldr r5,=rel; add r5,pc; b test; loop: ldr r0,[r4]; adds r0,r0,r4; blx r0; ...`)
+/// walks a table of self-relative pointers. Those targets are reached only
+/// indirectly, and some start inside atlas records.
+fn init_array_targets(image: &GameImage) -> Vec<(u32, bool)> {
+    const TAIL: [u8; 14] = [0x03, 0xe0, 0x20, 0x68, 0x00, 0x19, 0x80, 0x47, 0x24, 0x1d, 0xac, 0x42, 0xf9, 0xd1];
+    let text = image.code_bin.text_bytes();
+    let base = image.code_bin.text.vaddr;
+    let half = |a: u32| fn_bytes(image, "main", a, 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    // The table sits in .rodata; code.bin's sections are laid out contiguously from .text.
+    let word = |a: u32| {
+        let off = a.checked_sub(base)? as usize;
+        let b = image.code_bin.raw_bytes.get(off..off + 4)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    // `ldr rN, [pc, #imm]` at `at`, then `add rN, pc` at `at + 2` (pc reads as at + 6).
+    let pc_rel = |at: u32| -> Option<u32> {
+        let ldr = half(at)?;
+        let add = half(at + 2)?;
+        if ldr & 0xF800 != 0x4800 || add & 0xFF78 != 0x4478 {
+            return None;
+        }
+        let lit = ((at + 4) & !3) + (ldr as u32 & 0xFF) * 4;
+        Some(word(lit)?.wrapping_add(at + 6))
+    };
+    let mut out = Vec::new();
+    for (off, _) in text.windows(TAIL.len()).enumerate().filter(|(off, w)| off % 2 == 0 && *w == TAIL) {
+        let s = base + off as u32;
+        let (Some(start), Some(end)) = (pc_rel(s - 8), pc_rel(s - 4)) else { continue };
+        if end < start || end - start > 0x10000 {
+            continue;
+        }
+        let mut a = start;
+        while a < end {
+            if let Some(w) = word(a) {
+                let t = w.wrapping_add(a);
+                out.push((t & !1, t & 1 != 0));
+            }
+            a += 4;
+        }
+    }
+    out
+}
+
+/// Coarse instruction class for gap reports.
+pub fn classify(word: u32, thumb: bool) -> &'static str {
+    if thumb {
+        return match word >> 11 {
+            0x1D => "thumb BLX suffix / undefined",
+            0x1E | 0x1F => "thumb BL pair (malformed)",
+            _ if word >> 8 == 0xDE => "thumb UDF",
+            _ if word >> 8 == 0xB6 => "thumb CPS/SETEND",
+            _ => "thumb other",
+        };
+    }
+    let cond = word >> 28;
+    if cond == 0xF {
+        return "unconditional space (PLD/CPS/SRS/RFE/...)";
+    }
+    if word & 0x0FF0_00F0 == 0x0190_0090 || word & 0x0FF0_00F0 == 0x0180_0090 || word & 0x0FB0_00F0 == 0x01B0_0090 || word & 0x0FB0_00F0 == 0x01A0_0090 || word & 0x0FF0_00F0 == 0x01D0_0090 || word & 0x0FF0_00F0 == 0x01C0_0090 || word & 0x0FF0_00F0 == 0x01F0_0090 || word & 0x0FF0_00F0 == 0x01E0_0090 {
+        return "LDREX/STREX family";
+    }
+    if word & 0x0F80_00F0 == 0x0080_0090 {
+        return "long multiply (UMULL/SMULL/UMLAL/SMLAL)";
+    }
+    if word & 0x0FF0_00F0 == 0x0040_0090 {
+        return "UMAAL";
+    }
+    if word & 0x0FB0_0FF0 == 0x0100_0090 {
+        return "SWP/SWPB";
+    }
+    if word & 0x0F90_0090 == 0x0100_0080 {
+        return "signed halfword multiply (SMULxy/SMLAxy/SMULWy/...)";
+    }
+    if word & 0x0F90_00F0 == 0x0100_0050 {
+        return "saturating add/sub (QADD/QSUB/...)";
+    }
+    if word & 0x0FB0_00F0 == 0x0100_0000 || word & 0x0DB0_F000 == 0x0120_F000 {
+        return "MRS/MSR";
+    }
+    if (word >> 25) & 7 == 3 && word & 0x10 != 0 {
+        return "ARMv6 media (pack/sat/SIMD/USAD/extend-add/SEL)";
+    }
+    if (word >> 26) & 3 == 3 {
+        return if (word >> 8) & 0xE == 0xA { "VFP (unsupported form)" } else { "coprocessor (MRC/MCR/CDP/LDC)" };
+    }
+    if word & 0x0FFF_FFFF == 0x0320_F000 || word & 0x0FFF_FF00 == 0x0320_F000 {
+        return "hint (NOP/YIELD/WFE/WFI/SEV)";
+    }
+    if word & 0x0FF0_00F0 == 0x0120_0070 {
+        return "BKPT";
+    }
+    if (word >> 25) & 7 == 3 {
+        return "undefined (media space)";
+    }
+    "other"
+}
+
+/// Generate one shard's Rust source; returns `(source, functions lifted, gaps, failures)`.
+pub fn generate_shard(plan: &Plan, shard: usize) -> String {
+    let n = plan.jobs.len();
+    let (lo, hi) = (shard * n / SHARDS, (shard + 1) * n / SHARDS);
+    let mut out = String::from("// AUTO-GENERATED by crates/eonrs-game/gen/lift_all.rs. Do not edit or commit.\n");
+    let mut table = String::new();
+    let mut gaps = String::new();
+    let mut failed = String::new();
+    let empty = Vec::new();
+    let (mut lifted, mut gap_count) = (0usize, 0usize);
+    for job in &plan.jobs[lo..hi] {
+        let slot = plan.modules.iter().position(|m| *m == job.module).unwrap() as u32;
+        let bytes = fn_bytes(&plan.image, &job.module, job.addr, job.size).unwrap();
+        let symbol = format!("f{slot}_{:08X}", job.addr);
+        let tables: Vec<JumpTable> = plan
+            .jump_tables
+            .get(&job.module)
+            .unwrap_or(&empty)
+            .iter()
+            .filter(|t| t.dispatch_address >= job.addr && t.dispatch_address < job.addr + job.size)
+            .cloned()
+            .collect();
+        let input = LiftInput { module: &job.module, symbol: &symbol, entry_addr: job.addr, bytes, jump_tables: &tables };
+        let opts = LiftOptions {
+            thumb: job.thumb,
+            switch8_helpers: if job.thumb { &plan.switch8 } else { &[] },
+            base_slot: (slot != 0).then_some(slot),
+            boot: true,
+        };
+        match lift_with_options(&input, &opts) {
+            Ok(f) => {
+                lifted += 1;
+                for &(a, w) in &f.gaps {
+                    gap_count += 1;
+                    writeln!(gaps, "({:?}, 0x{:X}, 0x{a:X}, 0x{w:X}, {}, {:?}),", job.module, job.addr, job.thumb, classify(w, job.thumb)).unwrap();
+                }
+                out.push_str(&f.rust_source);
+                writeln!(table, "({:?}, 0x{:X}, {}, {symbol} as eonrs_runtime::LiftedFn),", job.module, job.addr, job.thumb).unwrap();
+            }
+            Err(e) => {
+                writeln!(failed, "({:?}, 0x{:X}, {}, {:?}),", job.module, job.addr, job.thumb, e.to_string()).unwrap();
+            }
+        }
+    }
+    let _ = gap_count;
+    writeln!(out, "/// `(module, entry, thumb, function)`.").unwrap();
+    writeln!(out, "pub static FUNCS: &[(&str, u32, bool, eonrs_runtime::LiftedFn)] = &[\n{table}];").unwrap();
+    writeln!(out, "/// `(module, function entry, address, word, thumb, class)` for every untranslated instruction.").unwrap();
+    writeln!(out, "pub static GAPS: &[(&str, u32, u32, u32, bool, &str)] = &[\n{gaps}];").unwrap();
+    writeln!(out, "/// `(module, entry, thumb, error)` for functions that could not be lifted at all.").unwrap();
+    writeln!(out, "pub static FAILED: &[(&str, u32, bool, &str)] = &[\n{failed}];").unwrap();
+    writeln!(out, "pub const ATTEMPTED: usize = {};\npub const LIFTED: usize = {lifted};", hi - lo).unwrap();
+    writeln!(out, "pub const DERIVED: usize = {};", plan.jobs[lo..hi].iter().filter(|j| j.derived).count()).unwrap();
+    writeln!(out, "pub const EXTENDED: usize = {};", plan.jobs[lo..hi].iter().filter(|j| j.extended != 0).count()).unwrap();
+    out
+}
+
+/// Entry point for a shard crate's build script.
+pub fn shard_main(shard: usize) {
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lifted.rs");
+    let src = match find_inputs() {
+        Some(inputs) => generate_shard(&plan(&inputs), shard),
+        None => {
+            println!("cargo:warning=eonrs-game: no prepared dump/atlas found; building empty lift tables (set ORAS_ORIG_DIR / ORAS_DECOMP_DIR)");
+            "pub static FUNCS: &[(&str, u32, bool, eonrs_runtime::LiftedFn)] = &[];\npub static GAPS: &[(&str, u32, u32, u32, bool, &str)] = &[];\npub static FAILED: &[(&str, u32, bool, &str)] = &[];\npub const ATTEMPTED: usize = 0;\npub const LIFTED: usize = 0;\npub const DERIVED: usize = 0;\npub const EXTENDED: usize = 0;\n".to_string()
+        }
+    };
+    std::fs::write(out, src).unwrap();
+}

@@ -1,0 +1,15 @@
+[package]
+name = "eonrs-game-s03"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lifted game code, shard 03 of 16 (generated at build time from the player's dump)."
+publish = false
+
+[dependencies]
+eonrs-runtime = { path = "../../../eonrs-runtime" }
+
+[build-dependencies]
+eonrs-atlas = { path = "../../../eonrs-atlas" }
+eonrs-lift = { path = "../../../eonrs-lift" }
+eonrs-loader = { path = "../../../eonrs-loader" }

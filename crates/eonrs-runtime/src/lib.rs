@@ -2,6 +2,11 @@
 //! (following `docs/translator.md`).
 
 pub mod vfp;
+pub mod paging;
+pub mod ro;
+pub mod hle;
+
+pub use paging::PageMap;
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
@@ -288,6 +293,9 @@ pub struct GuestMemory {
     /// cleanly into `data` (requires `data.len()` to be a power of 2) so arbitrary
     /// pointer chains in random RAM never panic on OOB.
     pub wrap_addresses: bool,
+    /// Sparse 4 KiB page table covering the full 32-bit space (boot runtime). When set,
+    /// `data`/`base_vaddr` are ignored and every access goes through the page table.
+    pub paged: Option<Box<PageMap>>,
 }
 
 impl GuestMemory {
@@ -296,6 +304,7 @@ impl GuestMemory {
             base_vaddr,
             data: vec![0u8; size],
             wrap_addresses: false,
+            paged: None,
         }
     }
 
@@ -305,7 +314,47 @@ impl GuestMemory {
             base_vaddr,
             data: vec![0u8; size_pow2],
             wrap_addresses: true,
+            paged: None,
         }
+    }
+
+    /// Empty sparse 32-bit address space (map regions with [`PageMap::map_new`]).
+    pub fn new_paged() -> Self {
+        Self { base_vaddr: 0, data: Vec::new(), wrap_addresses: false, paged: Some(Box::new(PageMap::new())) }
+    }
+
+    /// Page table of a paged memory (panics for flat memories).
+    pub fn pages(&mut self) -> &mut PageMap {
+        self.paged.as_mut().expect("GuestMemory is not paged")
+    }
+
+    /// Copy guest bytes out (paged or flat).
+    pub fn read_bytes(&self, addr: u32, out: &mut [u8]) {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = self.read_u8(addr.wrapping_add(i as u32));
+        }
+    }
+
+    /// Copy bytes into guest memory (paged or flat).
+    pub fn write_bytes(&mut self, addr: u32, bytes: &[u8]) {
+        if let Some(p) = &mut self.paged {
+            p.write_bytes(addr, bytes);
+            return;
+        }
+        for (i, &b) in bytes.iter().enumerate() {
+            self.write_u8(addr.wrapping_add(i as u32), b);
+        }
+    }
+
+    /// NUL-terminated string at `addr` (at most `max` bytes).
+    pub fn read_cstr(&self, addr: u32, max: usize) -> String {
+        let mut v = Vec::new();
+        for i in 0..max {
+            let b = self.read_u8(addr.wrapping_add(i as u32));
+            if b == 0 { break; }
+            v.push(b);
+        }
+        String::from_utf8_lossy(&v).into_owned()
     }
 
     #[inline]
@@ -332,18 +381,21 @@ impl GuestMemory {
 
     #[inline]
     pub fn read_u8(&self, addr: u32) -> u8 {
+        if let Some(p) = &self.paged { return p.read_u8(addr); }
         let off = self.offset(addr, 1);
         self.data[off]
     }
 
     #[inline]
     pub fn read_u16(&self, addr: u32) -> u16 {
+        if let Some(p) = &self.paged { return p.read_u16(addr); }
         let off = self.offset(addr, 2);
         u16::from_le_bytes([self.data[off], self.data[off + 1]])
     }
 
     #[inline]
     pub fn read_u32(&self, addr: u32) -> u32 {
+        if let Some(p) = &self.paged { return p.read_u32(addr); }
         let off = self.offset(addr, 4);
         u32::from_le_bytes([
             self.data[off],
@@ -355,18 +407,21 @@ impl GuestMemory {
 
     #[inline]
     pub fn write_u8(&mut self, addr: u32, val: u8) {
+        if let Some(p) = &mut self.paged { p.write_u8(addr, val); return; }
         let off = self.offset(addr, 1);
         self.data[off] = val;
     }
 
     #[inline]
     pub fn write_u16(&mut self, addr: u32, val: u16) {
+        if let Some(p) = &mut self.paged { p.write_u16(addr, val); return; }
         let off = self.offset(addr, 2);
         self.data[off..off + 2].copy_from_slice(&val.to_le_bytes());
     }
 
     #[inline]
     pub fn write_u32(&mut self, addr: u32, val: u32) {
+        if let Some(p) = &mut self.paged { p.write_u32(addr, val); return; }
         let off = self.offset(addr, 4);
         self.data[off..off + 4].copy_from_slice(&val.to_le_bytes());
     }
@@ -386,6 +441,18 @@ pub struct FunctionDispatchTable {
 }
 
 impl FunctionDispatchTable {
+    pub fn contains(&self, vaddr: u32) -> bool {
+        self.by_vaddr.contains_key(&vaddr)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_vaddr.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_vaddr.is_empty()
+    }
+
     pub fn register(&mut self, vaddr: u32, func: LiftedFn) {
         self.by_vaddr.insert(vaddr, func);
     }
@@ -411,6 +478,33 @@ impl FunctionDispatchTable {
     }
 }
 
+/// Why a boot run stopped. Raised with `std::panic::panic_any` from deep inside lifted
+/// code (the host stack mirrors the guest call stack) and caught by the boot runner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Halt {
+    /// Access to an unmapped guest page.
+    Fault { addr: u32, width: u32, write: bool },
+    /// Call/jump to an address with no lifted function registered.
+    UnregisteredTarget { vaddr: u32 },
+    /// The lifter could not translate this instruction (module-relative address).
+    LiftGap { module: &'static str, addr: u32, word: u32 },
+    /// Jump-table index past the recovered table.
+    OobSwitch { module: String, dispatch: u32, index: u32 },
+    /// HLE kernel stop (process exit, deadlock, `svcBreak`, ...).
+    Kernel(String),
+    /// `RuntimeCtx::max_blocks` basic blocks executed (likely a spin loop); `pc` is the
+    /// block about to run.
+    Budget { pc: u32 },
+}
+
+/// Lifted functions of one module (`main` = code.bin with absolute addresses; CROs use
+/// module-relative entry offsets and read their load base from `RuntimeCtx::module_bases`).
+pub struct ModuleFns {
+    pub name: &'static str,
+    /// `(entry offset, thumb, function)`.
+    pub funcs: &'static [(u32, bool, LiftedFn)],
+}
+
 /// Runtime context passed to every lifted function.
 #[derive(Default)]
 pub struct RuntimeCtx {
@@ -421,25 +515,83 @@ pub struct RuntimeCtx {
     pub max_blocks: u32,
     pub blocks_executed: u32,
     pub timed_out: bool,
+    /// Load base of each relocatable (CRO) module slot; lifted CRO code adds this to every
+    /// module-relative address it materialises.
+    pub module_bases: Vec<u32>,
+    /// Guest call stack (callee entry addresses) maintained by `call_vaddr`. It is left as-is
+    /// when a `Halt` unwinds, so it doubles as a backtrace.
+    pub call_stack: Vec<u32>,
+    /// Total dispatched calls and the most recently entered target.
+    pub calls: u64,
+    pub last_entered: u32,
+    /// Every function entry dispatched during a boot run.
+    pub entered: std::collections::HashSet<u32>,
+    /// HLE operating system (present only in boot runs).
+    pub os: Option<Box<hle::Os>>,
+    /// Print every dispatched call with r0-r3, sp and lr (boot debugging).
+    pub trace_calls: bool,
 }
 
 impl RuntimeCtx {
     #[inline]
     pub fn call_vaddr(&mut self, vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
         if let Some(&f) = self.dispatch.by_vaddr.get(&vaddr) {
-            f(cpu, mem, self);
+            if self.os.is_some() {
+                self.calls += 1;
+                self.last_entered = vaddr;
+                self.entered.insert(vaddr);
+                if self.trace_calls {
+                    eprintln!("{:>4} call 0x{vaddr:08X} r0-3 {:08X?} sp {:08X} lr {:08X}", self.call_stack.len(), &cpu.r[..4], cpu.r[13], cpu.r[14]);
+                }
+                self.call_stack.push(vaddr);
+                f(cpu, mem, self);
+                self.call_stack.pop();
+            } else {
+                f(cpu, mem, self);
+            }
         } else if let Some(fb) = self.dispatch.fallback {
             fb(vaddr, cpu, mem, self);
+        } else if self.os.is_some() {
+            std::panic::panic_any(Halt::UnregisteredTarget { vaddr });
         } else {
             panic!("unregistered dispatch target 0x{vaddr:08X}");
         }
     }
 
+    /// Load base of relocatable module `slot` (0 when unset).
+    #[inline]
+    pub fn module_base(&self, slot: u32) -> u32 {
+        self.module_bases.get(slot as usize).copied().unwrap_or(0)
+    }
+
     pub fn trap_oob_switch(&mut self, module: &str, dispatch_addr: u32, index: u32) -> ! {
+        if self.os.is_some() {
+            std::panic::panic_any(Halt::OobSwitch { module: module.to_string(), dispatch: dispatch_addr, index });
+        }
         panic!("out-of-bounds switch in {module} @ 0x{dispatch_addr:08X}: index={index}");
     }
 
-    pub fn hle_svc(&mut self, imm: u32, _cpu: &mut CpuState, _mem: &mut GuestMemory) {
-        panic!("unhandled SVC #0x{imm:02X}");
+    /// Basic-block budget exhausted in boot mode.
+    #[cold]
+    pub fn budget_exhausted(&mut self, pc: u32) -> ! {
+        self.timed_out = true;
+        std::panic::panic_any(Halt::Budget { pc })
+    }
+
+    /// Reached an instruction the lifter could not translate.
+    #[cold]
+    pub fn lift_gap(&mut self, module: &'static str, addr: u32, word: u32) -> ! {
+        std::panic::panic_any(Halt::LiftGap { module, addr, word })
+    }
+
+    pub fn hle_svc(&mut self, imm: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
+        let Some(mut os) = self.os.take() else {
+            panic!("unhandled SVC #0x{imm:02X}");
+        };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| os.svc(imm, cpu, mem, self)));
+        self.os = Some(os);
+        if let Err(p) = r {
+            std::panic::resume_unwind(p);
+        }
     }
 }

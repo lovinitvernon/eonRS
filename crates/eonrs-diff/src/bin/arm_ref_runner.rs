@@ -79,7 +79,7 @@ fn main() {
         let mut mem = GuestMemory {
             base_vaddr: inp.mem_base,
             data: mem_bytes,
-            wrap_addresses: false,
+            wrap_addresses: false, paged: None,
         };
         let mut cpu = CpuState::default();
         cpu.r[..15].copy_from_slice(&inp.r);

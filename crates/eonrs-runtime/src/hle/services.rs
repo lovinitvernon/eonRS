@@ -1,0 +1,809 @@
+//! IPC (`svcSendSyncRequest`) handling for the services hit during startup.
+
+use super::{CallStatus, KObj, Os, RESULT_INVALID_HANDLE, RESULT_NOT_FOUND};
+use crate::ro::{self, CroHelper};
+use crate::{CpuState, GuestMemory, RuntimeCtx};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Archive {
+    RomFs,
+    SaveData,
+    Sdmc,
+    Other(u32),
+}
+
+#[derive(Debug, Clone)]
+pub enum Session {
+    /// A session to a named service (or port).
+    Service(String),
+    /// An open file. RomFS files read from the level-3 image starting at `base`.
+    File { archive: Archive, path: String, base: u64 },
+    Directory { path: String },
+}
+
+impl Session {
+    pub fn label(&self) -> String {
+        match self {
+            Session::Service(n) => n.clone(),
+            Session::File { path, .. } => format!("file {path}"),
+            Session::Directory { path } => format!("dir {path}"),
+        }
+    }
+}
+
+const RESULT_NOT_FORMATTED: u32 = 0xC8A0_4554;
+
+struct Ipc {
+    buf: u32,
+}
+
+impl Ipc {
+    fn r(&self, mem: &GuestMemory, i: u32) -> u32 {
+        mem.read_u32(self.buf + 4 * i)
+    }
+    fn w(&self, mem: &mut GuestMemory, i: u32, v: u32) {
+        mem.write_u32(self.buf + 4 * i, v)
+    }
+    /// Write a response header plus words `[result, rest...]`.
+    fn reply(&self, mem: &mut GuestMemory, cmd: u32, normal: &[u32], translate: &[u32]) {
+        let hdr = (cmd << 16) | ((normal.len() as u32) << 6) | translate.len() as u32;
+        self.w(mem, 0, hdr);
+        for (i, &v) in normal.iter().chain(translate).enumerate() {
+            self.w(mem, 1 + i as u32, v);
+        }
+    }
+}
+
+/// Handle-copy descriptor for `n` handles.
+fn copy_handles(n: u32) -> u32 {
+    (n - 1) << 26
+}
+fn move_handles(n: u32) -> u32 {
+    0x10 | ((n - 1) << 26)
+}
+
+fn read_path(mem: &GuestMemory, ty: u32, ptr: u32, size: u32) -> String {
+    match ty {
+        // ASCII
+        3 => mem.read_cstr(ptr, size as usize),
+        // UTF-16
+        4 => {
+            let mut s = String::new();
+            for i in 0..size / 2 {
+                let c = mem.read_u16(ptr + 2 * i);
+                if c == 0 {
+                    break;
+                }
+                s.push(char::from_u32(u32::from(c)).unwrap_or('?'));
+            }
+            s
+        }
+        // Empty / binary
+        _ => {
+            let words: Vec<String> = (0..size.min(16) / 4).map(|i| format!("{:08X}", mem.read_u32(ptr + 4 * i))).collect();
+            if words.is_empty() { String::new() } else { format!("<bin {}>", words.join(" ")) }
+        }
+    }
+}
+
+fn arg_words(mem: &GuestMemory, ipc: &Ipc, hdr: u32) -> Vec<u32> {
+    let n = ((hdr >> 6) & 0x3F) + (hdr & 0x3F);
+    (0..=n.min(24)).map(|i| ipc.r(mem, i)).collect()
+}
+
+fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
+    let base = service.split(':').next().unwrap_or("");
+    Some(match (base, cmd) {
+        ("srv", 0x1) => "RegisterClient",
+        ("srv", 0x2) => "EnableNotification",
+        ("srv", 0x5) => "GetServiceHandle",
+        ("srv", 0x9) => "Subscribe",
+        ("srv", 0xA) => "Unsubscribe",
+        ("srv", 0xB) => "ReceiveNotification",
+        ("srv", 0xC) => "PublishToSubscriber",
+        ("fs", 0x0801) => "Initialize",
+        ("fs", 0x0802) => "OpenFile",
+        ("fs", 0x0803) => "OpenFileDirectly",
+        ("fs", 0x0804) => "DeleteFile",
+        ("fs", 0x0808) => "CreateFile",
+        ("fs", 0x0809) => "CreateDirectory",
+        ("fs", 0x080B) => "OpenDirectory",
+        ("fs", 0x080C) => "OpenArchive",
+        ("fs", 0x080D) => "ControlArchive",
+        ("fs", 0x080E) => "CloseArchive",
+        ("fs", 0x0817) => "IsSdmcDetected",
+        ("fs", 0x0818) => "IsSdmcWritable",
+        ("fs", 0x0845) => "GetFormatInfo",
+        ("fs", 0x084C) => "FormatSaveData",
+        ("fs", 0x0862) => "SetPriority",
+        ("fs", 0x0863) => "GetPriority",
+        ("fs", 0x0868) => "InitializeWithSdkVersion",
+        ("apt", 0x1) => "GetLockHandle",
+        ("apt", 0x2) => "Initialize",
+        ("apt", 0x3) => "Enable",
+        ("apt", 0x6) => "GetAppletInfo",
+        ("apt", 0x9) => "IsRegistered",
+        ("apt", 0xB) => "InquireNotification",
+        ("apt", 0xD) => "ReceiveParameter",
+        ("apt", 0xE) => "GlanceParameter",
+        ("apt", 0x43) => "NotifyToWait",
+        ("apt", 0x44) => "GetSharedFont",
+        ("apt", 0x4B) => "AppletUtility",
+        ("apt", 0x4E) => "GetStartupArgument",
+        ("apt", 0x4F) => "SetApplicationCpuTimeLimit",
+        ("apt", 0x50) => "GetApplicationCpuTimeLimit",
+        ("apt", 0x55) => "SetScreenCapPostPermission",
+        ("apt", 0x101) => "CheckNew3DSApp",
+        ("apt", 0x102) => "CheckNew3DS",
+        ("gsp", 0x1) => "WriteHWRegs",
+        ("gsp", 0x2) => "WriteHWRegsWithMask",
+        ("gsp", 0x4) => "ReadHWRegs",
+        ("gsp", 0x5) => "SetBufferSwap",
+        ("gsp", 0x8) => "FlushDataCache",
+        ("gsp", 0x9) => "InvalidateDataCache",
+        ("gsp", 0xB) => "SetLcdForceBlack",
+        ("gsp", 0xC) => "TriggerCmdReqQueue",
+        ("gsp", 0x10) => "SetAxiConfigQoSMode",
+        ("gsp", 0x13) => "RegisterInterruptRelayQueue",
+        ("gsp", 0x14) => "UnregisterInterruptRelayQueue",
+        ("gsp", 0x16) => "AcquireRight",
+        ("gsp", 0x17) => "ReleaseRight",
+        ("gsp", 0x18) => "ImportDisplayCaptureInfo",
+        ("gsp", 0x1E) => "SetInternalPriorities",
+        ("gsp", 0x1F) => "StoreDataCache",
+        ("hid", 0xA) => "GetIPCHandles",
+        ("hid", 0x11) => "EnableAccelerometer",
+        ("hid", 0x12) => "DisableAccelerometer",
+        ("hid", 0x13) => "EnableGyroscopeLow",
+        ("hid", 0x14) => "DisableGyroscopeLow",
+        ("hid", 0x15) => "GetGyroscopeLowRawToDpsCoefficient",
+        ("hid", 0x16) => "GetGyroscopeLowCalibrateParam",
+        ("hid", 0x17) => "GetSoundVolume",
+        ("cfg", 0x1) => "GetConfigInfoBlk2",
+        ("cfg", 0x2) => "SecureInfoGetRegion",
+        ("cfg", 0x3) => "GenHashConsoleUnique",
+        ("cfg", 0x4) => "GetRegionCanadaUSA",
+        ("cfg", 0x5) => "GetSystemModel",
+        ("cfg", 0x6) => "GetModelNintendo2DS",
+        ("cfg", 0x9) => "GetCountryCodeString",
+        ("cfg", 0xA) => "GetCountryCodeID",
+        ("ptm", 0x1) => "RegisterAlarmClient",
+        ("ptm", 0x5) => "GetAdapterState",
+        ("ptm", 0x6) => "GetShellState",
+        ("ptm", 0x7) => "GetBatteryLevel",
+        ("ptm", 0x8) => "GetBatteryChargeState",
+        ("ptm", 0x9) => "GetPedometerState",
+        ("ptm", 0xB) => "GetStepHistory",
+        ("ptm", 0xC) => "GetTotalStepCount",
+        ("ndm", 0x1) => "EnterExclusiveState",
+        ("ndm", 0x2) => "LeaveExclusiveState",
+        ("ndm", 0x3) => "QueryExclusiveMode",
+        ("ndm", 0x6) => "SuspendDaemons",
+        ("ndm", 0x7) => "ResumeDaemons",
+        ("ndm", 0x8) => "SuspendScheduler",
+        ("ndm", 0x9) => "ResumeScheduler",
+        ("ndm", 0x14) => "OverrideDefaultDaemons",
+        ("ndm", 0x15) => "ResetDefaultDaemons",
+        ("ndm", 0x16) => "GetDefaultDaemons",
+        ("ldr", 0x1) => "Initialize",
+        ("ldr", 0x2) => "LoadCRR",
+        ("ldr", 0x3) => "UnloadCRR",
+        ("ldr", 0x4) => "LoadCRO",
+        ("ldr", 0x5) => "UnloadCRO",
+        ("ldr", 0x6) => "LinkCRO",
+        ("ldr", 0x7) => "UnlinkCRO",
+        ("ldr", 0x8) => "Shutdown",
+        ("ldr", 0x9) => "LoadCRO_New",
+        _ => return None,
+    })
+}
+
+fn file_cmd_name(cmd: u32) -> Option<&'static str> {
+    Some(match cmd {
+        0x0801 => "OpenSubFile",
+        0x0802 => "Read",
+        0x0803 => "Write",
+        0x0804 => "GetSize",
+        0x0805 => "SetSize",
+        0x0806 => "GetAttributes",
+        0x0807 => "SetAttributes",
+        0x0808 => "Close",
+        0x0809 => "Flush",
+        0x080A => "SetPriority",
+        0x080B => "GetPriority",
+        0x080C => "OpenLinkFile",
+        _ => return None,
+    })
+}
+
+impl Os {
+    pub(super) fn send_sync_request(&mut self, handle: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) -> u32 {
+        let ipc = Ipc { buf: cpu.tpidruro + 0x80 };
+        let hdr = ipc.r(mem, 0);
+        let cmd = hdr >> 16;
+        let args = arg_words(mem, &ipc, hdr);
+        let caller = rt.last_entered;
+        let session = match self.handles.get(&handle) {
+            Some(KObj::Session(s)) => s.clone(),
+            other => {
+                let note = format!("handle 0x{handle:X} is {other:?}");
+                self.record("ipc", format!("<bad handle>::0x{cmd:04X}"), args, CallStatus::Unimplemented, RESULT_INVALID_HANDLE, caller, note);
+                return RESULT_INVALID_HANDLE;
+            }
+        };
+        let (label, known) = match &session {
+            Session::Service(n) => (n.clone(), cmd_name(n, cmd)),
+            Session::File { .. } => ("file".to_string(), file_cmd_name(cmd)),
+            Session::Directory { .. } => ("dir".to_string(), None),
+        };
+        let mut note = String::new();
+        let status = match &session {
+            Session::Service(name) => self.service_call(name, cmd, &ipc, mem, rt, &mut note),
+            Session::File { archive, path, base } => self.file_call(handle, archive.clone(), path, *base, cmd, &ipc, mem, &mut note),
+            Session::Directory { .. } => match cmd {
+                0x0801 => {
+                    ipc.reply(mem, cmd, &[0, 0], &[]);
+                    CallStatus::Stubbed
+                }
+                0x0802 => {
+                    ipc.reply(mem, cmd, &[0], &[]);
+                    CallStatus::Handled
+                }
+                _ => CallStatus::Unimplemented,
+            },
+        };
+        let status = if known.is_none() && status == CallStatus::Handled { CallStatus::Unimplemented } else { status };
+        if status == CallStatus::Unimplemented && known.is_none() {
+            // Unknown command: answer success with zeroed outputs.
+            ipc.reply(mem, cmd, &[0], &[]);
+        }
+        let name = format!("{label}::{}", known.map_or(format!("0x{cmd:04X}"), str::to_string));
+        let result = ipc.r(mem, 1);
+        if !note.is_empty() || matches!(session, Session::File { .. }) {
+            if note.is_empty() {
+                note = session.label();
+            }
+        }
+        self.record("ipc", name, args, status, result, caller, note);
+        0
+    }
+
+    fn open_file(&mut self, mem: &mut GuestMemory, archive: Archive, path: String, flags: u32, note: &mut String) -> Result<u32, u32> {
+        *note = format!("{archive:?}:{path} flags {flags}");
+        match archive {
+            Archive::RomFs => {
+                // Archive 3 with an empty/binary path is the RomFS level-3 image itself.
+                if self.romfs.is_empty() {
+                    return Err(RESULT_NOT_FOUND);
+                }
+                Ok(self.new_handle(KObj::Session(Session::File { archive, path, base: 0 })))
+            }
+            Archive::SaveData => {
+                if !self.save_formatted {
+                    return Err(RESULT_NOT_FORMATTED);
+                }
+                if !self.save.contains_key(&path) {
+                    if flags & 4 == 0 {
+                        return Err(RESULT_NOT_FOUND);
+                    }
+                    self.save.insert(path.clone(), Vec::new());
+                }
+                let _ = mem;
+                Ok(self.new_handle(KObj::Session(Session::File { archive, path, base: 0 })))
+            }
+            _ => Err(RESULT_NOT_FOUND),
+        }
+    }
+
+    fn archive_kind(id: u32) -> Archive {
+        match id {
+            3 => Archive::RomFs,
+            4 => Archive::SaveData,
+            9 => Archive::Sdmc,
+            o => Archive::Other(o),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn file_call(&mut self, handle: u32, archive: Archive, path: &str, base: u64, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, note: &mut String) -> CallStatus {
+        let size = |os: &Os| -> u64 {
+            match archive {
+                Archive::RomFs => os.romfs.len() as u64,
+                _ => os.save.get(path).map_or(0, |v| v.len() as u64),
+            }
+        };
+        match cmd {
+            0x0802 => {
+                let off = u64::from(ipc.r(mem, 1)) | (u64::from(ipc.r(mem, 2)) << 32);
+                let len = ipc.r(mem, 3);
+                let ptr = ipc.r(mem, 5);
+                let total = size(self);
+                let n = (total.saturating_sub(off)).min(u64::from(len)) as usize;
+                let start = (base + off) as usize;
+                let data: Vec<u8> = match archive {
+                    Archive::RomFs => self.romfs[start..start + n].to_vec(),
+                    _ => self.save.get(path).map(|v| v[start..start + n].to_vec()).unwrap_or_default(),
+                };
+                mem.write_bytes(ptr, &data);
+                *note = format!("{path} @0x{off:X} len 0x{len:X} -> 0x{n:X}");
+                ipc.reply(mem, cmd, &[0, n as u32], &[ipc.r(mem, 4), ptr]);
+                CallStatus::Handled
+            }
+            0x0803 => {
+                let off = (u64::from(ipc.r(mem, 1)) | (u64::from(ipc.r(mem, 2)) << 32)) as usize;
+                let len = ipc.r(mem, 3);
+                let ptr = ipc.r(mem, 6);
+                let mut buf = vec![0u8; len as usize];
+                mem.read_bytes(ptr, &mut buf);
+                if archive == Archive::SaveData {
+                    let f = self.save.entry(path.to_string()).or_default();
+                    if f.len() < off + buf.len() {
+                        f.resize(off + buf.len(), 0);
+                    }
+                    f[off..off + buf.len()].copy_from_slice(&buf);
+                }
+                ipc.reply(mem, cmd, &[0, len], &[ipc.r(mem, 5), ptr]);
+                CallStatus::Handled
+            }
+            0x0804 => {
+                let s = size(self);
+                ipc.reply(mem, cmd, &[0, s as u32, (s >> 32) as u32], &[]);
+                CallStatus::Handled
+            }
+            0x0805 => {
+                let n = ipc.r(mem, 1) as usize;
+                if let Some(f) = self.save.get_mut(path) {
+                    f.resize(n, 0);
+                }
+                ipc.reply(mem, cmd, &[0], &[]);
+                CallStatus::Handled
+            }
+            0x0808 => {
+                self.handles.remove(&handle);
+                ipc.reply(mem, cmd, &[0], &[]);
+                CallStatus::Handled
+            }
+            0x0809 | 0x080A => {
+                ipc.reply(mem, cmd, &[0], &[]);
+                CallStatus::Handled
+            }
+            0x080B => {
+                ipc.reply(mem, cmd, &[0, 0], &[]);
+                CallStatus::Handled
+            }
+            0x080C => {
+                let h = self.new_handle(KObj::Session(Session::File { archive, path: path.to_string(), base }));
+                ipc.reply(mem, cmd, &[0], &[move_handles(1), h]);
+                CallStatus::Handled
+            }
+            _ => CallStatus::Unimplemented,
+        }
+    }
+
+    fn service_call(&mut self, name: &str, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, rt: &mut RuntimeCtx, note: &mut String) -> CallStatus {
+        let base = name.split(':').next().unwrap_or("").to_string();
+        let ok = |mem: &mut GuestMemory, extra: &[u32]| {
+            let mut v = vec![0];
+            v.extend_from_slice(extra);
+            ipc.reply(mem, cmd, &v, &[]);
+        };
+        match (base.as_str(), cmd) {
+            // ---- srv: -------------------------------------------------------------
+            ("srv", 0x1 | 0x9 | 0xA | 0xC) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("srv", 0x2) => {
+                let h = self.new_handle(KObj::Semaphore { count: 0, max: 64 });
+                ipc.reply(mem, cmd, &[0], &[copy_handles(1), h]);
+                CallStatus::Handled
+            }
+            ("srv", 0x5) => {
+                let mut raw = [0u8; 8];
+                for i in 0..2 {
+                    raw[4 * i..4 * i + 4].copy_from_slice(&ipc.r(mem, 1 + i as u32).to_le_bytes());
+                }
+                let len = (ipc.r(mem, 3) as usize).min(8);
+                let svc = String::from_utf8_lossy(&raw[..len]).trim_end_matches('\0').to_string();
+                *note = svc.clone();
+                let h = self.new_handle(KObj::Session(Session::Service(svc)));
+                ipc.reply(mem, cmd, &[0], &[move_handles(1), h]);
+                CallStatus::Handled
+            }
+            ("srv", 0xB) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+
+            // ---- fs:USER -------------------------------------------------------------
+            ("fs", 0x0801 | 0x0868 | 0x0862 | 0x080E | 0x080D) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("fs", 0x0863) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+            ("fs", 0x0817 | 0x0818) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+            ("fs", 0x080C) => {
+                let id = ipc.r(mem, 1);
+                let kind = Os::archive_kind(id);
+                let path = read_path(mem, ipc.r(mem, 2), ipc.r(mem, 5), ipc.r(mem, 3));
+                *note = format!("archive 0x{id:X} {path}");
+                match kind {
+                    Archive::SaveData if !self.save_formatted => {
+                        ok(mem, &[]);
+                        ipc.w(mem, 1, RESULT_NOT_FORMATTED);
+                    }
+                    Archive::RomFs | Archive::SaveData | Archive::Sdmc => {
+                        // Archive handle = archive id in the low word.
+                        ok(mem, &[id, 0x4152_4348]);
+                    }
+                    Archive::Other(_) => {
+                        ok(mem, &[]);
+                        ipc.w(mem, 1, RESULT_NOT_FOUND);
+                        return CallStatus::Stubbed;
+                    }
+                }
+                CallStatus::Handled
+            }
+            ("fs", 0x0802) => {
+                let arch = ipc.r(mem, 2);
+                let path = read_path(mem, ipc.r(mem, 4), ipc.r(mem, 9), ipc.r(mem, 5));
+                let flags = ipc.r(mem, 6);
+                match self.open_file(mem, Os::archive_kind(arch), path, flags, note) {
+                    Ok(h) => ipc.reply(mem, cmd, &[0], &[move_handles(1), h]),
+                    Err(e) => ipc.reply(mem, cmd, &[e], &[move_handles(1), 0]),
+                }
+                CallStatus::Handled
+            }
+            ("fs", 0x0803) => {
+                let arch = ipc.r(mem, 2);
+                let apath = read_path(mem, ipc.r(mem, 3), ipc.r(mem, 10), ipc.r(mem, 4));
+                let fpath = read_path(mem, ipc.r(mem, 5), ipc.r(mem, 12), ipc.r(mem, 6));
+                let flags = ipc.r(mem, 7);
+                let r = self.open_file(mem, Os::archive_kind(arch), format!("{apath}{fpath}"), flags, note);
+                match r {
+                    Ok(h) => ipc.reply(mem, cmd, &[0], &[move_handles(1), h]),
+                    Err(e) => ipc.reply(mem, cmd, &[e], &[move_handles(1), 0]),
+                }
+                CallStatus::Handled
+            }
+            ("fs", 0x0808) => {
+                let path = read_path(mem, ipc.r(mem, 4), ipc.r(mem, 10), ipc.r(mem, 5));
+                let size = ipc.r(mem, 7) as usize;
+                *note = path.clone();
+                self.save.insert(path, vec![0; size]);
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("fs", 0x0804) => {
+                let path = read_path(mem, ipc.r(mem, 4), ipc.r(mem, 7), ipc.r(mem, 5));
+                *note = path.clone();
+                self.save.remove(&path);
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("fs", 0x0809) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("fs", 0x080B) => {
+                let path = read_path(mem, ipc.r(mem, 3), ipc.r(mem, 6), ipc.r(mem, 4));
+                *note = path.clone();
+                let h = self.new_handle(KObj::Session(Session::Directory { path }));
+                ipc.reply(mem, cmd, &[0], &[move_handles(1), h]);
+                CallStatus::Handled
+            }
+            ("fs", 0x0845) => {
+                if self.save_formatted {
+                    ok(mem, &[0, 0, 0, 0]);
+                } else {
+                    ok(mem, &[0, 0, 0, 0]);
+                    ipc.w(mem, 1, RESULT_NOT_FORMATTED);
+                }
+                CallStatus::Handled
+            }
+            ("fs", 0x084C) => {
+                self.save_formatted = true;
+                self.save.clear();
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+
+            // ---- apt -------------------------------------------------------------------
+            ("apt", 0x1) => {
+                let h = self.new_handle(KObj::Mutex { locked: false });
+                ipc.reply(mem, cmd, &[0, 0, 0], &[copy_handles(1), h]);
+                CallStatus::Handled
+            }
+            ("apt", 0x2) => {
+                let notify = self.new_handle(KObj::Event { signaled: false, oneshot: true, name: "apt notification".into() });
+                let resume = self.new_handle(KObj::Event { signaled: true, oneshot: true, name: "apt parameter".into() });
+                ipc.reply(mem, cmd, &[0], &[copy_handles(2), notify, resume]);
+                CallStatus::Handled
+            }
+            ("apt", 0x3 | 0x43 | 0x4F | 0x55) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("apt", 0x9) => {
+                ok(mem, &[1]);
+                CallStatus::Handled
+            }
+            ("apt", 0xB) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+            ("apt", 0xD | 0xE) => {
+                // First parameter an application sees: Wakeup from the system (no buffer).
+                ipc.reply(mem, cmd, &[0, 0, 1, 0], &[copy_handles(1), 0, 2, ipc.r(mem, 0x41)]);
+                CallStatus::Handled
+            }
+            ("apt", 0x4E) => {
+                ok(mem, &[0]);
+                CallStatus::Stubbed
+            }
+            ("apt", 0x50) => {
+                ok(mem, &[80]);
+                CallStatus::Handled
+            }
+            ("apt", 0x101 | 0x102) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+            ("apt", 0x4B) => {
+                ok(mem, &[0]);
+                CallStatus::Stubbed
+            }
+
+            // ---- gsp::Gpu (registered but no GPU work yet) --------------------------------
+            ("gsp", 0x13) => {
+                let event = ipc.r(mem, 3);
+                if let Some(KObj::Event { name, .. }) = self.handles.get_mut(&event) {
+                    *name = "gsp interrupt".into();
+                }
+                let shmem = self.alloc_backing(mem, 0x1000);
+                self.gsp = Some((event, shmem));
+                let block = self.new_handle(KObj::MemBlock { backing: shmem, size: 0x1000 });
+                // 0x2A07: "first initialisation" success code, thread index 0.
+                ipc.reply(mem, cmd, &[0x2A07, 0], &[copy_handles(1), block]);
+                CallStatus::Handled
+            }
+            ("gsp", 0x4) => {
+                let size = ipc.r(mem, 2);
+                let ptr = ipc.r(mem, 0x41);
+                mem.write_bytes(ptr, &vec![0; size.min(0x80) as usize]);
+                ipc.reply(mem, cmd, &[0], &[]);
+                CallStatus::Stubbed
+            }
+            ("gsp", 0x16 | 0x17 | 0x14) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("gsp", 0x1 | 0x2 | 0x5 | 0x8 | 0x9 | 0xB | 0xC | 0x10 | 0x1E | 0x1F | 0x18) => {
+                ok(mem, &[]);
+                CallStatus::Stubbed
+            }
+
+            // ---- hid -------------------------------------------------------------------
+            ("hid", 0xA) => {
+                let shmem = self.alloc_backing(mem, 0x2B0);
+                let block = self.new_handle(KObj::MemBlock { backing: shmem, size: 0x1000 });
+                let mut hs = vec![copy_handles(6), block];
+                for n in ["pad0", "pad1", "accel", "gyro", "debugpad"] {
+                    hs.push(self.new_handle(KObj::Event { signaled: false, oneshot: true, name: format!("hid {n}") }));
+                }
+                ipc.reply(mem, cmd, &[0], &hs);
+                CallStatus::Handled
+            }
+            ("hid", 0x11..=0x14) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("hid", 0x15) => {
+                ok(mem, &[14.375f32.to_bits()]);
+                CallStatus::Handled
+            }
+            ("hid", 0x16) => {
+                ok(mem, &[0; 5]);
+                CallStatus::Stubbed
+            }
+            ("hid", 0x17) => {
+                ok(mem, &[0x3F]);
+                CallStatus::Handled
+            }
+
+            // ---- cfg -------------------------------------------------------------------
+            ("cfg", 0x1) => {
+                let (size, block, ptr) = (ipc.r(mem, 1), ipc.r(mem, 2), ipc.r(mem, 4));
+                let mut data = vec![0u8; size as usize];
+                let mut status = CallStatus::Handled;
+                match block {
+                    0x000A_0002 => data[0] = 1, // language: English
+                    0x000B_0000 => {
+                        if size >= 4 {
+                            data[2] = 1; // state/province
+                            data[3] = 49; // country: USA
+                        }
+                    }
+                    0x000A_0000 => {
+                        for (i, c) in "eonRS".encode_utf16().enumerate() {
+                            data[2 * i..2 * i + 2].copy_from_slice(&c.to_le_bytes());
+                        }
+                    }
+                    0x000A_0001 => {
+                        if size >= 2 {
+                            data[0] = 1;
+                            data[1] = 1;
+                        }
+                    }
+                    0x0007_0001 => data[0] = 1, // stereo sound
+                    _ => status = CallStatus::Stubbed,
+                }
+                *note = format!("block 0x{block:08X} size 0x{size:X}");
+                mem.write_bytes(ptr, &data);
+                ipc.reply(mem, cmd, &[0], &[ipc.r(mem, 3), ptr]);
+                status
+            }
+            ("cfg", 0x2) => {
+                ok(mem, &[1]);
+                CallStatus::Handled
+            }
+            ("cfg", 0x3) => {
+                ok(mem, &[0x1234_5678, 0x9ABC]);
+                CallStatus::Handled
+            }
+            ("cfg", 0x4) => {
+                ok(mem, &[1]);
+                CallStatus::Handled
+            }
+            ("cfg", 0x5) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+            ("cfg", 0x6) => {
+                ok(mem, &[1]);
+                CallStatus::Handled
+            }
+            ("cfg", 0x9 | 0xA) => {
+                ok(mem, &[if cmd == 0x9 { 0x5553 } else { 49 }]);
+                CallStatus::Handled
+            }
+
+            // ---- ptm -------------------------------------------------------------------
+            ("ptm", 0x1) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("ptm", 0x5) => {
+                ok(mem, &[1]);
+                CallStatus::Handled
+            }
+            ("ptm", 0x6) => {
+                ok(mem, &[1]);
+                CallStatus::Handled
+            }
+            ("ptm", 0x7) => {
+                ok(mem, &[5]);
+                CallStatus::Handled
+            }
+            ("ptm", 0x8 | 0x9 | 0xC) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+            ("ptm", 0xB) => {
+                ok(mem, &[]);
+                CallStatus::Stubbed
+            }
+
+            // ---- ndm -------------------------------------------------------------------
+            ("ndm", 0x1 | 0x2 | 0x6 | 0x7 | 0x8 | 0x9 | 0x14 | 0x15) => {
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("ndm", 0x3 | 0x16) => {
+                ok(mem, &[0]);
+                CallStatus::Handled
+            }
+
+            // ---- ldr:ro ----------------------------------------------------------------
+            ("ldr", _) if name == "ldr:ro" => self.ro_call(cmd, ipc, mem, rt, note),
+
+            _ => CallStatus::Unimplemented,
+        }
+    }
+
+    fn ro_call(&mut self, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, rt: &mut RuntimeCtx, note: &mut String) -> CallStatus {
+        let image_range = |a: u32, size: u32| a >= 0x0010_0000 && a.checked_add(size).is_some_and(|e| e <= 0x0400_0000);
+        match cmd {
+            0x1 => {
+                let (buf, size, addr) = (ipc.r(mem, 1), ipc.r(mem, 2), ipc.r(mem, 3));
+                *note = format!("crs buffer 0x{buf:08X} size 0x{size:X} -> 0x{addr:08X}");
+                let res = if self.crs.is_some() {
+                    0xD961_2FF9
+                } else if buf & 0xFFF != 0 || addr & 0xFFF != 0 {
+                    0xD901_2FF1
+                } else if size & 0xFFF != 0 {
+                    0xD901_2FF2
+                } else if !image_range(addr, size) {
+                    0xE161_2C0F
+                } else if !mem.pages().alias(addr, buf, size) {
+                    0xD8A1_2C08
+                } else {
+                    match ro::init_crs(mem, &mut self.ro_diag, addr, size) {
+                        Ok(crs) => {
+                            self.crs = Some(crs);
+                            self.loaded_modules.push(super::LoadedModule { name: "static.crs".into(), address: addr, size, slot: None, functions: 0 });
+                            0
+                        }
+                        Err(e) => e,
+                    }
+                };
+                ipc.reply(mem, cmd, &[res], &[]);
+                CallStatus::Handled
+            }
+            0x2 | 0x3 => {
+                ipc.reply(mem, cmd, &[0], &[]);
+                CallStatus::Stubbed
+            }
+            0x4 | 0x9 => {
+                let a: Vec<u32> = (1..=11).map(|i| ipc.r(mem, i)).collect();
+                let (buf, addr, size, data, zero, data_size, bss, bss_size, auto_link, fix_level) =
+                    (a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8] & 0xFF != 0, a[9]);
+                let res: Result<u32, u32> = (|| {
+                    let crs = self.crs.ok_or(0xD961_2FF8u32)?;
+                    if buf & 0xFFF != 0 || addr & 0xFFF != 0 {
+                        return Err(0xD901_2FF1);
+                    }
+                    if size & 0xFFF != 0 {
+                        return Err(0xD901_2FF2);
+                    }
+                    if !image_range(addr, size) {
+                        return Err(0xE161_2C0F);
+                    }
+                    if zero != 0 {
+                        return Err(0xD901_2C1D);
+                    }
+                    if !mem.pages().alias(addr, buf, size) {
+                        return Err(0xD8A1_2C08);
+                    }
+                    let r = ro::load_cro(mem, &mut self.ro_diag, crs, addr, size, data, data_size, bss, bss_size, auto_link, fix_level, cmd == 0x9);
+                    if r.is_err() {
+                        mem.pages().unmap(addr, size);
+                    }
+                    r
+                })();
+                let name = if res.is_ok() { CroHelper::new(addr).module_name(mem) } else { String::new() };
+                *note = format!("{name} buffer 0x{buf:08X} -> 0x{addr:08X} size 0x{size:X} data 0x{data:08X}+0x{data_size:X} bss 0x{bss:08X}+0x{bss_size:X} auto_link {auto_link} fix {fix_level} -> {res:X?}");
+                match res {
+                    Ok(fixed) => {
+                        self.on_module_loaded(rt, name, addr, size);
+                        ipc.reply(mem, cmd, &[0, fixed], &[]);
+                    }
+                    Err(e) => ipc.reply(mem, cmd, &[e, 0], &[]),
+                }
+                CallStatus::Handled
+            }
+            0x6 => {
+                let addr = ipc.r(mem, 1);
+                let res = match self.crs {
+                    Some(crs) => match CroHelper::new(addr).link(mem, &mut self.ro_diag, crs, false) {
+                        Ok(()) => 0,
+                        Err(e) => e,
+                    },
+                    None => 0xD961_2FF8,
+                };
+                ipc.reply(mem, cmd, &[res], &[]);
+                CallStatus::Handled
+            }
+            _ => {
+                ipc.reply(mem, cmd, &[0], &[]);
+                CallStatus::Unimplemented
+            }
+        }
+    }
+}

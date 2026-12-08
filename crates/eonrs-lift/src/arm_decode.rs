@@ -149,6 +149,29 @@ pub enum ArmInsn {
         cond: u8,
         op: VfpInsn,
     },
+    /// `MRC p15, 0, Rd, c13, c0, 3` (read TPIDRURO, the 3DS thread-local storage pointer).
+    ReadTls { cond: u8, rd: u8 },
+    /// `UMULL`/`UMLAL`/`SMULL`/`SMLAL` (`RdHi:RdLo = Rm * Rs [+ RdHi:RdLo]`).
+    LongMul { cond: u8, signed: bool, accumulate: bool, s: bool, rd_hi: u8, rd_lo: u8, rs: u8, rm: u8 },
+    /// `LDREX{B,H,D}` (`size` = 1, 2, 4 or 8 bytes; `D` loads `rt`, `rt+1`).
+    LoadExclusive { cond: u8, size: u8, rt: u8, rn: u8 },
+    /// `STREX{B,H,D}`: `rd` receives 0 on success, 1 on failure.
+    StoreExclusive { cond: u8, size: u8, rd: u8, rt: u8, rn: u8 },
+    /// `CLREX`.
+    ClearExclusive,
+    /// `LDRD`/`STRD` (`rt` must be even; transfers `rt`, `rt+1`).
+    DoubleTransfer {
+        cond: u8,
+        load: bool,
+        pre_index: bool,
+        add: bool,
+        writeback: bool,
+        rn: u8,
+        rt: u8,
+        offset: HalfOffset,
+    },
+    /// `NOP`/`YIELD`/`WFE`/`WFI`/`SEV` (no architectural effect for a single thread).
+    Hint { cond: u8 },
     Unknown(u32),
 }
 
@@ -373,11 +396,21 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
             let target = pc_addr.wrapping_add(8).wrapping_add(signed as u32).wrapping_add(h);
             return ArmInsn::BlxImm { target };
         }
+        if w == 0xF57F_F01F {
+            return ArmInsn::ClearExclusive;
+        }
+        // PLD [rn, #+/-imm12] / PLD [rn, +/-rm, shift]: a cache hint, no architectural effect.
+        if w & 0xFD70_F000 == 0xF550_F000 || w & 0xFD70_F010 == 0xF750_F000 {
+            return ArmInsn::Hint { cond: 14 };
+        }
         return ArmInsn::Unknown(w);
     }
 
     if let Some(op) = decode_vfp(w) {
         return ArmInsn::Vfp { cond, op };
+    }
+    if (w & 0x0FFF_0FFF) == 0x0E1D_0F70 {
+        return ArmInsn::ReadTls { cond, rd: ((w >> 12) & 0xF) as u8 };
     }
     if (w >> 26) & 3 == 0b11 && (w >> 24) & 0xF != 0xF {
         // Any other coprocessor instruction (incl. MRC p15 and unsupported VFP forms).
@@ -503,6 +536,29 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
         if (bits7_4 & 0b1001) == 0b1001 && (bits7_4 & 0b0110) != 0 {
             let sh = (bits7_4 >> 1) & 3; // 01=H, 10=SB, 11=SH
             let load = ((w >> 20) & 1) == 1;
+            if !load && sh != 1 {
+                // L = 0 with SB/SH encodings is LDRD (10) / STRD (11). Odd Rt (or the
+                // r14/r15 pair) is UNPREDICTABLE: treat as not code.
+                let rt = (w >> 12) & 0xF;
+                if rt & 1 == 1 || rt == 14 {
+                    return ArmInsn::Unknown(w);
+                }
+                let offset = if (w >> 22) & 1 == 1 {
+                    HalfOffset::Imm((((w >> 8) & 0xF) << 4) | (w & 0xF))
+                } else {
+                    HalfOffset::Reg((w & 0xF) as u8)
+                };
+                return ArmInsn::DoubleTransfer {
+                    cond,
+                    load: sh == 2,
+                    pre_index: ((w >> 24) & 1) == 1,
+                    add: ((w >> 23) & 1) == 1,
+                    writeback: ((w >> 21) & 1) == 1,
+                    rn: ((w >> 16) & 0xF) as u8,
+                    rt: ((w >> 12) & 0xF) as u8,
+                    offset,
+                };
+            }
             let signed = (sh & 2) != 0;
             let halfword = (sh & 1) != 0;
             let is_imm = ((w >> 22) & 1) == 1;
@@ -525,6 +581,49 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
                 rd: ((w >> 12) & 0xF) as u8,
                 offset,
             };
+        }
+
+        // Rest of the multiply / synchronisation space (bits 7..4 == 1001).
+        if bits7_4 == 0b1001 {
+            if (w & 0x0F80_00F0) == 0x0080_0090 {
+                return ArmInsn::LongMul {
+                    cond,
+                    signed: (w >> 22) & 1 == 1,
+                    accumulate: (w >> 21) & 1 == 1,
+                    s: (w >> 20) & 1 == 1,
+                    rd_hi: ((w >> 16) & 0xF) as u8,
+                    rd_lo: ((w >> 12) & 0xF) as u8,
+                    rs: ((w >> 8) & 0xF) as u8,
+                    rm: (w & 0xF) as u8,
+                };
+            }
+            let size = match (w >> 21) & 3 {
+                0 => 4,
+                1 => 8,
+                2 => 1,
+                _ => 2,
+            };
+            if (w & 0x0F90_0FFF) == 0x0190_0F9F {
+                return ArmInsn::LoadExclusive { cond, size, rt: ((w >> 12) & 0xF) as u8, rn: ((w >> 16) & 0xF) as u8 };
+            }
+            if (w & 0x0F90_0FF0) == 0x0180_0F90 {
+                return ArmInsn::StoreExclusive {
+                    cond,
+                    size,
+                    rd: ((w >> 12) & 0xF) as u8,
+                    rt: (w & 0xF) as u8,
+                    rn: ((w >> 16) & 0xF) as u8,
+                };
+            }
+            // SWP/SWPB, UMAAL and anything else here.
+            return ArmInsn::Unknown(w);
+        }
+
+        // Miscellaneous space: TST/TEQ/CMP/CMN encodings with S = 0 are MRS/MSR,
+        // saturating arithmetic, signed halfword multiplies, BKPT, ... (BX/BLX/CLZ were
+        // matched above). Never lift these as data processing.
+        if (w >> 23) & 3 == 0b10 && (w >> 20) & 1 == 0 {
+            return ArmInsn::Unknown(w);
         }
 
         // Data processing (register)
@@ -558,6 +657,13 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
     }
 
     // op27_25 == 0b001: Data processing (immediate)
+    if op27_25 == 0b001 && (w >> 23) & 3 == 0b10 && (w >> 20) & 1 == 0 {
+        // MSR (immediate) and hints share the TST/TEQ/CMP/CMN-without-S encodings.
+        if (w & 0x0FFF_FF00) == 0x0320_F000 && (w & 0xFF) <= 4 {
+            return ArmInsn::Hint { cond };
+        }
+        return ArmInsn::Unknown(w);
+    }
     if op27_25 == 0b001 {
         let op = DataOp::from_bits((w >> 21) & 0xF);
         let s = ((w >> 20) & 1) == 1;
