@@ -16,7 +16,10 @@ pub mod sha256;
 pub use blz::decompress_blz;
 pub use bundle::{GameImage, LoadOptions};
 pub use code_bin::{CodeBin, CodeSection, CodeSectionKind, LayoutSource};
-pub use container::{extract_container, extract_container_from_reader, ExtractedContainer};
+pub use container::{
+    extract_container, extract_container_from_reader, romfs_file_hashes, romfs_file_hashes_from_reader,
+    ExtractedContainer,
+};
 pub use cro::{
     CroHeader, CroModule, ExportedNamedSymbol, ImportModule, Relocation, Segment, SegmentId,
     SegmentTag,

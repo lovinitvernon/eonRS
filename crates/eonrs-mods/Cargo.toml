@@ -1,0 +1,14 @@
+[package]
+name = "eonrs-mods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Mod discovery, validation, conflict checks and the apply hook for the eonRS launcher."
+
+[dependencies]
+eonrs-loader = { path = "../eonrs-loader" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+zip.workspace = true

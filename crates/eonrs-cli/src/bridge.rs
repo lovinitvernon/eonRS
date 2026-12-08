@@ -4,11 +4,13 @@
 //! as the legacy Python bridge, backed directly by `eonrs-loader` (zero Python dependency).
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eonrs_loader::{prepare_from_containers, GameImage, LoadOptions, LoaderError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::mods_ops;
 
 const PROTOCOL_VERSION: u32 = 1;
 
@@ -239,7 +241,15 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
                 .unwrap_or_else(default_user_data_dir);
 
             match prepare_from_containers(&base_path, &update_path, &output_dir) {
-                Ok(rep) => Ok(json!({
+                Ok(rep) => {
+                    // Hash every original file (paths and hashes only) so mods that ship an
+                    // unmodified game file can be refused.
+                    let originals = eonrs_mods::OriginalIndex::build(Path::new(&rep.output_dir), &base_path, &update_path);
+                    let originals_files = originals.as_ref().map_or(0, |i| i.files.len());
+                    let originals_error = originals.err().map(|e| e.to_string());
+                    Ok(json!({
+                    "originals_indexed": originals_files,
+                    "originals_error": originals_error,
                     "ready": true,
                     "edition": rep.edition.label(),
                     "code_sha256": rep.code_sha256,
@@ -254,7 +264,8 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
                         rep.cro_count,
                         rep.output_dir
                     )
-                })),
+                    }))
+                }
                 Err(e @ LoaderError::EncryptedContainer { .. }) => {
                     Err(("encrypted_container".to_string(), e.to_string()))
                 }
@@ -264,10 +275,29 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
                 Err(e) => Err(("prepare_failed".to_string(), e.to_string())),
             }
         }
-        "launch" => Err((
-            "runtime_not_ready".to_string(),
-            "Whole-game static recompilation runtime is not built yet (currently at Step 4: 20/20 matched ARM functions verified).".to_string(),
-        )),
+        "list_mods" => mods_ops::list_mods(payload, &default_user_data_dir()),
+        "set_mod_enabled" => mods_ops::set_mod_enabled(payload, &default_user_data_dir()),
+        "set_mod_order" => mods_ops::set_mod_order(payload, &default_user_data_dir()),
+        "check_conflicts" => mods_ops::check_conflicts(payload, &default_user_data_dir()),
+        "install_mod" => mods_ops::install_mod(payload, &default_user_data_dir()),
+        "launch" => {
+            // Hand the enabled mods to the apply hook first; it applies nothing yet.
+            let mods_note = match mods_ops::apply_enabled(payload, &default_user_data_dir()) {
+                Ok(rep) if !rep.mods.is_empty() => {
+                    let ready = rep.mods.iter().filter(|m| m.status == eonrs_mods::ApplyStatus::Ready).count();
+                    format!(
+                        " {} enabled mods ({ready} ready, {} need the runtime) were not applied.",
+                        rep.mods.len(),
+                        rep.mods.len() - ready
+                    )
+                }
+                _ => String::new(),
+            };
+            Err((
+                "runtime_not_ready".to_string(),
+                format!("Whole-game static recompilation runtime is not built yet (currently at Step 4: 20/20 matched ARM functions verified).{mods_note}"),
+            ))
+        }
         other => Err((
             "unknown_operation".to_string(),
             format!("unsupported bridge operation: {other}"),

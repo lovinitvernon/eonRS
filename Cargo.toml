@@ -7,6 +7,7 @@ members = [
     "crates/eonrs-lift",
     "crates/eonrs-diff",
     "crates/eonrs-cli",
+    "crates/eonrs-mods",
 ]
 
 [workspace.package]
@@ -18,4 +19,6 @@ license = "MIT OR Apache-2.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+toml = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

@@ -1,4 +1,5 @@
 mod bridge;
+mod mods_ops;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

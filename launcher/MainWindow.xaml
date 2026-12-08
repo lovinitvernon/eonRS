@@ -166,6 +166,21 @@
                         </RadioButton>
 
                         <RadioButton GroupName="SidebarNav" Style="{StaticResource SidebarNavButton}"
+                                     IsChecked="{Binding IsModsSelected}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 2,5 L 9,2 L 16,5 L 9,8 Z M 2,9 L 9,12 L 16,9 M 2,13 L 9,16 L 16,13"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      StrokeThickness="1.6" StrokeLineJoin="Round"
+                                      Width="15" Height="15" Stretch="Uniform" Margin="0,0,10,0" />
+                                <TextBlock Text="Mods" VerticalAlignment="Center" />
+                                <Ellipse Width="7" Height="7" Fill="{DynamicResource Launcher.Warn}"
+                                         Margin="8,0,0,0" VerticalAlignment="Center"
+                                         ToolTip="Some mods have conflicts or missing dependencies"
+                                         Visibility="{Binding ModsHaveIssues, Converter={StaticResource BooleanVisibility}}" />
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton GroupName="SidebarNav" Style="{StaticResource SidebarNavButton}"
                                      IsChecked="{Binding IsUpdatesSelected}">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="M 9,2 L 10.8,6.8 L 16,8.5 L 10.8,10.2 L 9,15 L 7.2,10.2 L 2,8.5 L 7.2,6.8 Z"
@@ -343,6 +358,177 @@
                 </ScrollViewer>
 
                 <!-- ========================================================= -->
+                <!-- PAGE: MODS                                                -->
+                <!-- ========================================================= -->
+                <Grid Grid.Row="0" x:Name="ModsPage" AllowDrop="True" Background="Transparent"
+                      DragOver="OnModsDragOver" Drop="OnModsDrop"
+                      Visibility="{Binding IsModsSelected, Converter={StaticResource BooleanVisibility}}"
+                      Margin="34,52,34,20">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,12" MaxWidth="980" HorizontalAlignment="Stretch">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Mods" FontSize="24" FontWeight="Bold" Margin="0,0,0,6" />
+                            <TextBlock Text="{Binding ModsSummary}" Foreground="{DynamicResource Launcher.TextMuted}" TextWrapping="Wrap" />
+                            <TextBlock Foreground="{DynamicResource Launcher.TextSubtle}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap">
+                                <Run Text="Drag a mod by its handle to change the load order: lower in the list loads later and wins conflicts. Drop a .zip anywhere here to install it." />
+                            </TextBlock>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                            <Button Content="Refresh" Command="{Binding RefreshModsCommand}" Padding="14,8" Margin="0,0,8,0" />
+                            <Button Content="Open mods folder" Command="{Binding OpenModsFolderCommand}" Padding="14,8"
+                                    ToolTip="{Binding EffectiveModsFolder}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border Grid.Row="1" Style="{StaticResource GlassCard}" Padding="14,10" Margin="0,0,0,12"
+                            MaxWidth="980" HorizontalAlignment="Stretch"
+                            Visibility="{Binding HasModsFeedback, Converter={StaticResource BooleanVisibility}}">
+                        <TextBlock Text="{Binding ModsFeedback}" Foreground="{DynamicResource Launcher.Warn}" TextWrapping="Wrap" FontSize="12.5" />
+                    </Border>
+
+                    <Border Grid.Row="2" Style="{StaticResource GlassCard}" Padding="26" MaxWidth="980" HorizontalAlignment="Stretch"
+                            VerticalAlignment="Top"
+                            Visibility="{Binding HasNoMods, Converter={StaticResource BooleanVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="No mods installed" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6" />
+                            <TextBlock Foreground="{DynamicResource Launcher.TextMuted}" TextWrapping="Wrap">
+                                <Run Text="Drop a mod .zip here, or put mod folders and .zip files in" />
+                                <Run Text="{Binding EffectiveModsFolder, Mode=OneWay}" FontFamily="Consolas" />
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <ListBox Grid.Row="2" x:Name="ModsList" ItemsSource="{Binding Mods}"
+                             MaxWidth="980" HorizontalAlignment="Stretch" VerticalAlignment="Top"
+                             AllowDrop="True" Padding="4"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             PreviewMouseLeftButtonDown="OnModsListMouseDown"
+                             PreviewMouseMove="OnModsListMouseMove">
+                        <ListBox.Style>
+                            <Style TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasNoMods}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ListBox.Style>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- drag handle + position -->
+                                    <Border Grid.Column="0" x:Name="DragHandle" Tag="drag-handle" Background="Transparent"
+                                            Cursor="SizeAll" Padding="2,4,10,4" VerticalAlignment="Top"
+                                            ToolTip="Drag to change the load order">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M 0,0 h 2 v 2 h -2 Z M 5,0 h 2 v 2 h -2 Z M 0,5 h 2 v 2 h -2 Z M 5,5 h 2 v 2 h -2 Z M 0,10 h 2 v 2 h -2 Z M 5,10 h 2 v 2 h -2 Z"
+                                                  Fill="{DynamicResource Launcher.TextMuted}" Width="7" Height="12" Stretch="Uniform"
+                                                  VerticalAlignment="Center" IsHitTestVisible="False" />
+                                            <TextBlock Text="{Binding OrderLabel}" Width="22" TextAlignment="Right" FontSize="12"
+                                                       Foreground="{DynamicResource Launcher.TextMuted}" VerticalAlignment="Center"
+                                                       IsHitTestVisible="False" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Top" Margin="4,3,14,0"
+                                              IsChecked="{Binding IsEnabled}" IsEnabled="{Binding IsValid}"
+                                              ToolTip="Enable or disable this mod" />
+
+                                    <StackPanel Grid.Column="2">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Byline}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Bottom"
+                                                       Foreground="{DynamicResource Launcher.TextMuted}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Description}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                   Foreground="{DynamicResource Launcher.TextMuted}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Description}" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <ItemsControl ItemsSource="{Binding Problems}" Margin="0,4,0,0">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding StringFormat='⚠ {0}'}" FontSize="12" TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource Launcher.Danger}" Margin="0,1" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <ItemsControl ItemsSource="{Binding Conflicts}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding StringFormat='⇄ {0}'}" FontSize="12" TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource Launcher.Warn}" Margin="0,1" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <ItemsControl ItemsSource="{Binding Warnings}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding StringFormat='· {0}'}" FontSize="11.5" TextWrapping="Wrap"
+                                                               Foreground="{DynamicResource Launcher.TextSubtle}" Margin="0,1" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
+                                        <Border Style="{StaticResource BadgePill}" Margin="0,0,6,0" ToolTip="Game">
+                                            <TextBlock Text="{Binding GameLabel}" FontSize="11" />
+                                        </Border>
+                                        <Border Style="{StaticResource BadgePill}" Margin="0,0,6,0" ToolTip="What the mod changes"
+                                                Visibility="{Binding HasTypes, Converter={StaticResource BooleanVisibility}}">
+                                            <TextBlock Text="{Binding TypesLabel}" FontSize="11" />
+                                        </Border>
+                                        <Border CornerRadius="11" Padding="9,3" BorderThickness="1" ToolTip="{Binding StatusTip}">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource Launcher.DangerTint}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource Launcher.Danger}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Status}" Value="ready">
+                                                            <Setter Property="Background" Value="{DynamicResource Launcher.OkTint}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource Launcher.Ok}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="needs_runtime">
+                                                            <Setter Property="Background" Value="{DynamicResource Launcher.AccentTint}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource Launcher.Warn}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding StatusLabel}" FontSize="11" FontWeight="SemiBold" />
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+
+                <!-- ========================================================= -->
                 <!-- PAGE 3: WHAT'S NEW                                        -->
                 <!-- ========================================================= -->
                 <ScrollViewer Grid.Row="0"
@@ -420,6 +606,31 @@
                                 <TextBlock Grid.Row="4" Grid.Column="0" Text="Experimental Widescreen" VerticalAlignment="Center" Margin="0,8" />
                                 <CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding ExperimentalWidescreen}" VerticalAlignment="Center" Margin="0,8" />
                             </Grid>
+                        </Border>
+
+                        <Border Background="{DynamicResource Launcher.CardGlass}"
+                                BorderBrush="{DynamicResource Launcher.Border}"
+                                BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,16,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Mods folder" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{DynamicResource Launcher.TextMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8">
+                                    <Run Text="Leave empty for the default:" />
+                                    <Run Text="{Binding EffectiveModsFolder, Mode=OneWay}" FontFamily="Consolas" />
+                                </TextBlock>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding ModsFolder, UpdateSourceTrigger=LostFocus}"
+                                             Padding="10,7" Margin="0,0,10,0" />
+                                    <Button Grid.Column="1" Content="Browse…" Command="{Binding BrowseModsFolderCommand}"
+                                            Padding="12,7" Margin="0,0,8,0" />
+                                    <Button Grid.Column="2" Content="Default" Command="{Binding ResetModsFolderCommand}"
+                                            Padding="12,7" />
+                                </Grid>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>

@@ -17,12 +17,21 @@ public static class SettingsStore
         public string PresentationFilter { get; set; } = "Linear";
         public bool ExperimentalWidescreen { get; set; }
         public string ThemeId { get; set; } = "duo";
+        // Mods: the eonrs-cli bridge also writes EnabledMods and ModOrder (set_mod_enabled,
+        // set_mod_order); call Reload() after those requests so Save() keeps its values.
+        public string ModsFolder { get; set; } = "";
+        public List<string> EnabledMods { get; set; } = [];
+        public List<string> ModOrder { get; set; } = [];
     }
 
     private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "eonRS", "Launcher");
-    private static readonly string FilePath = Path.Combine(Folder, "settings.json");
+    public static readonly string FilePath = Path.Combine(Folder, "settings.json");
+
+    public static readonly string DefaultModsFolder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "eonRS", "mods");
     private static Settings _settings = Load();
 
     public static string BaseGamePath
@@ -75,6 +84,20 @@ public static class SettingsStore
         get => _settings.ThemeId;
         set { _settings.ThemeId = value; Save(); }
     }
+
+    /// <summary>Configured mods folder; empty means <see cref="DefaultModsFolder"/>.</summary>
+    public static string ModsFolder
+    {
+        get => _settings.ModsFolder;
+        set { _settings.ModsFolder = value?.Trim() ?? ""; Save(); }
+    }
+    public static string EffectiveModsFolder =>
+        string.IsNullOrWhiteSpace(_settings.ModsFolder) ? DefaultModsFolder : _settings.ModsFolder;
+    public static IReadOnlyList<string> EnabledMods => _settings.EnabledMods;
+    public static IReadOnlyList<string> ModOrder => _settings.ModOrder;
+
+    /// <summary>Re-read settings.json after the bridge changed it.</summary>
+    public static void Reload() => _settings = Load();
 
     private static Settings Load()
     {

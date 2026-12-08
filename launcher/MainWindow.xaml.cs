@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -22,6 +24,15 @@ public partial class MainWindow : Window
         await ViewModel.InitializeAsync();
 
         var args = Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == "--page")
+            {
+                ViewModel.SelectedPage = args[i + 1];
+                if (args[i + 1] == "mods")
+                    await ViewModel.RefreshModsAsync();
+            }
+        }
         for (int i = 0; i < args.Length - 1; i++)
         {
             if (args[i] == "--screenshot")
@@ -67,4 +78,85 @@ public partial class MainWindow : Window
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    // ------------------------------------------------------------ Mods page drag and drop
+    private const string ModDragFormat = "eonRS.ModItem";
+    private Point _dragStart;
+    private ModItemViewModel? _dragItem;
+
+    private static T? FindAncestor<T>(DependencyObject? d) where T : DependencyObject
+    {
+        while (d is not null and not T)
+            d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return d as T;
+    }
+
+    private static bool IsOnDragHandle(DependencyObject? d)
+    {
+        while (d is not null and not ListBoxItem)
+        {
+            if (d is FrameworkElement { Tag: "drag-handle" })
+                return true;
+            d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        }
+        return false;
+    }
+
+    private void OnModsListMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragItem = null;
+        if (!IsOnDragHandle(e.OriginalSource as DependencyObject))
+            return;
+        _dragStart = e.GetPosition(ModsList);
+        _dragItem = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as ModItemViewModel;
+    }
+
+    private void OnModsListMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_dragItem is null || e.LeftButton != MouseButtonState.Pressed)
+            return;
+        var delta = e.GetPosition(ModsList) - _dragStart;
+        if (Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance &&
+            Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance)
+            return;
+        var item = _dragItem;
+        _dragItem = null;
+        DragDrop.DoDragDrop(ModsList, new DataObject(ModDragFormat, item), DragDropEffects.Move);
+    }
+
+    private void OnModsDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(ModDragFormat) ? DragDropEffects.Move
+            : e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void OnModsDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetData(ModDragFormat) is ModItemViewModel dragged)
+        {
+            var target = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+            int index;
+            if (target?.DataContext is ModItemViewModel over)
+            {
+                index = ViewModel.Mods.IndexOf(over);
+                // dropping on the lower half of a row puts the mod after it
+                if (e.GetPosition(target).Y > target.ActualHeight / 2 && ViewModel.Mods.IndexOf(dragged) > index)
+                    index++;
+                else if (e.GetPosition(target).Y <= target.ActualHeight / 2 && ViewModel.Mods.IndexOf(dragged) < index)
+                    index--;
+            }
+            else
+            {
+                index = ViewModel.Mods.Count - 1;
+            }
+            await ViewModel.MoveModAsync(dragged, index);
+        }
+        else if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            await ViewModel.InstallModsAsync(files);
+        }
+    }
 }

@@ -320,6 +320,124 @@ fn extract_romfs_cros<R: Read + Seek>(
     Ok(())
 }
 
+/// SHA-256 and size of every RomFS file in a `.3ds`/`.cci`/`.cia`, keyed by its RomFS path
+/// (`"a/0/1/3"`, `"DllBattle.cro"`). Reads one file at a time; returns hashes, never bytes.
+/// Used to recognise unmodified original game files inside mods.
+pub fn romfs_file_hashes(path: &Path) -> Result<BTreeMap<String, (u64, String)>> {
+    let mut file = File::open(path).map_err(|source| io_err(&path.display().to_string(), source))?;
+    romfs_file_hashes_from_reader(&mut file, &path.display().to_string())
+}
+
+/// [`romfs_file_hashes`] over any `Read + Seek` stream.
+pub fn romfs_file_hashes_from_reader<R: Read + Seek>(
+    reader: &mut R,
+    display_name: &str,
+) -> Result<BTreeMap<String, (u64, String)>> {
+    let ncch_off = locate_ncch_offset(reader, display_name)?;
+    let mut hdr = [0u8; 0x200];
+    read_exact_at(reader, ncch_off, &mut hdr, display_name)?;
+    if &hdr[0x100..0x104] != b"NCCH" {
+        return Err(LoaderError::InvalidContainer {
+            path: display_name.to_string(),
+            reason: "expected NCCH magic".to_string(),
+        });
+    }
+    if (hdr[0x18F] & 0x04) == 0 {
+        return Err(LoaderError::EncryptedContainer { path: display_name.to_string() });
+    }
+    let romfs_off_mu = u32::from_le_bytes(hdr[0x1B0..0x1B4].try_into().unwrap()) as u64;
+    let romfs_size_mu = u32::from_le_bytes(hdr[0x1B4..0x1B8].try_into().unwrap()) as u64;
+    let mut out = BTreeMap::new();
+    if romfs_size_mu == 0 {
+        return Ok(out);
+    }
+    let romfs_off = ncch_off + romfs_off_mu * MEDIA_UNIT;
+    let mut ivfc = [0u8; 0x60];
+    read_exact_at(reader, romfs_off, &mut ivfc, display_name)?;
+    if &ivfc[0..4] != b"IVFC" {
+        return Err(LoaderError::InvalidContainer {
+            path: display_name.to_string(),
+            reason: format!("expected IVFC magic at RomFS 0x{romfs_off:X}"),
+        });
+    }
+    let master_hash_size = u32::from_le_bytes(ivfc[0x08..0x0C].try_into().unwrap()) as u64;
+    let l3_block_log2 = u32::from_le_bytes(ivfc[0x4C..0x50].try_into().unwrap());
+    let l3_block = 1u64.checked_shl(l3_block_log2).unwrap_or(0x1000).max(0x1000);
+    let level3_off = romfs_off + align_up(0x60 + master_hash_size, l3_block);
+    let mut l3_hdr = [0u8; 0x28];
+    read_exact_at(reader, level3_off, &mut l3_hdr, display_name)?;
+    let dir_meta_off = u32::from_le_bytes(l3_hdr[0x0C..0x10].try_into().unwrap()) as u64;
+    let dir_meta_len = u32::from_le_bytes(l3_hdr[0x10..0x14].try_into().unwrap()) as usize;
+    let file_meta_off = u32::from_le_bytes(l3_hdr[0x1C..0x20].try_into().unwrap()) as u64;
+    let file_meta_len = u32::from_le_bytes(l3_hdr[0x20..0x24].try_into().unwrap()) as usize;
+    let file_data_off = u32::from_le_bytes(l3_hdr[0x24..0x28].try_into().unwrap()) as u64;
+    if dir_meta_len < 0x18 || file_meta_len == 0 {
+        return Ok(out);
+    }
+    let mut dir_meta = vec![0u8; dir_meta_len];
+    read_exact_at(reader, level3_off + dir_meta_off, &mut dir_meta, display_name)?;
+    let mut file_meta = vec![0u8; file_meta_len];
+    read_exact_at(reader, level3_off + file_meta_off, &mut file_meta, display_name)?;
+    let u32_at = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+
+    // (dir offset, path prefix); iterative walk with a visit limit against malformed tables.
+    let mut stack = vec![(0u32, String::new())];
+    let mut seen = std::collections::HashSet::new();
+    let mut visits = 0usize;
+    while let Some((dir, prefix)) = stack.pop() {
+        if !seen.insert(dir) {
+            continue;
+        }
+        visits += 1;
+        if visits > 200_000 {
+            break;
+        }
+        let d = dir as usize;
+        if d + 0x18 > dir_meta.len() {
+            continue;
+        }
+        let mut child = u32_at(&dir_meta, d + 0x08);
+        while child != u32::MAX && (child as usize) + 0x18 <= dir_meta.len() && visits <= 200_000 {
+            visits += 1;
+            let c = child as usize;
+            let name_len = u32_at(&dir_meta, c + 0x14) as usize;
+            let name = dir_meta
+                .get(c + 0x18..c + 0x18 + name_len)
+                .map(decode_utf16le)
+                .unwrap_or_default();
+            if !seen.contains(&child) {
+                stack.push((child, format!("{prefix}{name}/")));
+            }
+            let next = u32_at(&dir_meta, c + 0x04);
+            if next == child {
+                break;
+            }
+            child = next;
+        }
+        let mut f = u32_at(&dir_meta, d + 0x0C);
+        while f != u32::MAX && (f as usize) + 0x20 <= file_meta.len() && visits <= 200_000 {
+            visits += 1;
+            let o = f as usize;
+            let data_off = u64::from_le_bytes(file_meta[o + 0x08..o + 0x10].try_into().unwrap());
+            let size = u64::from_le_bytes(file_meta[o + 0x10..o + 0x18].try_into().unwrap());
+            let name_len = u32_at(&file_meta, o + 0x1C) as usize;
+            let name = file_meta
+                .get(o + 0x20..o + 0x20 + name_len)
+                .map(decode_utf16le)
+                .unwrap_or_default();
+            let mut data = vec![0u8; size as usize];
+            read_exact_at(reader, level3_off + file_data_off + data_off, &mut data, display_name)?;
+            out.insert(format!("{prefix}{name}"), (size, crate::sha256::sha256_hex(&data)));
+            let next = u32_at(&file_meta, o + 0x04);
+            if next == f {
+                break;
+            }
+            f = next;
+        }
+    }
+    Ok(out)
+}
+
 fn decode_utf16le(bytes: &[u8]) -> String {
     let units: Vec<u16> = bytes
         .chunks_exact(2)
@@ -400,7 +518,9 @@ mod tests {
         ncch[l3 + 0x20..l3 + 0x24].copy_from_slice(&0x80u32.to_le_bytes()); // file_meta_len
         ncch[l3 + 0x24..l3 + 0x28].copy_from_slice(&0x100u32.to_le_bytes()); // file_data_off
 
-        // Root dir meta at l3 + 0x40: first_file_off = 0
+        // Root dir meta at l3 + 0x40: no sibling, no child dir, first_file_off = 0
+        ncch[l3 + 0x44..l3 + 0x48].copy_from_slice(&u32::MAX.to_le_bytes());
+        ncch[l3 + 0x48..l3 + 0x4C].copy_from_slice(&u32::MAX.to_le_bytes());
         ncch[l3 + 0x4C..l3 + 0x50].copy_from_slice(&0u32.to_le_bytes());
 
         // File 0 meta at l3 + 0x80
@@ -433,6 +553,10 @@ mod tests {
         assert_eq!(out.program_id, 0x00040000_0011C500);
         assert_eq!(out.code_bin.as_deref(), Some(&b"CODE_BYTES"[..]));
         assert_eq!(out.cro_files.get("DllTest.cro").map(Vec::as_slice), Some(&b"CRO_BYTES"[..]));
+
+        let hashes = romfs_file_hashes_from_reader(&mut cursor, "test.3ds").expect("hash RomFS");
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(hashes["DllTest.cro"], (9, crate::sha256::sha256_hex(b"CRO_BYTES")));
     }
 
     #[test]
