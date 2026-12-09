@@ -6,7 +6,7 @@
 //! coordinates are `(ndc + 1) * half_size + corner`; depth is `z / w * DEPTHMAP_SCALE +
 //! DEPTHMAP_OFFSET`. Pixels are sampled at their centres with a top-left fill rule.
 
-use crate::fragment::write_fragment;
+use crate::fragment::{write_fragment, Fate};
 use crate::regs::{f24, id, s10, FramebufferConfig, PrimitiveMode};
 use crate::shader::Vec4;
 use crate::tev::{self, Inputs};
@@ -49,13 +49,13 @@ impl OutputVertex {
 }
 
 /// Map shader output registers to semantics. `SH_OUTMAP_Oi` describes the i-th output
-/// register enabled in `VSH_OUTMAP_MASK`, one semantic per component.
-pub fn map_outputs(regs: &[u32], out: &[Vec4; 16]) -> OutputVertex {
+/// register enabled in `mask` (the last shader stage's `OUTMAP_MASK`: the vertex shader's
+/// 0x2BD, or the geometry shader's 0x28D when it is in use), one semantic per component.
+pub fn map_outputs(regs: &[u32], mask: u16, out: &[Vec4; 16]) -> OutputVertex {
     let mut v = OutputVertex::default();
     let total = (regs[id::SH_OUTMAP_TOTAL as usize] & 7) as usize;
-    let mask = regs[0x2BD] & 0xFFFF;
-    let enabled: Vec<usize> = (0..16).filter(|r| mask >> r & 1 != 0).collect();
-    for (i, &reg) in enabled.iter().enumerate().take(total) {
+    let enabled = (0..16).filter(|r| mask >> r & 1 != 0);
+    for (i, reg) in enabled.enumerate().take(total) {
         let map = regs[(id::SH_OUTMAP_O0 as usize) + i];
         for (c, value) in out[reg].iter().enumerate() {
             let s = ((map >> (8 * c)) & 0x1F) as usize;
@@ -67,18 +67,27 @@ pub fn map_outputs(regs: &[u32], out: &[Vec4; 16]) -> OutputVertex {
     v
 }
 
-/// Triangle list, strip and fan assembly.
+/// Triangle list, strip and fan assembly. Geometry mode groups vertices in threes like a
+/// list; a pending winding request (from a geometry shader's SETEMIT) swaps the first two
+/// vertices of the next triangle.
 #[derive(Default)]
 pub struct PrimitiveAssembler {
     buf: [OutputVertex; 2],
     count: usize,
     flip: bool,
+    winding: bool,
 }
 
 impl PrimitiveAssembler {
     pub fn restart(&mut self) {
         self.count = 0;
         self.flip = false;
+        self.winding = false;
+    }
+
+    /// Reverse the winding of the next triangle completed in geometry mode.
+    pub fn set_winding(&mut self) {
+        self.winding = true;
     }
 
     pub fn push(&mut self, v: OutputVertex, mode: PrimitiveMode) -> Option<[OutputVertex; 3]> {
@@ -90,7 +99,12 @@ impl PrimitiveAssembler {
                     None
                 } else {
                     self.count = 0;
-                    Some([self.buf[0], self.buf[1], v])
+                    if mode == PrimitiveMode::Geometry && self.winding {
+                        self.winding = false;
+                        Some([self.buf[1], self.buf[0], v])
+                    } else {
+                        Some([self.buf[0], self.buf[1], v])
+                    }
                 }
             }
             PrimitiveMode::Strip => {
@@ -185,6 +199,7 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
     }
     let poly = clip(tri);
     if poly.len() < 3 {
+        pica.stats.dropped.clipped_triangles += 1;
         return 0;
     }
     let (sx, sy) = (f24(&regs, id::VIEWPORT_WIDTH), f24(&regs, id::VIEWPORT_HEIGHT));
@@ -210,6 +225,7 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
     let area = edge(&screen[0], &screen[1], screen[2].x, screen[2].y);
     let cull = regs[id::FACECULLING_CONFIG as usize] & 3;
     if (cull == 1 && area > 0.0) || (cull == 2 && area < 0.0) || area == 0.0 {
+        pica.stats.dropped.culled_triangles += 1;
         return 0;
     }
 
@@ -276,7 +292,11 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
                 let w1 = edge(c, a, px, py);
                 let w2 = edge(a, b, px, py);
                 let inside = |w: f32, own: bool| w > 0.0 || (w == 0.0 && own);
-                if !(inside(w0, own_bc) && inside(w1, own_ca) && inside(w2, own_ab)) || scissored(x, y) {
+                if !(inside(w0, own_bc) && inside(w1, own_ca) && inside(w2, own_ab)) {
+                    continue;
+                }
+                if scissored(x, y) {
+                    pica.stats.dropped.scissor += 1;
                     continue;
                 }
                 let (l0, l1, l2) = (w0 / area, w1 / area, w2 / area);
@@ -301,8 +321,13 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
                     }
                 }
                 let color = tev::run(&regs, &Inputs { primary, frag_primary: [0; 4], frag_secondary: [0; 4], textures });
-                if write_fragment(&regs, &fb, &mut frame.targets, x, y, depth, color) {
-                    written += 1;
+                let d = &mut pica.stats.dropped;
+                match write_fragment(&regs, &fb, &mut frame.targets, x, y, depth, color) {
+                    Fate::Written => written += 1,
+                    Fate::AlphaTest => d.alpha_test += 1,
+                    Fate::StencilTest => d.stencil_test += 1,
+                    Fate::DepthTest => d.depth_test += 1,
+                    Fate::Masked => d.masked += 1,
                 }
             }
         }

@@ -690,6 +690,54 @@ Sources: GBATEK's 3DS GPU chapters (register fields, formats, shader encoding), 
 what those leave open (float24 word packing, TEV buffer delay, vertex loader alignment).
 Nothing was copied from them.
 
+### Geometry shaders and renderer diagnostics (Step 11b)
+
+**Shader unit as GS.** `ShaderUnit` now decodes writes by their offset in a shader block,
+so one type serves the geometry shader (0x280-0x2AD) and the vertex shader (0x2B0-0x2DD);
+the blocks share one layout (bool/int uniforms, `INPUTBUFFER_CONFIG`, entry point, input
+permutation, output mask, float uniforms, code and descriptor FIFOs). With
+`VSH_COM_MODE` (0x244) bit 0 clear and no GS in use, vertex shader writes also land in the
+GS unit (GBATEK: the GS unit reuses the VS configuration). `GEOSTAGE_CONFIG` (0x229)
+bits 0-1 = 2 enables the GS. 0x229 bit 8 and `GEOSTAGE_CONFIG2` (0x253) bits 0/8 are
+input-stage hints (draw arrays vs elements, immediate mode) that the renderer derives
+from the draw itself. `INPUTBUFFER_CONFIG` bit 27 marks a GS unit; a draw that enables
+the GS without it is counted in the report.
+
+**Input modes** (`geometry.rs`). Each VS output vertex is reduced to its enabled output
+registers in order (`VSH_OUTMAP_TOTAL1` + 1 of them). `GSH_MISC0` (0x252) bits 0-7 pick
+the mode: 0 point, where attributes go to the GS input registers through its permutation
+and the GS runs when `INPUTBUFFER_CONFIG` bits 0-3 + 1 attributes are in; 2 fixed, where
+`bits 8-11` + 1 vertices of `bits 12-15` + 1 uniforms each are written to float uniforms
+from `bits 16-23`, then the GS runs; 1 variable, where an indexed draw's first index of
+each batch is its extra-vertex count, written to c0, and that many plus
+`GSH_MISC1` (0x254) + 1 vertices follow into c1 onward. The bit split is the Citra/Azahar
+convention; it decodes GBATEK's sample values (0x01004302 for particles: fixed, 4
+vertices, stride 5, from c0) and matches GBATEK's 0x254 subdivision types (2 Loop = 3 main
+vertices, 3 Catmull-Clark = 4).
+
+**EMIT/SETEMIT.** SETEMIT (0x2B) sets the vertex slot (bits 24-25), the primitive flag
+(bit 23) and the winding flag (bit 22); EMIT (0x2A) copies the output registers into the
+slot and, with the primitive flag, sends slots 0-2 as a triangle. Slots are not cleared,
+so primitives can share vertices (GBATEK/3dbrew). Emitted vertices are mapped with the
+GS output mask (0x28D) and `SH_OUTMAP_Oi`, then assembled in geometry mode: threes like a
+list, with the winding flag swapping the first two vertices of the next triangle.
+Geometry primitive mode without a GS assembles the same way. Tests:
+`crates/eonrs-pica/tests/geometry.rs` (one per mode, winding, shared configuration) and
+the emitter unit test in `shader.rs`.
+
+**Diagnostics.** The report's GPU line adds GS draws/invocations/triangles, renderer time
+(total, per VBlank, slowest list, and the split between attribute loading + VS, GS, and
+triangle setup + fragments) and a `Dropped` line: triangles clipped away or culled, and
+fragments rejected by scissor, alpha, stencil or depth tests or masked. With
+`--dump-frames`, `frames.tsv` in the frames directory logs those counters per dumped
+frame (change since the previous dump).
+
+**Finding.** With the GS and geometry mode in, nothing in 82 s of boot is unsupported.
+The opening after Language Select submits no draws at all for ~19 s (until an A press),
+and the intro draws only its text boxes; the depth test never rejects a fragment. The
+missing scenes are not drawn by the game, not lost in the renderer.
+
+
 **`diff_vfp_50` cases pinned.** The test failed after oras-decomp commit `1df16fd`
 ("Match 20 medium loop/switch functions in DllBattle"). That commit matched
 `DllBattle:0x0008C024`, so the harness picked it up as a matched VFP case. With random

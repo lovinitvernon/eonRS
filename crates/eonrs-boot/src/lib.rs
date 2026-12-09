@@ -801,14 +801,29 @@ mod tests {
 fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
     let st = &os.pica.stats;
     let missing: Vec<String> = st.unsupported.iter().map(|(k, v)| format!("{k} x{v}")).collect();
+    let t = &st.time;
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    let per_vblank = if os.vblanks == 0 { 0.0 } else { ms(t.total) / os.vblanks as f64 };
     format!(
-        "{} command lists, {} draws, {} triangles, {} fragments, {} immediate vertices; not implemented: {}",
+        "{} command lists, {} draws, {} triangles, {} fragments, {} immediate vertices; geometry shader: {} draws, {} invocations, {} triangles; not implemented: {}
+- Renderer time: {:.1} s total ({:.2} ms per VBlank, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.1} s, GS {:.1} s, triangle setup + fragments {:.1} s\n- Dropped: {:?}",
         st.command_lists,
         st.draws,
         st.triangles,
         st.fragments,
         st.immediate_vertices,
-        if missing.is_empty() { "none".into() } else { missing.join(", ") }
+        st.gs_draws,
+        st.gs_invocations,
+        st.gs_triangles,
+        if missing.is_empty() { "none".into() } else { missing.join(", ") },
+        t.total.as_secs_f64(),
+        per_vblank,
+        per_vblank / (1000.0 / 60.0),
+        ms(t.max_list),
+        t.vertex.as_secs_f64(),
+        t.geometry.as_secs_f64(),
+        t.raster.as_secs_f64(),
+        st.dropped,
     )
 }
 

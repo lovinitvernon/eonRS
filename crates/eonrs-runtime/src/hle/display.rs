@@ -102,11 +102,13 @@ pub struct FrameDump {
     pub written: Vec<String>,
     last_vblank: Option<u64>,
     last_hash: u64,
+    /// GPU counters at the previous dump; each dump logs the change to `frames.tsv`.
+    counters: Vec<u64>,
 }
 
 impl FrameDump {
     pub fn new(dir: PathBuf, limit: u32, every: u64) -> Self {
-        Self { dir, limit, every: every.max(1), written: Vec::new(), last_vblank: None, last_hash: 0 }
+        Self { dir, limit, every: every.max(1), written: Vec::new(), last_vblank: None, last_hash: 0, counters: Vec::new() }
     }
 }
 
@@ -213,13 +215,62 @@ impl Os {
         let path = d.dir.join(&name);
         let ok = std::fs::create_dir_all(&d.dir).and_then(|_| std::fs::write(&path, crate::png::encode_rgba(TOP_WIDTH, 480, &img)));
         match ok {
-            Ok(()) => d.written.push(name),
+            Ok(()) => {
+                #[cfg(feature = "pica-sw")]
+                {
+                    let (names, now) = gpu_counters(&self.pica.stats);
+                    let first = d.counters.is_empty();
+                    let prev = if first { vec![0; now.len()] } else { std::mem::take(&mut d.counters) };
+                    let mut line = String::new();
+                    if first {
+                        line = format!("frame	{}
+", names.join("	"));
+                    }
+                    line += &name;
+                    for (a, b) in now.iter().zip(&prev) {
+                        line += &format!("	{}", a - b);
+                    }
+                    line.push('\n');
+                    use std::io::Write;
+                    let tsv = std::fs::OpenOptions::new().create(true).append(true).open(d.dir.join("frames.tsv"));
+                    if let Ok(mut f) = tsv {
+                        let _ = f.write_all(line.as_bytes());
+                    }
+                    d.counters = now;
+                }
+                d.written.push(name)
+            }
             Err(e) => {
                 eprintln!("frame dump {}: {e}", path.display());
                 d.limit = 0;
             }
         }
     }
+}
+
+/// GPU counters logged per dumped frame (since the previous dump).
+#[cfg(feature = "pica-sw")]
+fn gpu_counters(st: &eonrs_pica::PicaStats) -> (Vec<&'static str>, Vec<u64>) {
+    let d = &st.dropped;
+    let render_us = st.time.total.as_micros() as u64;
+    let unsupported: u64 = st.unsupported.values().sum();
+    let pairs = [
+        ("lists", st.command_lists),
+        ("draws", st.draws),
+        ("triangles", st.triangles),
+        ("fragments", st.fragments),
+        ("gs_triangles", st.gs_triangles),
+        ("clipped", d.clipped_triangles),
+        ("culled", d.culled_triangles),
+        ("scissor", d.scissor),
+        ("alpha", d.alpha_test),
+        ("stencil", d.stencil_test),
+        ("depth", d.depth_test),
+        ("masked", d.masked),
+        ("unsupported", unsupported),
+        ("render_us", render_us),
+    ];
+    (pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect())
 }
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
-//! The vertex shader unit: program and uniform upload through registers, and an
-//! interpreter for the PICA200 shader instruction set.
+//! A shader unit: program and uniform upload through registers, and an interpreter for
+//! the PICA200 shader instruction set. The same unit type serves as the vertex shader
+//! (registers 0x2B0-0x2DD) and the geometry shader (0x280-0x2AD); both blocks have the
+//! same layout, so writes are decoded by their offset in the block ([`off`]). A geometry
+//! shader run also takes an [`Emitter`] for EMIT/SETEMIT.
 //!
 //! Instruction and operand-descriptor layouts follow GBATEK's "3DS GPU Shader Instruction
 //! Set" pages; the flow-control stack (CALL/IF/LOOP frames that end at a final address)
@@ -7,13 +10,82 @@
 //! with a zero factor is zero even against infinity, as on the PICA.
 
 use crate::float24::unpack_vec4;
-use crate::regs::id;
 
 pub type Vec4 = [f32; 4];
 
 const PROGRAM_WORDS: usize = 4096;
 /// Guard against shaders that never reach END.
 const MAX_STEPS: usize = 1 << 16;
+
+/// Register offsets inside a shader block (GBATEK "Shader registers"): add 0x280 for
+/// the geometry shader, 0x2B0 for the vertex shader.
+pub mod off {
+    pub const BOOLUNIFORM: u32 = 0x00;
+    pub const INTUNIFORM_I0: u32 = 0x01;
+    pub const INTUNIFORM_I3: u32 = 0x04;
+    pub const INPUTBUFFER_CONFIG: u32 = 0x09;
+    pub const ENTRYPOINT: u32 = 0x0A;
+    pub const ATTRIBUTES_PERMUTATION_LOW: u32 = 0x0B;
+    pub const ATTRIBUTES_PERMUTATION_HIGH: u32 = 0x0C;
+    pub const OUTMAP_MASK: u32 = 0x0D;
+    pub const FLOATUNIFORM_INDEX: u32 = 0x10;
+    pub const FLOATUNIFORM_DATA0: u32 = 0x11;
+    pub const FLOATUNIFORM_DATA7: u32 = 0x18;
+    pub const CODETRANSFER_INDEX: u32 = 0x1B;
+    pub const CODETRANSFER_DATA0: u32 = 0x1C;
+    pub const CODETRANSFER_DATA7: u32 = 0x23;
+    pub const OPDESCS_INDEX: u32 = 0x25;
+    pub const OPDESCS_DATA0: u32 = 0x26;
+    pub const OPDESCS_DATA7: u32 = 0x2D;
+    /// One past the last register of a block.
+    pub const END: u32 = 0x2E;
+}
+
+/// One triangle a geometry shader emitted: the raw output registers of its three
+/// vertices, and whether SETEMIT asked for the opposite winding.
+#[derive(Debug, Clone, Copy)]
+pub struct EmittedTriangle {
+    pub winding: bool,
+    pub vertices: [[Vec4; 16]; 3],
+}
+
+/// The geometry shader's output vertex buffer. SETEMIT picks a slot (VTXID) and the
+/// primitive/winding flags; EMIT copies the output registers into that slot and, with
+/// the primitive flag, sends slots 0-2 as a triangle. Slots are not cleared, so a later
+/// primitive can reuse vertices of an earlier one (3dbrew/GBATEK). The buffer lives
+/// across invocations of one draw.
+#[derive(Debug, Clone)]
+pub struct Emitter {
+    slots: [[Vec4; 16]; 4],
+    vertex_id: usize,
+    prim_emit: bool,
+    winding: bool,
+    pub triangles: Vec<EmittedTriangle>,
+}
+
+impl Default for Emitter {
+    fn default() -> Self {
+        Self { slots: [[[0.0, 0.0, 0.0, 1.0]; 16]; 4], vertex_id: 0, prim_emit: false, winding: false, triangles: Vec::new() }
+    }
+}
+
+/// Cap on triangles one invocation may emit (a runaway loop would otherwise fill memory).
+const MAX_EMITTED: usize = 4096;
+
+impl Emitter {
+    fn set_emit(&mut self, instr: u32) {
+        self.winding = instr >> 22 & 1 != 0;
+        self.prim_emit = instr >> 23 & 1 != 0;
+        self.vertex_id = ((instr >> 24) & 3) as usize;
+    }
+
+    fn emit(&mut self, out: &[Vec4; 16]) {
+        self.slots[self.vertex_id] = *out;
+        if self.prim_emit && self.triangles.len() < MAX_EMITTED {
+            self.triangles.push(EmittedTriangle { winding: self.winding, vertices: [self.slots[0], self.slots[1], self.slots[2]] });
+        }
+    }
+}
 
 pub struct ShaderUnit {
     pub program: Vec<u32>,
@@ -23,6 +95,11 @@ pub struct ShaderUnit {
     pub ints: [[u8; 4]; 4],
     pub entry: u32,
     pub output_mask: u16,
+    /// `INPUTBUFFER_CONFIG`: bits 0-3 input attribute count minus 1; bits 24-31 the
+    /// unit's role (bit 27 set for a geometry shader, bits 29 and 31 for a vertex shader).
+    pub input_config: u32,
+    /// `ATTRIBUTES_PERMUTATION_LOW/HIGH`: input register for each attribute, 4 bits each.
+    pub permutation: u64,
     float_index: usize,
     float_f32: bool,
     float_buf: [u32; 4],
@@ -41,6 +118,8 @@ impl Default for ShaderUnit {
             ints: [[0; 4]; 4],
             entry: 0,
             output_mask: 0,
+            input_config: 0,
+            permutation: 0,
             float_index: 0,
             float_f32: false,
             float_buf: [0; 4],
@@ -62,6 +141,7 @@ struct Frame {
 
 struct Exec<'a> {
     unit: &'a ShaderUnit,
+    emitter: Option<&'a mut Emitter>,
     input: &'a [Vec4; 16],
     temp: [Vec4; 16],
     out: [Vec4; 16],
@@ -91,19 +171,22 @@ fn compare(op: u32, a: f32, b: f32) -> bool {
 }
 
 impl ShaderUnit {
-    /// A write to one of the vertex shader registers (0x2B0-0x2DD).
-    pub fn write_reg(&mut self, reg: u32, value: u32) {
-        match reg {
-            id::VSH_BOOLUNIFORM => self.bools = value as u16,
-            id::VSH_INTUNIFORM_I0..=id::VSH_INTUNIFORM_I3 => self.ints[(reg - id::VSH_INTUNIFORM_I0) as usize] = value.to_le_bytes(),
-            id::VSH_ENTRYPOINT => self.entry = value & 0xFFFF,
-            id::VSH_OUTMAP_MASK => self.output_mask = value as u16,
-            id::VSH_FLOATUNIFORM_INDEX => {
+    /// A write to register `offset` of this unit's block (see [`off`]).
+    pub fn write_reg(&mut self, offset: u32, value: u32) {
+        match offset {
+            off::BOOLUNIFORM => self.bools = value as u16,
+            off::INTUNIFORM_I0..=off::INTUNIFORM_I3 => self.ints[(offset - off::INTUNIFORM_I0) as usize] = value.to_le_bytes(),
+            off::INPUTBUFFER_CONFIG => self.input_config = value,
+            off::ENTRYPOINT => self.entry = value & 0xFFFF,
+            off::ATTRIBUTES_PERMUTATION_LOW => self.permutation = (self.permutation & !0xFFFF_FFFF) | u64::from(value),
+            off::ATTRIBUTES_PERMUTATION_HIGH => self.permutation = (self.permutation & 0xFFFF_FFFF) | (u64::from(value) << 32),
+            off::OUTMAP_MASK => self.output_mask = value as u16,
+            off::FLOATUNIFORM_INDEX => {
                 self.float_index = (value & 0xFF) as usize;
                 self.float_f32 = value >> 31 != 0;
                 self.float_count = 0;
             }
-            id::VSH_FLOATUNIFORM_DATA0..=id::VSH_FLOATUNIFORM_DATA7 => {
+            off::FLOATUNIFORM_DATA0..=off::FLOATUNIFORM_DATA7 => {
                 self.float_buf[self.float_count] = value;
                 self.float_count += 1;
                 let need = if self.float_f32 { 4 } else { 3 };
@@ -122,15 +205,15 @@ impl ShaderUnit {
                     self.float_index += 1;
                 }
             }
-            id::VSH_CODETRANSFER_INDEX => self.code_index = (value & 0xFFF) as usize,
-            id::VSH_CODETRANSFER_DATA0..=id::VSH_CODETRANSFER_DATA7 => {
+            off::CODETRANSFER_INDEX => self.code_index = (value & 0xFFF) as usize,
+            off::CODETRANSFER_DATA0..=off::CODETRANSFER_DATA7 => {
                 if let Some(slot) = self.program.get_mut(self.code_index) {
                     *slot = value;
                 }
                 self.code_index += 1;
             }
-            id::VSH_OPDESCS_INDEX => self.desc_index = (value & 0xFFF) as usize,
-            id::VSH_OPDESCS_DATA0..=id::VSH_OPDESCS_DATA7 => {
+            off::OPDESCS_INDEX => self.desc_index = (value & 0xFFF) as usize,
+            off::OPDESCS_DATA0..=off::OPDESCS_DATA7 => {
                 if let Some(slot) = self.swizzles.get_mut(self.desc_index) {
                     *slot = value;
                 }
@@ -140,9 +223,25 @@ impl ShaderUnit {
         }
     }
 
+    /// The input register (v0-v15) attribute `attr` is loaded into.
+    pub fn input_register(&self, attr: usize) -> usize {
+        ((self.permutation >> (4 * (attr % 16))) & 0xF) as usize
+    }
+
+    /// Number of input attributes (`INPUTBUFFER_CONFIG` bits 0-3, plus one).
+    pub fn input_count(&self) -> usize {
+        (self.input_config & 0xF) as usize + 1
+    }
+
     /// Run the program from the entry point; returns the output registers o0-o15.
     pub fn run(&self, input: &[Vec4; 16]) -> [Vec4; 16] {
-        let mut e = Exec { unit: self, input, temp: [[0.0; 4]; 16], out: [[0.0, 0.0, 0.0, 1.0]; 16], addr: [0; 2], lp: 0, cond: [false; 2] };
+        self.run_with(input, None)
+    }
+
+    /// Run as a geometry shader: EMIT/SETEMIT go to `emitter`. Without an emitter (a
+    /// vertex shader) they do nothing.
+    pub fn run_with(&self, input: &[Vec4; 16], emitter: Option<&mut Emitter>) -> [Vec4; 16] {
+        let mut e = Exec { unit: self, emitter, input, temp: [[0.0; 4]; 16], out: [[0.0, 0.0, 0.0, 1.0]; 16], addr: [0; 2], lp: 0, cond: [false; 2] };
         e.run(self.entry);
         e.out
     }
@@ -297,7 +396,16 @@ impl Exec<'_> {
                         });
                     }
                 }
-                0x2A | 0x2B => {} // EMIT / SETEMIT: geometry shaders only.
+                0x2A => {
+                    if let Some(em) = self.emitter.as_deref_mut() {
+                        em.emit(&self.out);
+                    }
+                }
+                0x2B => {
+                    if let Some(em) = self.emitter.as_deref_mut() {
+                        em.set_emit(instr);
+                    }
+                }
                 0x2C => {
                     if self.condition(instr) {
                         next = dst;
@@ -433,12 +541,33 @@ mod tests {
     #[test]
     fn float24_uniform_upload() {
         let mut u = ShaderUnit::default();
-        u.write_reg(id::VSH_FLOATUNIFORM_INDEX, 5);
+        u.write_reg(off::FLOATUNIFORM_INDEX, 5);
         // (1, 1, 1, 1) in float24 is 0x3F0000 per component.
         let one = 0x3F_0000u32;
-        u.write_reg(id::VSH_FLOATUNIFORM_DATA0, (one << 8) | (one >> 16));
-        u.write_reg(id::VSH_FLOATUNIFORM_DATA0, ((one & 0xFFFF) << 16) | (one >> 8));
-        u.write_reg(id::VSH_FLOATUNIFORM_DATA0, ((one & 0xFF) << 24) | one);
+        u.write_reg(off::FLOATUNIFORM_DATA0, (one << 8) | (one >> 16));
+        u.write_reg(off::FLOATUNIFORM_DATA0, ((one & 0xFFFF) << 16) | (one >> 8));
+        u.write_reg(off::FLOATUNIFORM_DATA0, ((one & 0xFF) << 24) | one);
         assert_eq!(u.floats[5], [1.0; 4]);
+    }
+
+    #[test]
+    fn emit_keeps_slots_between_primitives() {
+        // o0 = c0 emitted to slots 0, 1, 2 (primitive); then o0 = c1 into slot 2 only
+        // (primitive): the second triangle reuses slots 0 and 1.
+        let mut u = ShaderUnit::default();
+        u.swizzles[0] = IDENT;
+        u.floats[0] = [1.0; 4];
+        u.floats[1] = [2.0; 4];
+        let setemit = |v: u32, prim: u32| (0x2B << 26) | (v << 24) | (prim << 23);
+        let code = [op1(0x13, 0, 0x20, 0, 0), setemit(0, 0), 0x2A << 26, setemit(1, 0), 0x2A << 26, setemit(2, 1), 0x2A << 26, op1(0x13, 0, 0x21, 0, 0), setemit(2, 1), 0x2A << 26, 0x22 << 26];
+        u.program[..code.len()].copy_from_slice(&code);
+        let mut em = Emitter::default();
+        u.run_with(&[[0.0; 4]; 16], Some(&mut em));
+        assert_eq!(em.triangles.len(), 2);
+        let x = |t: usize, v: usize| em.triangles[t].vertices[v][0][0];
+        assert_eq!([x(0, 0), x(0, 1), x(0, 2)], [1.0, 1.0, 1.0]);
+        assert_eq!([x(1, 0), x(1, 1), x(1, 2)], [1.0, 1.0, 2.0]);
+        // A vertex shader run ignores EMIT.
+        assert_eq!(u.run(&[[0.0; 4]; 16])[0], [2.0; 4]);
     }
 }

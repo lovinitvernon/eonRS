@@ -3,7 +3,8 @@
 //! The GSP hands [`Pica::run_command_list`] the words of a command list. Each command
 //! writes internal registers (`regs`), and some writes trigger work: uploading shader
 //! code and uniforms, fixed and immediate-mode vertex attributes, and draws. A draw loads
-//! vertices (`vertex`), runs the vertex shader (`shader`), assembles, clips and rasterizes
+//! vertices (`vertex`), runs the vertex shader (`shader`) and, when enabled, the geometry
+//! shader (`geometry`), assembles, clips and rasterizes
 //! triangles (`raster`), and shades each fragment with textures (`texture`), the texture
 //! combiners (`tev`) and the per-fragment operations (`fragment`) into the colour and depth
 //! buffers in guest memory, which the DisplayTransfer then copies to the screen.
@@ -16,11 +17,12 @@
 //! 3dbrew (<https://www.3dbrew.org/wiki/GPU/Internal_Registers>); where they are silent,
 //! behaviour follows the Citra/Azahar software renderer's documented conventions
 //! (<https://github.com/azahar-emu/azahar/tree/master/src/video_core>), re-implemented
-//! here, not copied. Not implemented yet: geometry shaders, fragment lighting, fog/gas,
+//! here, not copied. Not implemented yet: fragment lighting, fog/gas,
 //! procedural textures, shadow and cube textures, mipmaps.
 
 pub mod float24;
 pub mod fragment;
+pub mod geometry;
 pub mod raster;
 pub mod regs;
 pub mod shader;
@@ -29,11 +31,13 @@ pub mod texture;
 pub mod vertex;
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use fragment::Targets;
+use geometry::GsInput;
 use raster::{OutputVertex, PrimitiveAssembler};
 use regs::id;
-use shader::ShaderUnit;
+use shader::{ShaderUnit, Vec4};
 use texture::TextureCache;
 
 /// Guest memory as the GPU sees it, by physical address.
@@ -52,14 +56,52 @@ pub struct PicaStats {
     pub triangles: u64,
     pub fragments: u64,
     pub immediate_vertices: u64,
+    /// Draws that ran the geometry shader, its invocations and the triangles it emitted.
+    pub gs_draws: u64,
+    pub gs_invocations: u64,
+    pub gs_triangles: u64,
+    /// Host time spent rendering: all command lists, and the stages inside draws
+    /// (attribute loading + vertex shader, geometry shader, triangle setup + fragments).
+    pub time: StageTimes,
+    /// Where triangles and fragments were dropped, for finding draws that render nothing.
+    pub dropped: Dropped,
     /// Features a draw used that this renderer does not implement, with use counts.
     pub unsupported: BTreeMap<&'static str, u64>,
+}
+
+/// Triangles and fragments a draw produced but did not write, by cause.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Dropped {
+    /// Entirely outside the clip volume.
+    pub clipped_triangles: u64,
+    /// Removed by face culling, or zero area.
+    pub culled_triangles: u64,
+    pub scissor: u64,
+    pub alpha_test: u64,
+    pub stencil_test: u64,
+    pub depth_test: u64,
+    /// Colour write mask or colour buffer write disabled.
+    pub masked: u64,
+}
+
+/// Host time per renderer stage, for profiling.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StageTimes {
+    pub total: Duration,
+    pub vertex: Duration,
+    pub geometry: Duration,
+    pub raster: Duration,
+    /// The slowest single command list.
+    pub max_list: Duration,
 }
 
 /// The PICA200 state that persists between command lists.
 pub struct Pica {
     pub regs: [u32; regs::COUNT],
     pub vs: ShaderUnit,
+    /// The shader unit that runs as the geometry shader (registers 0x280-0x2AD).
+    pub gs: ShaderUnit,
+    gs_input: GsInput,
     /// Default (fixed) attribute values set through `FIXEDATTRIB_INDEX`/`DATA`.
     pub default_attrs: [[f32; 4]; 16],
     fixed_buf: [u32; 3],
@@ -75,6 +117,8 @@ impl Default for Pica {
         Self {
             regs: [0; regs::COUNT],
             vs: ShaderUnit::default(),
+            gs: ShaderUnit::default(),
+            gs_input: GsInput::default(),
             default_attrs: [[0.0, 0.0, 0.0, 1.0]; 16],
             fixed_buf: [0; 3],
             fixed_count: 0,
@@ -107,6 +151,7 @@ impl Pica {
     /// guest memory by the time this returns.
     pub fn run_command_list(&mut self, words: &[u32], mem: &mut dyn GpuMem) {
         self.stats.command_lists += 1;
+        let start = Instant::now();
         let mut frame = Frame { mem, targets: Targets::default(), textures: TextureCache::default() };
         let mut i = 0;
         while i + 1 < words.len() {
@@ -134,6 +179,9 @@ impl Pica {
             }
         }
         frame.targets.flush(frame.mem);
+        let took = start.elapsed();
+        self.stats.time.total += took;
+        self.stats.time.max_list = self.stats.time.max_list.max(took);
     }
 
     /// Write one register with a byte-enable mask and run what the write triggers.
@@ -154,6 +202,9 @@ impl Pica {
             id::FIXEDATTRIB_INDEX => {
                 self.fixed_count = 0;
                 self.immediate_index = 0;
+                if value & 0xF == 0xF {
+                    self.begin_geometry();
+                }
             }
             id::FIXEDATTRIB_DATA0..=id::FIXEDATTRIB_DATA2 => {
                 self.fixed_buf[self.fixed_count] = value;
@@ -164,7 +215,19 @@ impl Pica {
                 }
             }
             id::PRIMITIVE_CONFIG | id::RESTART_PRIMITIVE => self.assembler.restart(),
-            id::VSH_BOOLUNIFORM..=id::VSH_OPDESCS_DATA7 => self.vs.write_reg(reg, value),
+            id::GSH_BASE..id::VSH_BASE => {
+                if reg < id::GSH_BASE + shader::off::END {
+                    self.gs.write_reg(reg - id::GSH_BASE, value);
+                }
+            }
+            id::VSH_BOOLUNIFORM..=id::VSH_OPDESCS_DATA7 => {
+                self.vs.write_reg(reg - id::VSH_BASE, value);
+                // Shared configuration: the GS unit follows the VS block while it is not
+                // running as a geometry shader.
+                if !regs::gs_config_separate(&self.regs) && !regs::geometry_shader_enabled(&self.regs) {
+                    self.gs.write_reg(reg - id::VSH_BASE, value);
+                }
+            }
             _ => {}
         }
         false
@@ -194,31 +257,70 @@ impl Pica {
         for (attr, value) in self.immediate_input.iter().enumerate().take(last + 1) {
             inputs[regs::input_register(&self.regs, attr)] = *value;
         }
-        let out = self.run_vertex_shader(&inputs);
-        let mode = regs::primitive_mode(&self.regs);
-        if let Some(tri) = self.assembler.push(out, mode) {
-            self.draw_triangle(&tri, frame);
-        }
+        let out = self.vs.run(&inputs);
+        let mut assembler = std::mem::take(&mut self.assembler);
+        self.assemble(&out, &mut assembler, frame);
+        self.assembler = assembler;
     }
 
-    /// Run the vertex shader on one vertex's input registers and map its outputs.
-    fn run_vertex_shader(&mut self, inputs: &[[f32; 4]; 16]) -> OutputVertex {
-        let outputs = self.vs.run(inputs);
-        raster::map_outputs(&self.regs, &outputs)
+    /// Prepare the geometry shader input stage for a new draw (or immediate-mode run).
+    fn begin_geometry(&mut self) {
+        if !regs::geometry_shader_enabled(&self.regs) {
+            return;
+        }
+        self.stats.gs_draws += 1;
+        // INPUTBUFFER_CONFIG bit 27 marks a unit configured as a geometry shader.
+        if self.gs.input_config >> 27 & 1 == 0 {
+            self.unsupported("geometry shader unit not in GS mode");
+        }
+        let config = regs::GsConfig::from_regs(&self.regs);
+        if config.is_none() {
+            self.unsupported("unknown geometry shader mode");
+        }
+        self.gs_input.reset(config);
+    }
+
+    /// One vertex shader output vertex goes on to primitive assembly, through the
+    /// geometry shader when it is in use.
+    fn assemble(&mut self, vs_out: &[Vec4; 16], assembler: &mut PrimitiveAssembler, frame: &mut Frame) {
+        if !regs::geometry_shader_enabled(&self.regs) {
+            let mask = self.regs[id::VSH_OUTMAP_MASK as usize] as u16;
+            let v = raster::map_outputs(&self.regs, mask, vs_out);
+            if let Some(tri) = assembler.push(v, regs::primitive_mode(&self.regs)) {
+                self.draw_triangle(&tri, frame);
+            }
+            return;
+        }
+        let vs_mask = self.regs[id::VSH_OUTMAP_MASK as usize] as u16;
+        let attrs = geometry::compact_outputs(vs_out, vs_mask, regs::vs_output_count(&self.regs));
+        let Some(input) = self.gs_input.submit_vertex(&mut self.gs, &attrs) else { return };
+        self.stats.gs_invocations += 1;
+        let start = Instant::now();
+        self.gs.run_with(&input, Some(&mut self.gs_input.emitter));
+        self.stats.time.geometry += start.elapsed();
+        let emitted = std::mem::take(&mut self.gs_input.emitter.triangles);
+        let gs_mask = self.regs[id::GSH_OUTMAP_MASK as usize] as u16;
+        for t in &emitted {
+            self.stats.gs_triangles += 1;
+            if t.winding {
+                assembler.set_winding();
+            }
+            for v in &t.vertices {
+                let out = raster::map_outputs(&self.regs, gs_mask, v);
+                if let Some(tri) = assembler.push(out, regs::PrimitiveMode::Geometry) {
+                    self.draw_triangle(&tri, frame);
+                }
+            }
+        }
+        self.gs_input.emitter.triangles = emitted;
+        self.gs_input.emitter.triangles.clear();
     }
 
     /// `DRAWARRAYS` / `DRAWELEMENTS`.
     fn draw(&mut self, indexed: bool, frame: &mut Frame) {
         self.stats.draws += 1;
-        if regs::geometry_shader_enabled(&self.regs) {
-            self.unsupported("geometry shader");
-            return;
-        }
-        let mode = regs::primitive_mode(&self.regs);
-        if mode == regs::PrimitiveMode::Geometry {
-            self.unsupported("geometry primitive mode");
-            return;
-        }
+        self.begin_geometry();
+        let gs = regs::geometry_shader_enabled(&self.regs);
         let loader = vertex::Loader::new(&self.regs, &self.default_attrs);
         let count = self.regs[id::NUMVERTICES as usize];
         let first = self.regs[id::VERTEX_OFFSET as usize];
@@ -226,7 +328,7 @@ impl Pica {
         let index_addr = loader.base.wrapping_add(index_cfg & 0x0FFF_FFFF);
         let wide = index_cfg >> 31 != 0;
         let mut assembler = PrimitiveAssembler::default();
-        let mut cache: std::collections::HashMap<u32, OutputVertex> = std::collections::HashMap::new();
+        let mut cache: std::collections::HashMap<u32, [Vec4; 16]> = std::collections::HashMap::new();
         for n in 0..count.min(0x10_0000) {
             let index = if indexed {
                 let mut b = [0u8; 2];
@@ -239,24 +341,30 @@ impl Pica {
             } else {
                 first.wrapping_add(n)
             };
+            if gs && indexed && self.gs_input.needs_index() {
+                self.gs_input.submit_index(&mut self.gs, index);
+                continue;
+            }
             let out = match cache.get(&index) {
                 Some(v) => *v,
                 None => {
+                    let start = Instant::now();
                     let inputs = loader.load(index, &self.regs, frame.mem);
-                    let v = self.run_vertex_shader(&inputs);
+                    let v = self.vs.run(&inputs);
+                    self.stats.time.vertex += start.elapsed();
                     cache.insert(index, v);
                     v
                 }
             };
-            if let Some(tri) = assembler.push(out, mode) {
-                self.draw_triangle(&tri, frame);
-            }
+            self.assemble(&out, &mut assembler, frame);
         }
     }
 
     fn draw_triangle(&mut self, tri: &[OutputVertex; 3], frame: &mut Frame) {
         self.stats.triangles += 1;
+        let start = Instant::now();
         let fragments = raster::draw_triangle(self, tri, frame);
+        self.stats.time.raster += start.elapsed();
         self.stats.fragments += fragments;
     }
 }

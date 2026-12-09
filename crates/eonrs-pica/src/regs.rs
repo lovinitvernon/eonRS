@@ -64,8 +64,19 @@ pub mod id {
     pub const FIXEDATTRIB_DATA0: u32 = 0x233;
     pub const FIXEDATTRIB_DATA2: u32 = 0x235;
     pub const VSH_NUM_ATTR: u32 = 0x242;
+    pub const VSH_COM_MODE: u32 = 0x244;
+    pub const VSH_OUTMAP_TOTAL1: u32 = 0x24A;
+    pub const GSH_MISC0: u32 = 0x252;
+    pub const GEOSTAGE_CONFIG2: u32 = 0x253;
+    pub const GSH_MISC1: u32 = 0x254;
     pub const PRIMITIVE_CONFIG: u32 = 0x25E;
     pub const RESTART_PRIMITIVE: u32 = 0x25F;
+    /// First register of the geometry shader block (0x280-0x2AD).
+    pub const GSH_BASE: u32 = 0x280;
+    pub const GSH_ATTRIBUTES_PERMUTATION_LOW: u32 = 0x28B;
+    pub const GSH_OUTMAP_MASK: u32 = 0x28D;
+    /// First register of the vertex shader block (0x2B0-0x2DD).
+    pub const VSH_BASE: u32 = 0x2B0;
     pub const VSH_BOOLUNIFORM: u32 = 0x2B0;
     pub const VSH_INTUNIFORM_I0: u32 = 0x2B1;
     pub const VSH_INTUNIFORM_I3: u32 = 0x2B4;
@@ -106,8 +117,75 @@ pub fn primitive_mode(regs: &[u32]) -> PrimitiveMode {
     }
 }
 
+/// `GEOSTAGE_CONFIG` (0x229) bits 0-1: 2 when the geometry shader is in use, 0 when not
+/// (GBATEK). Bit 8 ("drawing triangle elements") and bit 31 (subdivision), like
+/// `GEOSTAGE_CONFIG2` (0x253) bits 0 and 8, are hints for the hardware's input stage that
+/// the renderer derives from the draw itself.
 pub fn geometry_shader_enabled(regs: &[u32]) -> bool {
     regs[id::GEOSTAGE_CONFIG as usize] & 3 == 2
+}
+
+/// `VSH_COM_MODE` (0x244) bit 0: when 0 the geometry shader unit takes the vertex shader's
+/// configuration (vertex shader register writes also land in it while no geometry shader
+/// is in use); when 1 it keeps its own.
+pub fn gs_config_separate(regs: &[u32]) -> bool {
+    regs[id::VSH_COM_MODE as usize] & 1 != 0
+}
+
+/// How vertex shader outputs reach the geometry shader (`GSH_MISC0`, 0x252, bits 0-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GsMode {
+    /// 0: each vertex's outputs go to the GS input registers; the GS runs once enough
+    /// attributes for its inputs have arrived.
+    Point,
+    /// 1: a batch's first index is its extra vertex count; the GS gets that count in c0
+    /// and the vertices in c1 onward ("reserved subdivision").
+    Variable,
+    /// 2: a fixed number of vertices go to float uniforms from a start index; then the GS
+    /// runs (particle systems).
+    Fixed,
+}
+
+/// Geometry shader input layout. Field split follows the Citra/Azahar convention, which
+/// matches GBATEK's sample values (0x01004302 for particles: fixed mode, 4 vertices,
+/// stride 5, from c0) and its 0x254 subdivision types (2 Loop = 3 main vertices,
+/// 3 Catmull-Clark = 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GsConfig {
+    pub mode: GsMode,
+    /// Fixed mode: vertices per invocation.
+    pub fixed_vertices: usize,
+    /// Fixed mode: uniforms per vertex.
+    pub stride: usize,
+    /// Fixed mode: first float uniform written.
+    pub start_index: usize,
+    /// Variable mode: vertices that always follow the count (`GSH_MISC1` + 1).
+    pub main_vertices: u32,
+}
+
+impl GsConfig {
+    /// `None` for an undocumented mode value.
+    pub fn from_regs(regs: &[u32]) -> Option<Self> {
+        let misc = regs[id::GSH_MISC0 as usize];
+        let mode = match misc & 0xFF {
+            0 => GsMode::Point,
+            1 => GsMode::Variable,
+            2 => GsMode::Fixed,
+            _ => return None,
+        };
+        Some(Self {
+            mode,
+            fixed_vertices: ((misc >> 8) & 0xF) as usize + 1,
+            stride: ((misc >> 12) & 0xF) as usize + 1,
+            start_index: ((misc >> 16) & 0xFF) as usize,
+            main_vertices: (regs[id::GSH_MISC1 as usize] & 0xFF) + 1,
+        })
+    }
+}
+
+/// Number of vertex shader outputs that feed the geometry shader (`VSH_OUTMAP_TOTAL1`).
+pub fn vs_output_count(regs: &[u32]) -> usize {
+    (regs[id::VSH_OUTMAP_TOTAL1 as usize] & 0xF) as usize + 1
 }
 
 /// The vertex shader input register (v0-v15) that attribute `attr` is loaded into.

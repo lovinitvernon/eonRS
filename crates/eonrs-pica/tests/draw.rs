@@ -1,46 +1,16 @@
 //! End to end: a command list uploads a pass-through vertex shader, configures a 16x16
 //! RGBA8 colour buffer and draws one immediate-mode triangle in a flat colour.
 
-use eonrs_pica::{GpuMem, Pica};
+mod common;
 
-struct Ram(Vec<u8>);
-impl GpuMem for Ram {
-    fn read(&mut self, paddr: u32, out: &mut [u8]) -> bool {
-        let a = paddr as usize;
-        self.0.get(a..a + out.len()).map(|s| out.copy_from_slice(s)).is_some()
-    }
-    fn write(&mut self, paddr: u32, data: &[u8]) -> bool {
-        let a = paddr as usize;
-        self.0.get_mut(a..a + data.len()).map(|s| s.copy_from_slice(data)).is_some()
-    }
-}
-
-fn f24(v: f32) -> u32 {
-    if v == 0.0 {
-        return 0;
-    }
-    let b = v.to_bits();
-    ((b >> 31) << 23) | (((((b >> 23) & 0xFF) as i32 - 64) as u32 & 0x7F) << 16) | ((b >> 7) & 0xFFFF)
-}
-
-/// Three FIXEDATTRIB_DATA words for (x, y, z, w).
-fn vec4_words(v: [f32; 4]) -> [u32; 3] {
-    let [x, y, z, w] = v.map(f24);
-    [(w << 8) | (z >> 16), ((z & 0xFFFF) << 16) | (y >> 8), ((y & 0xFF) << 24) | x]
-}
-
-struct List(Vec<u32>);
-impl List {
-    fn write(&mut self, reg: u32, value: u32) {
-        self.0.extend([value, 0x000F_0000 | reg]);
-    }
-}
+use common::{f24, vec4_words, List, Ram};
+use eonrs_pica::Pica;
 
 #[test]
 fn immediate_triangle_fills_its_pixels() {
     const FB: u32 = 0x1000;
     let mut ram = Ram(vec![0u8; 0x2000]);
-    let mut l = List(Vec::new());
+    let mut l = List::new();
     // Shader: mov o0, v0; mov o1, v1; end. Descriptor 0: xyzw mask, identity swizzle.
     l.write(0x2D5, 0);
     l.write(0x2D6, 0xF | (0x1B << 5) | (0x1B << 14) | (0x1B << 23));

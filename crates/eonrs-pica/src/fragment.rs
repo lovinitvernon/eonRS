@@ -205,12 +205,22 @@ fn logic_op(op: u32, s: u8, d: u8) -> u8 {
     }
 }
 
-/// Run the fragment tests and write one fragment. `depth` is in [0, 1]. Returns whether
-/// the colour was written.
-pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Targets, x: u32, y: u32, depth: f32, color: Rgba) -> bool {
+/// What became of a fragment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    Written,
+    AlphaTest,
+    StencilTest,
+    DepthTest,
+    /// Colour writes disabled, or the colour buffer is missing.
+    Masked,
+}
+
+/// Run the fragment tests and write one fragment. `depth` is in [0, 1].
+pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Targets, x: u32, y: u32, depth: f32, color: Rgba) -> Fate {
     let alpha = regs[id::ALPHA_TEST as usize];
     if alpha & 1 != 0 && !test((alpha >> 4) & 7, u32::from(color[3]), (alpha >> 8) & 0xFF) {
-        return false;
+        return Fate::AlphaTest;
     }
     let dcm = regs[id::DEPTH_COLOR_MASK as usize];
     let depth_read = regs[id::DEPTHBUFFER_READ as usize] & 2 != 0;
@@ -220,7 +230,7 @@ pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Target
     if let Some(db) = targets.depth.as_mut() {
         let bpp = depth_bpp(fb.depth_format);
         let off = pixel_offset(fb, x, y, bpp);
-        let Some(px) = db.bytes.get_mut(off..off + bpp as usize) else { return false };
+        let Some(px) = db.bytes.get_mut(off..off + bpp as usize) else { return Fate::Masked };
         let max = if fb.depth_format == 0 { 0xFFFF } else { 0xFF_FFFF };
         let z = (depth.clamp(0.0, 1.0) * max as f32) as u32;
         let mut raw = [0u8; 4];
@@ -229,7 +239,7 @@ pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Target
         let old_z = word & max;
         let old_s = (word >> 24) as u8;
         let mut new_s = old_s;
-        let mut pass = true;
+        let mut fail = None;
         if stencil_on {
             let func = (stencil_cfg >> 4) & 7;
             let reference = ((stencil_cfg >> 16) & 0xFF) as u8;
@@ -239,36 +249,36 @@ pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Target
             let apply = |op: u32| (stencil_op(op, old_s, reference) & write_mask) | (old_s & !write_mask);
             if !test(func, u32::from(old_s & mask), u32::from(reference & mask)) {
                 new_s = apply(ops & 7);
-                pass = false;
+                fail = Some(Fate::StencilTest);
             } else if dcm & 1 != 0 && depth_read && !test((dcm >> 4) & 7, z, old_z) {
                 new_s = apply((ops >> 4) & 7);
-                pass = false;
+                fail = Some(Fate::DepthTest);
             } else {
                 new_s = apply((ops >> 8) & 7);
             }
         } else if dcm & 1 != 0 && depth_read && !test((dcm >> 4) & 7, z, old_z) {
-            pass = false;
+            fail = Some(Fate::DepthTest);
         }
-        let new_z = if pass && depth_write { z } else { old_z };
+        let new_z = if fail.is_none() && depth_write { z } else { old_z };
         if new_z != old_z || new_s != old_s {
             let word = if fb.depth_format == 3 { new_z | (u32::from(new_s) << 24) } else { new_z };
             px.copy_from_slice(&word.to_le_bytes()[..bpp as usize]);
             db.dirty = true;
         }
-        if !pass {
-            return false;
+        if let Some(f) = fail {
+            return f;
         }
     } else if dcm & 1 != 0 && (dcm >> 4) & 7 == 0 {
-        return false;
+        return Fate::DepthTest;
     }
     let write_mask = (dcm >> 8) & 0xF;
     if regs[id::COLORBUFFER_WRITE as usize] & 0xF == 0 || write_mask == 0 {
-        return false;
+        return Fate::Masked;
     }
-    let Some(cb) = targets.color.as_mut() else { return false };
+    let Some(cb) = targets.color.as_mut() else { return Fate::Masked };
     let bpp = color_bpp(fb.color_format);
     let off = pixel_offset(fb, x, y, bpp);
-    let Some(px) = cb.bytes.get_mut(off..off + bpp as usize) else { return false };
+    let Some(px) = cb.bytes.get_mut(off..off + bpp as usize) else { return Fate::Masked };
     let dst = decode_color(fb.color_format, px);
     let mut out = if regs[id::COLOR_OPERATION as usize] >> 8 & 1 != 0 {
         blend(regs, color, dst)
@@ -283,7 +293,7 @@ pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Target
     }
     encode_color(fb.color_format, out, px);
     cb.dirty = true;
-    true
+    Fate::Written
 }
 
 #[cfg(test)]
