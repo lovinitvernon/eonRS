@@ -121,6 +121,9 @@ pub struct Pica {
     /// Debug trace (off by default): print each draw's render target, viewport, scissor
     /// and texture setup.
     pub trace_draws: bool,
+    /// Debug option (off by default): run command lists for their register state but
+    /// draw nothing, to reach a late point of a boot fast (`--render-from-vblank`).
+    pub skip_draws: bool,
 }
 
 impl Default for Pica {
@@ -140,6 +143,7 @@ impl Default for Pica {
             probe_clipped: 0,
             luts: lighting::Luts::default(),
             trace_draws: false,
+            skip_draws: false,
         }
     }
 }
@@ -421,6 +425,9 @@ impl Pica {
 
     fn draw(&mut self, indexed: bool, frame: &mut Frame) {
         self.stats.draws += 1;
+        if self.skip_draws {
+            return;
+        }
         if self.trace_draws {
             self.trace_draw(indexed);
         }

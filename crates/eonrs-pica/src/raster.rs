@@ -186,6 +186,9 @@ fn edge(a: &Screen, b: &Screen, x: f32, y: f32) -> f32 {
 
 /// Rasterize one triangle. Returns the number of fragments written.
 pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mut Frame) -> u64 {
+    if pica.skip_draws {
+        return 0;
+    }
     let regs = pica.regs;
     let fb = FramebufferConfig::from_regs(&regs);
     if fb.width == 0 || fb.height == 0 || fb.width > 1024 || fb.height > 1024 {

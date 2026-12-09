@@ -193,6 +193,9 @@ impl Os {
     fn dump_frame(&mut self, mem: &mut GuestMemory) {
         let vblank = self.vblanks;
         let Some(d) = &self.display.dump else { return };
+        if vblank < self.render_from_vblank {
+            return;
+        }
         if !self.display.presented || d.written.len() as u32 >= d.limit || d.last_vblank.is_some_and(|v| vblank < v + d.every) {
             return;
         }

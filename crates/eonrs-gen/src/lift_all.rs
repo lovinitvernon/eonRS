@@ -186,11 +186,25 @@ pub fn plan(inputs: &Inputs) -> Plan {
         extend_fallthrough(&image, j);
         extend_to_switch_targets(&image, j, jump_tables.get(&j.module).map_or(&[][..], |v| &v[..]));
     }
-    let mut derived = derive_entries(&image, &jobs, &jump_tables);
-    for j in derived.iter_mut().filter(|j| !j.thumb) {
-        align_arm_size(&image, j);
+    // Derived entries can hold further entries (an interworking veneer found inside a
+    // record leads into Thumb code), so derive again over each round's new jobs.
+    let mut known: BTreeSet<(String, u32)> = jobs.iter().map(|j| (j.module.clone(), j.addr)).collect();
+    let mut scan = jobs.clone();
+    for _round in 0..4 {
+        let mut derived: Vec<Job> = derive_entries(&image, &scan, &jump_tables)
+            .into_iter()
+            .filter(|j| !known.contains(&(j.module.clone(), j.addr)))
+            .collect();
+        if derived.is_empty() {
+            break;
+        }
+        for j in derived.iter_mut().filter(|j| !j.thumb) {
+            align_arm_size(&image, j);
+        }
+        known.extend(derived.iter().map(|j| (j.module.clone(), j.addr)));
+        scan.extend(derived.iter().cloned());
+        jobs.extend(derived);
     }
-    jobs.extend(derived);
     jobs.sort_by(|a, b| {
         let ia = modules.iter().position(|m| *m == a.module);
         let ib = modules.iter().position(|m| *m == b.module);
@@ -484,13 +498,30 @@ fn derive_entries(image: &GameImage, jobs: &[Job], jump_tables: &BTreeMap<String
                 off += width as usize;
             }
         } else {
+            // `add rX, pc, #imm` then `bx rX`: an interworking veneer into the code at
+            // pc + 8 + imm (Thumb when odd), e.g. main:0x00100938 entering Thumb at 0x100940.
+            let mut pc_relative: Option<(u8, u32)> = None;
             for (i, c) in bytes.chunks_exact(4).enumerate() {
                 let pc = j.addr + 4 * i as u32;
-                match decode_arm(pc, u32::from_le_bytes([c[0], c[1], c[2], c[3]])) {
+                let insn = decode_arm(pc, u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+                match insn {
                     ArmInsn::Branch { link, target, .. } if link || target < j.addr || target >= j.addr + j.size => targets.push((target, false)),
                     ArmInsn::BlxImm { target } => targets.push((target, true)),
+                    ArmInsn::Bx { rm, .. } => {
+                        if let Some((rd, t)) = pc_relative {
+                            if rd == rm {
+                                targets.push((t & !1, t & 1 != 0));
+                            }
+                        }
+                    }
                     _ => {}
                 }
+                pc_relative = match insn {
+                    ArmInsn::DataProc { cond: 14, op: eonrs_lift::DataOp::Add, rn: 15, rd, rhs: eonrs_lift::arm_decode::ShiftedOperand::Imm { value, .. }, .. } if rd != 15 => {
+                        Some((rd, pc.wrapping_add(8).wrapping_add(value)))
+                    }
+                    _ => None,
+                };
             }
         }
         // Switch cases outside the dispatching slice are tail calls, so each needs an

@@ -902,3 +902,10 @@ match the lifted run's), gives the lifted run 4096 blocks, and skips a trial tha
 either budget (the units differ). Result: 200/200 and 5/5 agree; 135 trials skipped for
 budget (76 before, when only double timeouts were skipped).
 
+
+### Interworking veneers as derived entries
+
+`add rX, pc, #imm` followed by `bx rX` enters the code at pc + 8 + imm, in Thumb when the
+result is odd (main:0x00100938 into Thumb at 0x00100940, reached after the naming screen).
+`derive_entries` now records that target, and entry derivation repeats over each round's
+new jobs (up to 4 rounds), so entries found inside derived entries are lifted too.

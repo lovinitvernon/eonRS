@@ -592,3 +592,24 @@ fn waiting_on_a_live_thread_handle_times_out() {
     rt.hle_svc(0x24, &mut cpu, &mut mem);
     assert_eq!(cpu.r[0], eonrs_runtime::hle::RESULT_TIMEOUT);
 }
+
+#[test]
+fn control_memory_map_mirrors_and_unmap_removes_the_mirror() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    // MEMOP_MAP (4): mirror the heap page at 0x08000000 to 0x0E000000 (a thread stack).
+    cpu.r[0..5].copy_from_slice(&[4, 0x0E00_0000, 0x0800_0000, 0x1000, 3]);
+    rt.hle_svc(0x01, &mut cpu, &mut mem);
+    assert_eq!((cpu.r[0], cpu.r[1]), (0, 0x0E00_0000));
+    mem.write_u32(0x0E00_0FF8, 0xCAFE_F00D);
+    assert_eq!(mem.read_u32(0x0800_0FF8), 0xCAFE_F00D);
+    // Mapping over a used destination fails.
+    cpu.r[0..5].copy_from_slice(&[4, 0x0E00_0000, 0x0800_0000, 0x1000, 3]);
+    rt.hle_svc(0x01, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], eonrs_runtime::hle::RESULT_INVALID_ADDRESS);
+    // MEMOP_UNMAP (5) removes the mirror; the source stays.
+    cpu.r[0..5].copy_from_slice(&[5, 0x0E00_0000, 0x0800_0000, 0x1000, 0]);
+    rt.hle_svc(0x01, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], 0);
+    assert!(!mem.pages().is_mapped(0x0E00_0000));
+    assert_eq!(mem.read_u32(0x0800_0FF8), 0xCAFE_F00D);
+}

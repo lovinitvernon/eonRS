@@ -1,5 +1,5 @@
 //! `eonrs-boot [--orig <dir>] [--out <dir>] [--max-blocks N] [--font <file>]
-//!             [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws]
+//!             [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N]
 //!             [--trace-entry 0xADDR]... [--peek 0xADDR]... [--interp | --compare]
 //!             [--dump-frames N [--dump-every K] [--frames-dir DIR]] [--input-script FILE]`
 //!
@@ -144,6 +144,16 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
+            "--render-from-vblank" => {
+                match args.get(i + 1).and_then(|v| v.parse().ok()) {
+                    Some(v) => debug.render_from_vblank = v,
+                    None => {
+                        eprintln!("--render-from-vblank N");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
             "--trace-from-vblank" | "--trace-until-vblank" => {
                 match args.get(i + 1).and_then(|v| v.parse().ok()) {
                     Some(v) if args[i] == "--trace-from-vblank" => debug.trace_from_vblank = v,
@@ -160,7 +170,7 @@ fn main() -> ExitCode {
             "--compare" => exec = eonrs_boot::ExecMode::Compare,
             "-h" | "--help" => {
                 eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N] [--font <system font file>]");
-                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--trace-entry 0xADDR]... [--peek 0xADDR]... [--dump-mem 0xADDR:LEN]...");
+                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N] [--trace-entry 0xADDR]... [--peek 0xADDR]... [--dump-mem 0xADDR:LEN]...");
                 eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
                 eprintln!("       testing only: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y]` fed to the HID rings");
                 eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");

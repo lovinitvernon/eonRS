@@ -53,7 +53,7 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 | Lighting shadows | Fragment lighting is implemented; shadow attenuation (shadow textures) is not, and has not been counted. | Implement with shadow textures when counted. |
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
-| Name entry input | The lifted boot reaches the naming keyboard; the input script only presses A. | Extend the input script (cursor moves, Start/confirm) to get past naming. |
+| Overworld input | With touch taps the name is accepted (svcControlMemory MAP/UNMAP and an interworking-veneer entry were the two stops after naming); the lifted boot reaches the overworld in the moving truck by VBlank ~61000 and stands there, since the script only presses A. | Script D-pad walking out of the truck; check the AreaNav bottom screen against hardware. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
 | CFG stubs | Blocks 0x00030001, 0x000B0001-3, 0x000C0000/1 still answer zeros. | Fill from documented defaults when a title reads a value it uses. |
 | Other GPU features | Fog/gas, procedural textures, cube/shadow textures, mipmaps and 32x32 block targets are not implemented; none counted in 82 s of boot. | Implement when the report counts one. |

@@ -57,6 +57,8 @@ pub struct DebugOptions {
     /// Print every draw's render target, viewport and texture setup inside the trace
     /// window (`--trace-draws`, `pica-sw` only).
     pub trace_draws: bool,
+    /// Skip draws and frame dumps before this VBlank (`--render-from-vblank N`).
+    pub render_from_vblank: u64,
     /// Print every dispatched guest call (very verbose).
     pub trace_calls: bool,
     /// Print entries to these guest functions.
@@ -445,6 +447,7 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         trace_until_vblank: opts.debug.trace_until_vblank,
         probe_clipped: opts.debug.probe_clipped,
         trace_draws: opts.debug.trace_draws,
+        render_from_vblank: opts.debug.render_from_vblank,
         input_script: opts.debug.input_script.clone(),
         frame_dump: opts.debug.dump_frames.as_ref().map(|(dir, n, every)| eonrs_runtime::hle::display::FrameDump::new(dir.clone(), *n, *every)),
     };

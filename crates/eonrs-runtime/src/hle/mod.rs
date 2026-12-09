@@ -148,6 +148,9 @@ pub struct BootConfig {
     /// Software renderer trace: print every draw's setup inside the trace window
     /// (`--trace-draws`).
     pub trace_draws: bool,
+    /// Skip draws and frame dumps before this VBlank (`--render-from-vblank N`, testing
+    /// aid; 0 = render everything).
+    pub render_from_vblank: u64,
     /// With `trace_hle`/`trace_calls`: print only from this VBlank on
     /// (`--trace-from-vblank`) and before `trace_until_vblank` (0 = no end).
     pub trace_from_vblank: u64,
@@ -207,6 +210,9 @@ pub struct Os {
     pub probe_clipped: u32,
     /// `--trace-draws`: the renderer prints each draw inside the trace window.
     pub trace_draws: bool,
+    /// `--render-from-vblank N`: draws before VBlank N are skipped and no frame is
+    /// dumped before it.
+    pub render_from_vblank: u64,
     /// System tick of the next VBlank and the next DSP audio frame.
     pub next_vblank: u64,
     pub next_audio_frame: u64,
@@ -309,6 +315,7 @@ impl Os {
             },
             probe_clipped: cfg.probe_clipped,
             trace_draws: cfg.trace_draws,
+            render_from_vblank: cfg.render_from_vblank,
         }
     }
 
@@ -400,6 +407,7 @@ impl Os {
                     #[cfg(feature = "pica-sw")]
                     {
                         self.pica.trace_draws = self.trace_draws && self.trace_window();
+                        self.pica.skip_draws = self.vblanks < self.render_from_vblank;
                         if self.pica.trace_draws {
                             eprintln!("pica vblank {}", self.vblanks);
                         }
@@ -585,7 +593,7 @@ impl Os {
         let r = &mut cpu.r;
         let name: &str = match imm {
             0x01 => {
-                let (op, addr0, _addr1, size) = (r[0], r[1], r[2], r[3]);
+                let (op, addr0, addr1, size) = (r[0], r[1], r[2], r[3]);
                 let size = (size + 0xFFF) & !0xFFF;
                 match op & 0xFF {
                     3 => {
@@ -613,6 +621,36 @@ impl Os {
                     6 => {
                         note = format!("protect 0x{addr0:08X}+0x{size:X} perm {}", r[4]);
                         r[0] = 0;
+                    }
+                    4 => {
+                        // MEMOP_MAP: mirror [addr1, +size) at addr0; both share the pages
+                        // (3dbrew "SVC" ControlMemory). Titles use it to place thread stacks
+                        // in the 0x0E000000 region. The source keeps its permissions; the
+                        // title re-protects it itself (op 6).
+                        let p = mem.pages();
+                        if addr0 & 0xFFF != 0 || addr1 & 0xFFF != 0 || !p.is_range_free(addr0, size) || !p.alias(addr0, addr1, size) {
+                            note = format!("map 0x{addr1:08X} -> 0x{addr0:08X}+0x{size:X}: source unmapped or destination in use");
+                            status = CallStatus::Unimplemented;
+                            r[0] = RESULT_INVALID_ADDRESS;
+                        } else {
+                            note = format!("map 0x{addr1:08X} -> 0x{addr0:08X}+0x{size:X}");
+                            r[0] = 0;
+                            r[1] = addr0;
+                        }
+                    }
+                    5 => {
+                        // MEMOP_UNMAP: remove a mirror made by MEMOP_MAP.
+                        let p = mem.pages();
+                        if p.shares_frames(addr0, addr1, size) {
+                            p.unmap(addr0, size);
+                            self.unmaps += 1;
+                            note = format!("unmap mirror 0x{addr0:08X}+0x{size:X} of 0x{addr1:08X}");
+                            r[0] = 0;
+                        } else {
+                            note = format!("unmap 0x{addr0:08X}+0x{size:X}: not a mirror of 0x{addr1:08X}");
+                            status = CallStatus::Unimplemented;
+                            r[0] = RESULT_INVALID_ADDRESS;
+                        }
                     }
                     o => {
                         note = format!("op {o} 0x{addr0:08X}+0x{size:X}");
