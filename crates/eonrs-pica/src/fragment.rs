@@ -24,6 +24,9 @@ struct Buffer {
 pub struct Targets {
     color: Option<Buffer>,
     depth: Option<Buffer>,
+    /// Ranges written back to memory since the last `take_written`: decoded textures
+    /// that overlap them are stale.
+    written: Vec<(u32, u32)>,
 }
 
 fn color_bpp(format: u32) -> u32 {
@@ -42,14 +45,24 @@ fn depth_bpp(format: u32) -> u32 {
     }
 }
 
-fn load(slot: &mut Option<Buffer>, mem: &mut dyn GpuMem, addr: u32, size: usize) -> bool {
+pub fn overlaps(a: u32, alen: u32, b: u32, blen: u32) -> bool {
+    u64::from(a) < u64::from(b) + u64::from(blen) && u64::from(b) < u64::from(a) + u64::from(alen)
+}
+
+fn write_back(b: &mut Buffer, mem: &mut dyn GpuMem, written: &mut Vec<(u32, u32)>) {
+    if b.dirty {
+        mem.write(b.addr, &b.bytes);
+        written.push((b.addr, b.bytes.len() as u32));
+        b.dirty = false;
+    }
+}
+
+fn load(slot: &mut Option<Buffer>, mem: &mut dyn GpuMem, addr: u32, size: usize, written: &mut Vec<(u32, u32)>) -> bool {
     if slot.as_ref().is_some_and(|b| b.addr == addr && b.bytes.len() == size) {
         return true;
     }
-    if let Some(old) = slot.take() {
-        if old.dirty {
-            mem.write(old.addr, &old.bytes);
-        }
+    if let Some(mut old) = slot.take() {
+        write_back(&mut old, mem, written);
     }
     let mut bytes = vec![0u8; size];
     if addr == 0 || !mem.read(addr, &mut bytes) {
@@ -62,18 +75,32 @@ fn load(slot: &mut Option<Buffer>, mem: &mut dyn GpuMem, addr: u32, size: usize)
 impl Targets {
     /// Write dirty buffers back and forget them.
     pub fn flush(&mut self, mem: &mut dyn GpuMem) {
-        for b in [self.color.take(), self.depth.take()].into_iter().flatten() {
-            if b.dirty {
-                mem.write(b.addr, &b.bytes);
+        for mut b in [self.color.take(), self.depth.take()].into_iter().flatten() {
+            write_back(&mut b, mem, &mut self.written);
+        }
+    }
+
+    /// A draw is about to read `[addr, addr + len)` as a texture: write back a dirty
+    /// target that overlaps it, so the texture sees what earlier draws rendered (a game
+    /// sampling its depth buffer or an offscreen colour target).
+    pub fn sync_for_read(&mut self, mem: &mut dyn GpuMem, addr: u32, len: u32) {
+        for b in [&mut self.color, &mut self.depth].into_iter().flatten() {
+            if overlaps(b.addr, b.bytes.len() as u32, addr, len) {
+                write_back(b, mem, &mut self.written);
             }
         }
+    }
+
+    /// Ranges written back since the last call.
+    pub fn take_written(&mut self) -> Vec<(u32, u32)> {
+        std::mem::take(&mut self.written)
     }
 
     /// Make sure the buffers `fb` names are loaded. Returns (colour, depth) availability.
     pub fn bind(&mut self, fb: &FramebufferConfig, mem: &mut dyn GpuMem) -> (bool, bool) {
         let pixels = (fb.width * fb.height) as usize;
-        let c = load(&mut self.color, mem, fb.color_addr, pixels * color_bpp(fb.color_format) as usize);
-        let d = load(&mut self.depth, mem, fb.depth_addr, pixels * depth_bpp(fb.depth_format) as usize);
+        let c = load(&mut self.color, mem, fb.color_addr, pixels * color_bpp(fb.color_format) as usize, &mut self.written);
+        let d = load(&mut self.depth, mem, fb.depth_addr, pixels * depth_bpp(fb.depth_format) as usize, &mut self.written);
         (c, d)
     }
 }

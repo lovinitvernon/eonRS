@@ -111,3 +111,57 @@ fn command_buffer_jumps_run_the_target_and_leave_the_caller() {
     assert_eq!(pica.regs[0x1C1], 0);
     assert_eq!(common::pixel(&ram, FB, 1, 1), [255, 128, 0, 255]);
 }
+
+#[test]
+fn a_texture_read_sees_what_an_earlier_draw_rendered_into_it() {
+    const A: u32 = 0x1000;
+    const B: u32 = 0x1400;
+    let mut ram = Ram(vec![0u8; 0x2000]);
+    let mut l = List::new();
+    l.shader(0x2B0, &[common::mov(0, 0), common::mov(1, 1), common::END]);
+    l.write(0x2BD, 0b11);
+    l.write(0x2BB, 0x10);
+    l.write(0x242, 1);
+    // Full-screen triangle into B, textured with A (16x16 RGBA8, nearest, clamp):
+    // o1 = texture coordinate 0; TEV stage 0 replaces with texture 0.
+    let textured_pass = |l: &mut List| {
+        l.target(B);
+        l.write(0x04F, 2);
+        l.write(0x050, 0x0302_0100);
+        l.write(0x051, 0x1F1F_0D0C);
+        l.write(0x080, 1);
+        l.write(0x082, (16 << 16) | 16);
+        l.write(0x083, 0);
+        l.write(0x085, A / 8);
+        l.write(0x08E, 0);
+        l.write(0x0C0, 3 | (3 << 16));
+        l.write(0x0C2, 0);
+        l.write(0x25E, 0);
+        l.write(0x232, 0xF);
+        for (p, uv) in [([-1.0, -1.0], [0.0, 0.0]), ([3.0, -1.0], [2.0, 0.0]), ([-1.0, 3.0], [0.0, 2.0])] {
+            l.immediate([p[0], p[1], -0.5, 1.0]);
+            l.immediate([uv[0], uv[1], 0.0, 0.0]);
+        }
+    };
+    // 1: sample A while it is still empty (the renderer caches its decode).
+    textured_pass(&mut l);
+    // 2: render the orange triangle into A, no flush.
+    l.target(A);
+    l.pos_color_outmap();
+    l.write(0x080, 0);
+    l.write(0x25E, 0);
+    l.write(0x232, 0xF);
+    for p in [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0]] {
+        l.immediate([p[0], p[1], -0.5, 1.0]);
+        l.immediate([1.0, 0.5, 0.0, 1.0]);
+    }
+    // 3: sample A again: it must show the triangle.
+    textured_pass(&mut l);
+    l.finish();
+
+    let mut pica = Pica::new();
+    pica.run_command_list(&l.0, &mut ram);
+    assert!(pica.stats.unsupported.is_empty(), "{:?}", pica.stats.unsupported);
+    assert_eq!(common::pixel(&ram, A, 1, 1), [255, 128, 0, 255]);
+    assert_eq!(common::pixel(&ram, B, 1, 1), [255, 128, 0, 255]);
+}

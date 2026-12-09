@@ -145,6 +145,9 @@ pub struct BootConfig {
     pub trace_hle: bool,
     /// Software renderer probe: print this many fully clipped triangles (`--probe-clipped N`).
     pub probe_clipped: u32,
+    /// Software renderer trace: print every draw's setup inside the trace window
+    /// (`--trace-draws`).
+    pub trace_draws: bool,
     /// With `trace_hle`/`trace_calls`: print only from this VBlank on
     /// (`--trace-from-vblank`) and before `trace_until_vblank` (0 = no end).
     pub trace_from_vblank: u64,
@@ -202,6 +205,8 @@ pub struct Os {
     pub trace_until_vblank: u64,
     /// `--probe-clipped N`: armed on the renderer at `trace_from_vblank`.
     pub probe_clipped: u32,
+    /// `--trace-draws`: the renderer prints each draw inside the trace window.
+    pub trace_draws: bool,
     /// System tick of the next VBlank and the next DSP audio frame.
     pub next_vblank: u64,
     pub next_audio_frame: u64,
@@ -303,6 +308,7 @@ impl Os {
                 pica
             },
             probe_clipped: cfg.probe_clipped,
+            trace_draws: cfg.trace_draws,
         }
     }
 
@@ -390,6 +396,13 @@ impl Os {
                     #[cfg(feature = "pica-sw")]
                     if self.vblanks == self.trace_from_vblank.max(1) {
                         self.pica.probe_clipped = self.probe_clipped;
+                    }
+                    #[cfg(feature = "pica-sw")]
+                    {
+                        self.pica.trace_draws = self.trace_draws && self.trace_window();
+                        if self.pica.trace_draws {
+                            eprintln!("pica vblank {}", self.vblanks);
+                        }
                     }
                     self.gsp_interrupt(mem, gsp::irq::PDC0);
                     self.gsp_interrupt(mem, gsp::irq::PDC1);

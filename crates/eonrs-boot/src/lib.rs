@@ -54,6 +54,9 @@ pub struct DebugOptions {
     pub trace_until_vblank: u64,
     /// Print the first N fully clipped triangles (`--probe-clipped N`, `pica-sw` only).
     pub probe_clipped: u32,
+    /// Print every draw's render target, viewport and texture setup inside the trace
+    /// window (`--trace-draws`, `pica-sw` only).
+    pub trace_draws: bool,
     /// Print every dispatched guest call (very verbose).
     pub trace_calls: bool,
     /// Print entries to these guest functions.
@@ -441,6 +444,7 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         trace_from_vblank: opts.debug.trace_from_vblank,
         trace_until_vblank: opts.debug.trace_until_vblank,
         probe_clipped: opts.debug.probe_clipped,
+        trace_draws: opts.debug.trace_draws,
         input_script: opts.debug.input_script.clone(),
         frame_dump: opts.debug.dump_frames.as_ref().map(|(dir, n, every)| eonrs_runtime::hle::display::FrameDump::new(dir.clone(), *n, *every)),
     };

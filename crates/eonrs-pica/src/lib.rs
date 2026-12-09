@@ -17,12 +17,13 @@
 //! 3dbrew (<https://www.3dbrew.org/wiki/GPU/Internal_Registers>); where they are silent,
 //! behaviour follows the Citra/Azahar software renderer's documented conventions
 //! (<https://github.com/azahar-emu/azahar/tree/master/src/video_core>), re-implemented
-//! here, not copied. Not implemented yet: fragment lighting, fog/gas,
+//! here, not copied. Not implemented yet: lighting shadows, fog/gas,
 //! procedural textures, shadow and cube textures, mipmaps.
 
 pub mod float24;
 pub mod fragment;
 pub mod geometry;
+pub mod lighting;
 pub mod raster;
 pub mod regs;
 pub mod shader;
@@ -115,6 +116,11 @@ pub struct Pica {
     /// Debug probe (off by default): print the clip-space positions of this many
     /// triangles that clipping removes entirely, with the draw's shader setup.
     pub probe_clipped: u32,
+    /// Fragment lighting lookup tables (`LIGHTING_LUT_DATA`).
+    pub luts: lighting::Luts,
+    /// Debug trace (off by default): print each draw's render target, viewport, scissor
+    /// and texture setup.
+    pub trace_draws: bool,
 }
 
 impl Default for Pica {
@@ -132,6 +138,8 @@ impl Default for Pica {
             assembler: PrimitiveAssembler::default(),
             stats: PicaStats::default(),
             probe_clipped: 0,
+            luts: lighting::Luts::default(),
+            trace_draws: false,
         }
     }
 }
@@ -249,6 +257,10 @@ impl Pica {
             id::RENDERBUFFER_INVALIDATE | id::RENDERBUFFER_FLUSH => {
                 frame.targets.flush(frame.mem);
                 frame.textures.clear();
+            }
+            id::LIGHTING_LUT_DATA0..=id::LIGHTING_LUT_DATA7 => {
+                let index = &mut self.regs[id::LIGHTING_LUT_INDEX as usize];
+                self.luts.write(index, value);
             }
             id::DRAWARRAYS => self.draw(false, frame),
             id::DRAWELEMENTS => self.draw(true, frame),
@@ -370,8 +382,48 @@ impl Pica {
     }
 
     /// `DRAWARRAYS` / `DRAWELEMENTS`.
+    fn trace_draw(&self, indexed: bool) {
+        let r = &self.regs;
+        let fb = regs::FramebufferConfig::from_regs(r);
+        let xy = r[id::VIEWPORT_XY as usize];
+        let (s1, s2) = (r[id::SCISSORTEST_POS1 as usize], r[id::SCISSORTEST_POS2 as usize]);
+        let tex = r[id::TEXUNIT_CONFIG as usize];
+        let t0 = texture::Unit::from_regs(r, 0);
+        eprintln!(
+            "pica draw #{} {} n={} cb 0x{:08X} {}x{} fmt {} db 0x{:08X} | vp {}x{} at ({},{}) | scissor mode {} ({},{})-({},{}) | tex 0x{:X} t0 0x{:08X} {}x{} fmt {} | light {} gs {} cull {}",
+            self.stats.draws,
+            if indexed { "elements" } else { "arrays" },
+            r[id::NUMVERTICES as usize],
+            fb.color_addr,
+            fb.width,
+            fb.height,
+            fb.color_format,
+            fb.depth_addr,
+            regs::f24(r, id::VIEWPORT_WIDTH) * 2.0,
+            regs::f24(r, id::VIEWPORT_HEIGHT) * 2.0,
+            regs::s10(xy),
+            regs::s10(xy >> 16),
+            r[id::SCISSORTEST_MODE as usize] & 3,
+            s1 & 0x3FF,
+            (s1 >> 16) & 0x3FF,
+            s2 & 0x3FF,
+            (s2 >> 16) & 0x3FF,
+            tex & 0x7,
+            t0.addr,
+            t0.width,
+            t0.height,
+            t0.format,
+            r[id::LIGHTING_ENABLE as usize] & 1,
+            u8::from(regs::geometry_shader_enabled(r)),
+            r[id::FACECULLING_CONFIG as usize] & 3,
+        );
+    }
+
     fn draw(&mut self, indexed: bool, frame: &mut Frame) {
         self.stats.draws += 1;
+        if self.trace_draws {
+            self.trace_draw(indexed);
+        }
         self.begin_geometry();
         let gs = regs::geometry_shader_enabled(&self.regs);
         let loader = vertex::Loader::new(&self.regs, &self.default_attrs);

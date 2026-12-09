@@ -16,10 +16,12 @@ use crate::{Frame, Pica};
 /// Output attribute semantics (`SH_OUTMAP_Oi` component values).
 pub mod sem {
     pub const POS: usize = 0x00;
+    pub const QUAT: usize = 0x04;
     pub const COLOR: usize = 0x08;
     pub const TC0: usize = 0x0C;
     pub const TC1: usize = 0x0E;
     pub const TC0_W: usize = 0x10;
+    pub const VIEW: usize = 0x12;
     pub const TC2: usize = 0x16;
     pub const COUNT: usize = 0x18;
 }
@@ -197,7 +199,19 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
         pica.unsupported("unmapped colour buffer");
         return 0;
     }
-    let poly = clip(tri);
+    let lit = regs[id::LIGHTING_ENABLE as usize] & 1 != 0;
+    // Quaternions q and -q are the same rotation; interpolate along the shorter arc.
+    let mut tri = *tri;
+    if lit {
+        let q = |v: &OutputVertex| [v.attr[sem::QUAT], v.attr[sem::QUAT + 1], v.attr[sem::QUAT + 2], v.attr[sem::QUAT + 3]];
+        let q0 = q(&tri[0]);
+        for v in &mut tri[1..] {
+            if q(v).iter().zip(q0).map(|(a, b)| a * b).sum::<f32>() < 0.0 {
+                v.attr[sem::QUAT..sem::QUAT + 4].iter_mut().for_each(|c| *c = -*c);
+            }
+        }
+    }
+    let poly = clip(&tri);
     if poly.len() < 3 {
         if pica.probe_clipped > 0 {
             pica.probe_clipped -= 1;
@@ -247,8 +261,9 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
     if tex_config >> 10 & 1 != 0 {
         pica.unsupported("procedural texture (unit 3)");
     }
-    if regs[id::LIGHTING_ENABLE as usize] & 1 != 0 {
-        pica.unsupported("fragment lighting");
+    let lighting = lit.then(|| crate::lighting::Setup::from_regs(&regs));
+    if lighting.as_ref().is_some_and(|l| l.shadow) {
+        pica.unsupported("lighting shadow attenuation");
     }
     if regs[id::TEXENV_UPDATE_BUFFER as usize] & 7 != 0 {
         pica.unsupported("fog/gas");
@@ -256,6 +271,14 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
     let tex0_type = (regs[0x083] >> 28) & 7;
     if tex_config & 1 != 0 && !matches!(tex0_type, 0 | 3) {
         pica.unsupported("cube/shadow texture");
+    }
+    // Textures read what earlier draws rendered: write back targets they overlap first.
+    for n in (0..3).filter(|n| tex_config >> n & 1 != 0) {
+        let u = Unit::from_regs(&regs, n);
+        frame.targets.sync_for_read(frame.mem, u.addr, u.width * u.height * texture::bits_per_texel(u.format) / 8);
+    }
+    for (a, l) in frame.targets.take_written() {
+        frame.textures.evict(a, l);
     }
     let units: [Option<(Unit, std::rc::Rc<texture::Texture>)>; 3] = std::array::from_fn(|n| {
         if tex_config >> n & 1 == 0 {
@@ -333,7 +356,15 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
                         textures[n] = texture::sample(u, t, s, tt);
                     }
                 }
-                let color = tev::run(&regs, &Inputs { primary, frag_primary: [0; 4], frag_secondary: [0; 4], textures });
+                let (frag_primary, frag_secondary) = match &lighting {
+                    Some(l) => {
+                        let quat = [attr(sem::QUAT), attr(sem::QUAT + 1), attr(sem::QUAT + 2), attr(sem::QUAT + 3)];
+                        let view = [attr(sem::VIEW), attr(sem::VIEW + 1), attr(sem::VIEW + 2)];
+                        l.shade(&pica.luts, quat, view, textures[l.bump_unit])
+                    }
+                    None => ([0; 4], [0; 4]),
+                };
+                let color = tev::run(&regs, &Inputs { primary, frag_primary, frag_secondary, textures });
                 let d = &mut pica.stats.dropped;
                 match write_fragment(&regs, &fb, &mut frame.targets, x, y, depth, color) {
                     Fate::Written => written += 1,

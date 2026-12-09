@@ -33,6 +33,11 @@ impl TextureCache {
         self.decoded.clear();
     }
 
+    /// Forget decoded textures that overlap `[addr, addr + len)`.
+    pub fn evict(&mut self, addr: u32, len: u32) {
+        self.decoded.retain(|&(a, w, h, f), _| !crate::fragment::overlaps(a, w * h * bits_per_texel(f) / 8, addr, len));
+    }
+
     pub fn get(&mut self, mem: &mut dyn GpuMem, addr: u32, width: u32, height: u32, format: u32) -> Option<std::rc::Rc<Texture>> {
         self.decoded
             .entry((addr, width, height, format))
