@@ -554,3 +554,49 @@ when its journal grows past 8M entries.
 `--trace-hle`, `--trace-calls`, `--trace-entry` and `--peek 0xADDR` (repeatable). `--peek` replaces the old `EONRS_PEEK` environment
 variable, and `EONRS_TRACE` is gone too: no probe or trace is switched on by an environment
 variable.
+
+### Thread 6 "spin", HID input, framebuffers (Step 10)
+
+**The thread 6 stop was not a spin.** `main:0x00132FC4` is the SDK critical-section
+*Leave* (LDREX/negate/STREX, then `ArbitrateAddress` signal through `0x0015EB64` when
+waiters are queued; its partner *Enter* is `0x001184C4`). Thread 6 is the DSP/sound
+thread: per audio frame it waits on the DSP interrupt event and then takes and releases
+about 20 object locks (an `--interp --trace-entry 0x132FC4 --trace-hle` run attributes
+exactly one Leave per lock for each of thread 6's 10,216 wake-ups in a 20M-block run). The 200M-block budget
+simply ran out while thread 6 was in that function. Every thread was cycling normally;
+the main thread sat in `DllLangSelect` (Language Select) for the whole 542 s, and nothing
+in the HLE ever changed the HID shared memory it polls.
+
+**`hid:USER` shared memory** (`hle/hid.rs`). `GetIPCHandles` now records the block and
+the pad0/pad1 events. Every VBlank the HLE writes the next pad entry (held, pressed,
+released, centred circle pad) and touch entry, the newest index, the current buttons at
+0x1C, stamps the index-reset ticks when an index wraps to 0, and signals pad0/pad1
+(layout and update order follow 3dbrew and Azahar's `hid.cpp`). Real HID updates at
+~234 Hz; once per VBlank is enough for a title that polls per frame. Input only comes from
+`eonrs-boot --input-script FILE` (testing aid): `<vblank> <A+B+..|none> [touch X Y]`,
+each state holding until the next line. The game's pad reader is `main:0x002E1DF8`
+(touch: `0x002E1FCC`): every second VBlank it reads the index/ticks and the newest
+entry; `main:0x00202B50` derives trigger/release from the held bits.
+
+**Framebuffers and `--dump-frames N`** (`hle/display.rs`, `png.rs`). Scan-out buffers are
+tracked from `WriteHWRegs(WithMask)` to the LCD framebuffer registers (this title's
+initial setup), `SetBufferSwap`, and the dirty framebuffer-info entries in GSP shared
+memory (applied at VBlank, `dirty` cleared). A display transfer into a known framebuffer
+marks it presented and supplies its output format and tiling. At VBlank a presented frame
+is decoded (RGBA8/RGB8/RGB565/RGB5A1/RGBA4, native 240-pixel rows rotated to display
+orientation, 8x8 tiles when the transfer flags say tiled) and written as a 400x480 PNG
+(top over bottom) to `<work>\frames`, up to N files, at least `--dump-every K` VBlanks
+apart, skipping frames identical to the previous dump. ORAS scans out RGB8 (stride 0x2D0)
+from VRAM `0x1F300000` (top) and `0x1F000000` (bottom).
+
+**`frd:u` and `boss:U`** answer as an offline console with nothing stored: success, zeroed
+outputs, zero-filled static-buffer outputs, response sizes from Azahar's handlers
+(`frd.cpp`, `boss.cpp`). Logged as `stubbed` with the note `stub: offline, empty data`.
+
+**Frontier after Step 10** (`--interp`, A held VBlanks 180-185): see PROJECT_STATE.md.
+The press reaches the game (the copy at `0x08C47A24` goes 0 → 1, trigger/release
+follow), but no guest function runs a different number of times than in a run without
+input, and the same holds for D-pad, START, B, X and bottom-screen taps. The scene does
+not branch on input in its current state. The frames are black: the only writes to the
+VRAM colour buffers are the two clear fills (value 0), because PICA200 command lists are
+acknowledged but not rendered.

@@ -35,8 +35,10 @@ pub struct BootOptions {
 }
 
 /// Opt-in boot debugging (`eonrs-boot --watch-mem/--trace-gx/--trace-hle/--trace-calls/
-/// --trace-entry/--peek`). Command-line flags only: no environment variable turns any on. These only observe: they never skip waits, fake events, write guest
-/// memory or inject input.
+/// --trace-entry/--peek/--dump-frames/--input-script`). Command-line flags only: no
+/// environment variable turns any on. All but `input_script` only observe: they never skip
+/// waits, fake events or write guest memory. `input_script` is the one test aid that
+/// changes what the guest sees: it puts scripted buttons in the HID pad ring.
 #[derive(Debug, Clone, Default)]
 pub struct DebugOptions {
     /// `(address, length)` ranges whose every changing guest write is logged, one entry
@@ -52,6 +54,10 @@ pub struct DebugOptions {
     pub trace_entries: Vec<u32>,
     /// Guest words to print after the run stops (`--peek`).
     pub peek: Vec<u32>,
+    /// `--dump-frames N [--dump-every K]`: (directory, most PNGs, fewest VBlanks between two).
+    pub dump_frames: Option<(PathBuf, u32, u64)>,
+    /// `--input-script FILE` (testing only): buttons/touch per VBlank for the HID rings.
+    pub input_script: Vec<eonrs_runtime::hle::hid::InputEvent>,
 }
 
 /// Parse `0xADDR` or `0xADDR:LEN` (hex address, decimal or hex length, default 4).
@@ -150,6 +156,15 @@ pub struct BootReport {
     pub dsp: String,
     /// GX commands run: DMA, command list, fill, display transfer, texture copy, flush, other.
     pub gx_commands: [u64; 7],
+    /// HID pad/touch ring updates written (one per VBlank once `hid:USER` is set up).
+    pub hid_updates: u64,
+    /// Framebuffer changes seen (register writes, `SetBufferSwap`, shared-memory infos).
+    pub framebuffer_swaps: u64,
+    /// Where the screens scan out at the stop (top, bottom).
+    pub framebuffers: Vec<String>,
+    /// PNGs written by `--dump-frames`, and their directory.
+    pub frames_dir: Option<String>,
+    pub frames_dumped: Vec<String>,
     /// `--watch-mem` hits (writes that changed a watched range).
     pub watch_hits: Vec<String>,
     pub threads_created: Vec<String>,
@@ -411,6 +426,8 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         kernel_version: read_kernel_version(&load),
         trace_gx: opts.debug.trace_gx,
         trace_hle: opts.debug.trace_hle,
+        input_script: opts.debug.input_script.clone(),
+        frame_dump: opts.debug.dump_frames.as_ref().map(|(dir, n, every)| eonrs_runtime::hle::display::FrameDump::new(dir.clone(), *n, *every)),
     };
     let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, modules))), max_blocks: opts.max_blocks, ..Default::default() };
     rt.module_bases = vec![0; modules.len()];
@@ -583,6 +600,20 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         vblanks: os.vblanks,
         dsp,
         gx_commands: os.gx_commands,
+        hid_updates: os.hid.updates,
+        framebuffer_swaps: os.display.swaps,
+        framebuffers: os
+            .display
+            .screens
+            .iter()
+            .zip(["top", "bottom"])
+            .map(|(s, n)| match s {
+                Some(s) => format!("{n}: 0x{:08X} stride 0x{:X} format {}{}", s.addr, s.stride, s.format, if s.tiled { " tiled" } else { "" }),
+                None => format!("{n}: unknown"),
+            })
+            .collect(),
+        frames_dir: os.display.dump.as_ref().map(|d| d.dir.display().to_string()),
+        frames_dumped: os.display.dump.as_ref().map(|d| d.written.clone()).unwrap_or_default(),
         watch_hits,
         threads_created,
         stop_thread,
@@ -647,6 +678,11 @@ pub fn markdown(r: &BootReport) -> String {
         r.gx_commands,
         r.dsp
     ));
+    s.push_str(&format!("- Display: {} framebuffer changes; {}; HID updates: {}\n", r.framebuffer_swaps, r.framebuffers.join(", "), r.hid_updates));
+    if let Some(dir) = &r.frames_dir {
+        s.push_str(&format!("- Frames dumped to `{dir}`: {}{}\n", r.frames_dumped.len(), r.frames_dumped.last().map(|f| format!(" (last {f})")).unwrap_or_default()));
+    }
+    s.push('\n');
     if !r.watch_hits.is_empty() {
         s.push_str("## Watched memory (--watch-mem)\n\n");
         for h in r.watch_hits.iter().take(200) {

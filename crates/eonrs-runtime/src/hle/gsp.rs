@@ -31,7 +31,7 @@ const CMD_BUFFER: u32 = 0x800;
 const CMD_SLOTS: u32 = 15;
 
 /// Bytes per pixel of a display-transfer colour format (RGBA8, RGB8, RGB565, RGB5A1, RGBA4).
-fn bytes_per_pixel(format: u32) -> u32 {
+pub(crate) fn bytes_per_pixel(format: u32) -> u32 {
     match format {
         0 => 4,
         1 => 3,
@@ -40,7 +40,7 @@ fn bytes_per_pixel(format: u32) -> u32 {
 }
 
 /// Decode one pixel to RGBA8.
-fn decode_pixel(format: u32, b: &[u8]) -> [u8; 4] {
+pub(crate) fn decode_pixel(format: u32, b: &[u8]) -> [u8; 4] {
     let x5 = |v: u16| ((v << 3) | (v >> 2)) as u8;
     let x6 = |v: u16| ((v << 2) | (v >> 4)) as u8;
     match format {
@@ -291,6 +291,9 @@ impl Os {
                 3 => {
                     let t = DisplayTransfer::from_words(&p);
                     let ok = t.run(mem);
+                    if ok {
+                        self.display.on_transfer(t.dst, t.out_format(), t.linear_to_tiled() && !t.raw_copy());
+                    }
                     self.gsp_interrupt(mem, irq::PPF);
                     format!(
                         "DisplayTransfer 0x{:08X} {}x{} fmt {} -> 0x{:08X} {}x{} fmt {} flags 0x{:X}{}",

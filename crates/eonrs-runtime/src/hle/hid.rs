@@ -1,0 +1,248 @@
+//! `hid:USER` shared memory: the pad and touch-screen rings the title reads input from.
+//!
+//! Layout (3dbrew "HID Shared Memory", matching Azahar's `SharedMem`):
+//! - pad, at 0x00: `s64` tick of the last wrap to index 0, `s64` the previous one,
+//!   `u32` index of the newest entry, padding, `u32` current buttons at 0x1C, raw circle
+//!   pad at 0x20, then 8 entries of 0x10 bytes from 0x28: `u32` held, `u32` newly
+//!   pressed, `u32` newly released, `s16` circle x, `s16` circle y.
+//! - touch, at 0xA8: the same two ticks and index, then 8 entries of 8 bytes from 0xC8:
+//!   `u16` x, `u16` y, `u32` valid (bit 0).
+//!
+//! Each update writes the next ring entry, refreshes the ticks when the index wraps to 0
+//! and signals the two pad/touch events. The HLE updates once per VBlank (real HID updates
+//! faster, ~234 Hz in Azahar; once per frame is enough for a title that polls per frame).
+//!
+//! Input comes only from an `--input-script` (testing aid, off by default): without one
+//! every update reports nothing pressed, which is what an idle console reports.
+
+use super::{KObj, Os};
+use crate::GuestMemory;
+
+pub const PAD_OFFSET: u32 = 0x00;
+pub const TOUCH_OFFSET: u32 = 0xA8;
+const RING: u32 = 8;
+
+/// Button bits of the HID pad state.
+pub mod button {
+    pub const A: u32 = 1 << 0;
+    pub const B: u32 = 1 << 1;
+    pub const SELECT: u32 = 1 << 2;
+    pub const START: u32 = 1 << 3;
+    pub const RIGHT: u32 = 1 << 4;
+    pub const LEFT: u32 = 1 << 5;
+    pub const UP: u32 = 1 << 6;
+    pub const DOWN: u32 = 1 << 7;
+    pub const R: u32 = 1 << 8;
+    pub const L: u32 = 1 << 9;
+    pub const X: u32 = 1 << 10;
+    pub const Y: u32 = 1 << 11;
+}
+
+/// Input state from one frame of the script on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InputState {
+    pub buttons: u32,
+    /// Touch point in screen pixels (bottom screen, 320x240).
+    pub touch: Option<(u16, u16)>,
+}
+
+/// One `--input-script` line: the state that holds from VBlank `frame` until the next line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputEvent {
+    pub frame: u64,
+    pub state: InputState,
+}
+
+fn button_bit(name: &str) -> Option<u32> {
+    use button::*;
+    Some(match name.to_ascii_uppercase().as_str() {
+        "A" => A,
+        "B" => B,
+        "X" => X,
+        "Y" => Y,
+        "L" => L,
+        "R" => R,
+        "START" => START,
+        "SELECT" => SELECT,
+        "UP" => UP,
+        "DOWN" => DOWN,
+        "LEFT" => LEFT,
+        "RIGHT" => RIGHT,
+        _ => return None,
+    })
+}
+
+/// Parse an input script. One event per line: `<frame> <buttons> [touch <x> <y>]`, where
+/// `<frame>` is the VBlank count the state starts at, `<buttons>` is `none` or names joined
+/// with `+` (`A`, `B`, `X`, `Y`, `L`, `R`, `START`, `SELECT`, `UP`, `DOWN`, `LEFT`,
+/// `RIGHT`). `#` starts a comment. Events must be in frame order.
+pub fn parse_input_script(text: &str) -> Result<Vec<InputEvent>, String> {
+    let mut out: Vec<InputEvent> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let err = |m: &str| format!("input script line {}: {m}: `{line}`", n + 1);
+        let t: Vec<&str> = line.split_whitespace().collect();
+        let frame: u64 = t[0].parse().map_err(|_| err("bad frame number"))?;
+        let buttons_tok = t.get(1).ok_or_else(|| err("missing buttons"))?;
+        let mut buttons = 0;
+        if !buttons_tok.eq_ignore_ascii_case("none") {
+            for b in buttons_tok.split('+') {
+                buttons |= button_bit(b).ok_or_else(|| err(&format!("unknown button {b}")))?;
+            }
+        }
+        let touch = match t.get(2) {
+            None => None,
+            Some(k) if k.eq_ignore_ascii_case("touch") && t.len() == 5 => {
+                let x: u16 = t[3].parse().map_err(|_| err("bad touch x"))?;
+                let y: u16 = t[4].parse().map_err(|_| err("bad touch y"))?;
+                if x >= 320 || y >= 240 {
+                    return Err(err("touch point outside 320x240"));
+                }
+                Some((x, y))
+            }
+            _ => return Err(err("expected `touch <x> <y>`")),
+        };
+        if out.last().is_some_and(|e| e.frame > frame) {
+            return Err(err("frames must be in order"));
+        }
+        out.push(InputEvent { frame, state: InputState { buttons, touch } });
+    }
+    Ok(out)
+}
+
+/// The state the script gives for VBlank `frame`.
+pub fn state_at(script: &[InputEvent], frame: u64) -> InputState {
+    script.iter().rev().find(|e| e.frame <= frame).map(|e| e.state).unwrap_or_default()
+}
+
+/// `hid:USER` state: where the shared memory lives and the events it signals.
+#[derive(Debug, Clone, Default)]
+pub struct Hid {
+    /// Kernel backing of the shared memory block (0 = `GetIPCHandles` not called yet).
+    pub shmem: u32,
+    /// pad0/pad1 events (signalled on every pad/touch update).
+    pub pad_events: [u32; 2],
+    pub script: Vec<InputEvent>,
+    pub updates: u64,
+    prev_buttons: u32,
+    pad_index: u32,
+    touch_index: u32,
+}
+
+impl Hid {
+    pub fn new(script: Vec<InputEvent>) -> Self {
+        Self { script, ..Default::default() }
+    }
+
+    /// Write one ring entry for `state` at system tick `tick`.
+    pub fn write_update(&mut self, mem: &mut GuestMemory, tick: u64, state: InputState) {
+        let base = self.shmem;
+        let buttons = state.buttons | if state.touch.is_some() { 1 << 20 } else { 0 };
+        let old = self.prev_buttons;
+        // Pad ring.
+        let p = base + PAD_OFFSET;
+        self.pad_index = (self.pad_index + 1) % RING;
+        let e = p + 0x28 + 0x10 * self.pad_index;
+        mem.write_u32(e, buttons);
+        mem.write_u32(e + 4, (buttons ^ old) & buttons);
+        mem.write_u32(e + 8, (buttons ^ old) & old);
+        mem.write_u32(e + 12, 0); // circle pad centred
+        mem.write_u32(p + 0x10, self.pad_index);
+        mem.write_u32(p + 0x1C, buttons);
+        mem.write_u32(p + 0x20, 0);
+        if self.pad_index == 0 {
+            Self::stamp(mem, p, tick);
+        }
+        // Touch ring.
+        let t = base + TOUCH_OFFSET;
+        self.touch_index = (self.touch_index + 1) % RING;
+        let e = t + 0x20 + 8 * self.touch_index;
+        let (x, y) = state.touch.unwrap_or((0, 0));
+        mem.write_u16(e, x);
+        mem.write_u16(e + 2, y);
+        mem.write_u32(e + 4, u32::from(state.touch.is_some()));
+        mem.write_u32(t + 0x10, self.touch_index);
+        if self.touch_index == 0 {
+            Self::stamp(mem, t, tick);
+        }
+        self.prev_buttons = buttons;
+        self.updates += 1;
+    }
+
+    fn stamp(mem: &mut GuestMemory, section: u32, tick: u64) {
+        let (lo, hi) = (mem.read_u32(section), mem.read_u32(section + 4));
+        mem.write_u32(section + 8, lo);
+        mem.write_u32(section + 12, hi);
+        mem.write_u32(section, tick as u32);
+        mem.write_u32(section + 4, (tick >> 32) as u32);
+    }
+}
+
+impl Os {
+    /// Per-VBlank HID update (after `GetIPCHandles` handed out the shared memory).
+    pub(super) fn hid_update(&mut self, mem: &mut GuestMemory) {
+        if self.hid.shmem == 0 {
+            return;
+        }
+        let state = state_at(&self.hid.script, self.vblanks);
+        let tick = self.tick;
+        self.hid.write_update(mem, tick, state);
+        for h in self.hid.pad_events {
+            if let Some(KObj::Event { signaled, .. }) = self.handles.get_mut(&h) {
+                *signaled = true;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_parses_and_holds_state() {
+        let s = parse_input_script("# boot\n180 A\n186 none\n200 A+UP touch 10 20  # tap\n").unwrap();
+        assert_eq!(s.len(), 3);
+        assert_eq!(state_at(&s, 0), InputState::default());
+        assert_eq!(state_at(&s, 183).buttons, button::A);
+        assert_eq!(state_at(&s, 190).buttons, 0);
+        assert_eq!(state_at(&s, 500), InputState { buttons: button::A | button::UP, touch: Some((10, 20)) });
+        assert!(parse_input_script("10 Q").is_err());
+        assert!(parse_input_script("10 A\n5 B").is_err());
+        assert!(parse_input_script("10 A touch 400 1").is_err());
+    }
+
+    #[test]
+    fn ring_entries_track_presses_and_releases() {
+        let mut mem = GuestMemory::new_paged();
+        mem.pages().map_new(0x1000_0000, 0x1000);
+        let mut hid = Hid { shmem: 0x1000_0000, ..Default::default() };
+        let a = InputState { buttons: button::A, touch: None };
+        for (i, st) in [InputState::default(), a, a, InputState::default()].into_iter().enumerate() {
+            hid.write_update(&mut mem, 1000 * (i as u64 + 1), st);
+        }
+        // Four updates: entries 1..=4, newest index 4.
+        assert_eq!(mem.read_u32(0x1000_0010), 4);
+        let entry = |i: u32| 0x1000_0028 + 0x10 * i;
+        assert_eq!(mem.read_u32(entry(2)), button::A);
+        assert_eq!(mem.read_u32(entry(2) + 4), button::A); // pressed
+        assert_eq!(mem.read_u32(entry(3) + 4), 0); // still held
+        assert_eq!(mem.read_u32(entry(4) + 8), button::A); // released
+        assert_eq!(mem.read_u32(0x1000_001C), 0);
+        // Wrapping to index 0 stamps the tick and keeps the previous one.
+        for i in 0..4 {
+            hid.write_update(&mut mem, 9000 + i, InputState::default());
+        }
+        assert_eq!(mem.read_u32(0x1000_0010), 0);
+        assert_eq!(mem.read_u32(0x1000_0000), 9003);
+        // Touch ring advances in step.
+        let t = InputState { buttons: 0, touch: Some((100, 50)) };
+        hid.write_update(&mut mem, 10_000, t);
+        let e = 0x1000_00A8 + 0x20 + 8;
+        assert_eq!((mem.read_u16(e), mem.read_u16(e + 2), mem.read_u32(e + 4)), (100, 50, 1));
+        assert_eq!(mem.read_u32(0x1000_001C), 1 << 20);
+    }
+}

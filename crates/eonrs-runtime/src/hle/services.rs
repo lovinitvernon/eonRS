@@ -216,6 +216,27 @@ fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
         ("dsp", 0x1F) => "GetHeadphoneStatus",
         ("dsp", 0x20) => "ForceHeadphoneOut",
         ("dsp", 0x21) => "GetIsDspOccupied",
+        ("frd", 0x0001) => "HasLoggedIn",
+        ("frd", 0x0002) => "IsOnline",
+        ("frd", 0x0005) => "GetMyFriendKey",
+        ("frd", 0x0006) => "GetMyPreference",
+        ("frd", 0x0007) => "GetMyProfile",
+        ("frd", 0x0008) => "GetMyPresence",
+        ("frd", 0x0009) => "GetMyScreenName",
+        ("frd", 0x000A) => "GetMyMii",
+        ("frd", 0x0011) => "GetFriendKeyList",
+        ("frd", 0x0017) => "GetFriendAttributeFlags",
+        ("frd", 0x0032) => "SetClientSdkVersion",
+        ("boss", 0x0001) => "InitializeSession",
+        ("boss", 0x0002) => "SetStorageInfo",
+        ("boss", 0x0003) => "UnregisterStorage",
+        ("boss", 0x0004) => "GetStorageInfo",
+        ("boss", 0x0007) => "GetNewArrivalFlag",
+        ("boss", 0x0008) => "RegisterNewArrivalEvent",
+        ("boss", 0x0009) => "SetOptoutFlag",
+        ("boss", 0x000A) => "GetOptoutFlag",
+        ("boss", 0x002F) => "RegisterStorageEntry",
+        ("boss", 0x0030) => "GetStorageEntryInfo",
         _ => return None,
     })
 }
@@ -663,7 +684,37 @@ impl Os {
                 ok(mem, &[]);
                 CallStatus::Handled
             }
-            ("gsp", 0x1 | 0x2 | 0x5 | 0x8 | 0x9 | 0xB | 0x10 | 0x1E | 0x1F | 0x18) => {
+            ("gsp", 0x1 | 0x2) => {
+                // WriteHWRegs(offset, size, data) / WriteHWRegsWithMask(offset, size, data, mask).
+                let (offset, size, data) = (ipc.r(mem, 1), ipc.r(mem, 2).min(0x80), ipc.r(mem, 4));
+                let mask = (cmd == 0x2).then(|| ipc.r(mem, 6));
+                let values: Vec<u32> = (0..size / 4)
+                    .map(|i| {
+                        let v = mem.read_u32(data + 4 * i);
+                        match mask {
+                            Some(m) => {
+                                let m = mem.read_u32(m + 4 * i);
+                                let old = self.gpu_regs.get(&(offset + 4 * i)).copied().unwrap_or(0);
+                                (old & !m) | (v & m)
+                            }
+                            None => v,
+                        }
+                    })
+                    .collect();
+                self.gsp_write_regs(offset, &values);
+                *note = format!("0x{offset:06X} {values:08X?}");
+                ok(mem, &[]);
+                CallStatus::Stubbed
+            }
+            ("gsp", 0x5) => {
+                let screen = ipc.r(mem, 1);
+                let info: Vec<u32> = (2..9).map(|i| ipc.r(mem, i)).collect();
+                self.gsp_set_buffer_swap(screen, &info);
+                *note = format!("screen {screen} info {info:08X?}");
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("gsp", 0x8 | 0x9 | 0xB | 0x10 | 0x1E | 0x1F | 0x18) => {
                 ok(mem, &[]);
                 CallStatus::Stubbed
             }
@@ -676,6 +727,9 @@ impl Os {
                 for n in ["pad0", "pad1", "accel", "gyro", "debugpad"] {
                     hs.push(self.new_handle(KObj::Event { signaled: false, oneshot: true, name: format!("hid {n}") }));
                 }
+                // The HID module updates this block every frame (see `hid.rs`).
+                self.hid.shmem = shmem;
+                self.hid.pad_events = [hs[2], hs[3]];
                 ipc.reply(mem, cmd, &[0], &hs);
                 CallStatus::Handled
             }
@@ -810,8 +864,55 @@ impl Os {
                 }
             }
 
+            // ---- frd:u / boss:U: offline stubs ---------------------------------------------
+            ("frd" | "boss", _) => self.offline_stub(&base, cmd, ipc, mem, note),
+
             _ => CallStatus::Unimplemented,
         }
+    }
+
+    /// `frd:u` and `boss:U` answered as a console that is offline with nothing stored:
+    /// success, every output zero (no friends, no presence, no storage, flags clear), and
+    /// static-buffer outputs zero-filled. Response sizes follow Azahar's handlers
+    /// (`frd.cpp`, `boss.cpp`); a command not listed gets the result word only. Logged as
+    /// `Stubbed` so the report shows every hit.
+    fn offline_stub(&mut self, service: &str, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, note: &mut String) -> CallStatus {
+        // (normal words including the result, static buffer 0 output)
+        let (normal, static_out) = match (service, cmd) {
+            ("frd", 0x0001 | 0x0002) => (2, false),
+            ("frd", 0x0005) => (5, false),
+            ("frd", 0x0006) => (4, false),
+            ("frd", 0x0007) => (3, false),
+            ("frd", 0x0008 | 0x0017) => (1, true),
+            ("frd", 0x0009) => (7, false),
+            ("frd", 0x000A) => (25, false),
+            ("frd", 0x0011) => (2, true),
+            ("frd", 0x0032) => (1, false),
+            ("boss", 0x0001 | 0x0002 | 0x0003 | 0x0008 | 0x0009 | 0x002F) => (1, false),
+            ("boss", 0x0004 | 0x0007 | 0x000A) => (2, false),
+            ("boss", 0x0030) => (3, false),
+            _ => {
+                *note = "stub: success, layout unknown (result word only)".into();
+                ipc.reply(mem, cmd, &[0], &[]);
+                return CallStatus::Stubbed;
+            }
+        };
+        let words = vec![0u32; normal];
+        let translate = if static_out {
+            // The receiving static buffer 0 the title set up in its TLS (0x180: descriptor, 0x184: address).
+            let tls = ipc.buf - 0x80;
+            let (desc, addr) = (mem.read_u32(tls + 0x180), mem.read_u32(tls + 0x184));
+            let size = (desc >> 14).min(0x1000);
+            if size > 0 && mem.pages().is_range_mapped(addr, size) {
+                mem.write_bytes(addr, &vec![0; size as usize]);
+            }
+            vec![(size << 14) | 2, addr]
+        } else {
+            Vec::new()
+        };
+        ipc.reply(mem, cmd, &words, &translate);
+        *note = "stub: offline, empty data".into();
+        CallStatus::Stubbed
     }
 
     fn ro_call(&mut self, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, rt: &mut RuntimeCtx, note: &mut String) -> CallStatus {

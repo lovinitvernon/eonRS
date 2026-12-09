@@ -36,3 +36,7 @@ exefs/
 Thumbs.db
 launcher-tests/bin/
 launcher-tests/obj/
+
+# Python bytecode caches (scripts/)
+__pycache__/
+*.pyc

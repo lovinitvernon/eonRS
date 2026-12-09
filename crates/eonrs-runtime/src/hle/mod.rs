@@ -8,8 +8,10 @@
 //! scheduler ([`sched`]): the running thread passes control on when it blocks in
 //! `WaitSynchronization`, sleeps, or waits on an address arbiter.
 
+pub mod display;
 pub mod dsp;
 pub mod gsp;
+pub mod hid;
 pub mod romfs;
 pub mod sched;
 mod services;
@@ -137,6 +139,10 @@ pub struct BootConfig {
     pub trace_gx: bool,
     /// Print every HLE call as it is made (`eonrs-boot --trace-hle`).
     pub trace_hle: bool,
+    /// Scripted HID input (`eonrs-boot --input-script`, testing only). Empty = no buttons.
+    pub input_script: Vec<hid::InputEvent>,
+    /// Write presented frames as PNGs (`eonrs-boot --dump-frames`).
+    pub frame_dump: Option<display::FrameDump>,
 }
 
 /// The HLE operating system state for one process.
@@ -188,6 +194,12 @@ pub struct Os {
     pub pending: Option<SchedAction>,
     /// How many times the current SVC has been retried after blocking.
     pub attempt: u32,
+    /// `hid:USER` shared memory and input.
+    pub hid: hid::Hid,
+    /// What the LCDs scan out, and frame dumping.
+    pub display: display::Display,
+    /// GPU registers written through `GSP::WriteHWRegs(WithMask)` (offset from 0x1EB00000).
+    pub gpu_regs: BTreeMap<u32, u32>,
 }
 
 impl Os {
@@ -234,6 +246,9 @@ impl Os {
             sched: Sched::new(),
             pending: None,
             attempt: 0,
+            hid: hid::Hid::new(cfg.input_script.clone()),
+            display: display::Display { dump: cfg.frame_dump.clone(), ..Default::default() },
+            gpu_regs: BTreeMap::new(),
         }
     }
 
@@ -324,6 +339,8 @@ impl Os {
                     self.vblanks += 1;
                     self.gsp_interrupt(mem, gsp::irq::PDC0);
                     self.gsp_interrupt(mem, gsp::irq::PDC1);
+                    self.hid_update(mem);
+                    self.display_vblank(mem);
                 }
                 self.next_vblank += TICKS_PER_VBLANK;
             }

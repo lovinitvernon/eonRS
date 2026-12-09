@@ -7,6 +7,7 @@
 
 pub mod ro;
 pub mod hle;
+pub mod png;
 
 pub use eonrs_cpu::{media, paging, vfp};
 pub use eonrs_cpu::{CpuState, GuestMemory, GuestPtr, Halt, LiftedFn, ModuleFns, PageMap, Rt};

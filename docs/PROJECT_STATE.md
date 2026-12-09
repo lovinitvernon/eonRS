@@ -8,54 +8,46 @@ _Last updated: 2026-12-08._
 
 ## Milestone
 
-Step 9 (real system shared font, full RomFS, linear heap base) is done, along with the
-GSP command queue and DSP bring-up work. The boot debugging loop is now fast enough for
-HLE work:
-- `eonrs-boot --interp` runs the game without shards;
-- `eonrs-boot --compare` checks the lifter against the reference interpreter;
-- `cargo lift` makes the shard build incremental.
-See "Build workflow and fast boot debugging" in [translator.md](translator.md).
+Step 10 (HID input, framebuffer dumps, frd/boss offline stubs) is done; see "Thread 6
+\"spin\", HID input, framebuffers (Step 10)" in [translator.md](translator.md). The
+old thread 6 stop at `main:0x00132FC4` was not a wait: it is the SDK critical-section
+Leave, called by the DSP/sound thread every audio frame, where the block budget ran out.
+The real state was the main thread idling on Language Select (`DllLangSelect`) with no
+input ever delivered.
+
+New `eonrs-boot` flags: `--dump-frames N [--dump-every K] [--frames-dir DIR]` (PNGs to
+`E:\Temp\eonRS\frames`), `--input-script FILE` (testing only).
 
 ## Boot frontier
 
-Measured on 2026-12-08 with `eonrs-boot` (lifted, default budget of 200,000,000 blocks,
-42 minutes wall time in a dev build):
+Measured on 2026-12-08 with `eonrs-boot --interp --max-blocks 20000000 --input-script
+<A held VBlanks 180-185> --dump-frames 200 --dump-every 30` (release build, 88 s):
 
-- **Stop:** block budget exhausted in guest thread 6. The next block is `main:0x00132FC4`,
-  which the runner flags as a probable spin loop. Why the thread loops there is not
-  investigated yet.
-- **Progress:**
-  - 42,235,929 guest calls (2,581 distinct functions) and 752,947 HLE calls;
-  - 7 guest threads and 2 CROs mapped by `ldr:ro`;
-  - 542.5 s of emulated time (32,552 VBlanks);
-  - GX command lists, fills and display transfers run every frame; the DSP component
-    is loaded with firmware on.
-- **First unimplemented service call:** `frd:u` command `0x0032`, from `main:0x0011BBC8`.
-  The run continues past it.
-- **Lift coverage:** 78,382 entries attempted (74,085 atlas records plus derived entries),
-  78,356 lifted, 26 failed; 27 untranslated instruction sites, none inside a function
-  that ran.
-
-The same boot with `--max-blocks 2000000`:
-- lifted: same stop as `--compare`, next block `0x0015F8DC`;
-- `--compare`: 202,866 calls compared, no divergence; 27 skipped because a thread switch
-  happened inside the call;
-- `--interp`: reaches the same first unimplemented call. It stops elsewhere
-  (`0x003016F8`) because the interpreter counts blocks differently.
+- **Stop:** block budget; 113.4 s emulated, 6,805 VBlanks, all 5 live threads cycling.
+- **Screen:** still Language Select (`DllLangSelect` is the only CRO after `static.crs`;
+  no new CRO loads). The game reads the A press (pad reader `main:0x002E1DF8`, held,
+  trigger and release in its copy at `0x08C47A24`), but no guest function runs a
+  different number of times than without input. The same holds for D-pad, START, B, X
+  and bottom-screen taps.
+- **Frames:** one PNG, all black: both screens scan out RGB8 from VRAM (`0x1F300000`
+  top, `0x1F000000` bottom), which only the initial clear fills (value 0) ever write.
+  PICA200 command lists are not rendered, so nothing is drawn.
+- **Unimplemented calls:** none reached. `frd:u` and `boss:U` are offline stubs
+  (`stubbed`, logged).
+- Lifted 200M-block run (before this step): same picture, 542.5 s emulated.
 
 ## Open problems
 
 | Area | State | Next step |
 |---|---|---|
-| Spin loop at `main:0x00132FC4` (thread 6) | Observed at the 200M-block budget; cause unknown. | Find what the loop waits on (`--watch-mem`, `--trace-hle` around it). |
-| `frd:u` `0x0032` | Not implemented; logged and skipped. | Check the command against the research brief / Azahar, then implement. |
-| Rendering | GX command lists and transfers are acknowledged without rendering. | Out of scope until boot reaches gameplay. |
+| Language Select ignores input | Input reaches the game's pad copy; no code path changes. | Find the scene's state machine (main-side process driving `DllLangSelect`) and what it waits for before it reads the trigger: a fade/animation step, a GPU completion, or an async load. Watch its state field with `--watch-mem`. |
+| Rendering | Command lists acknowledged, not rendered; frames dump black. | A PICA200 renderer, or at least enough of one to see the layout. Needed to read any screen. |
 | Lift gaps | 27 untranslated sites, 26 failed records (`lift_gaps.csv`, `lift_failed_functions.csv` in the boot report). | Fix when a run reaches one. |
 | `--interp` block budget | Counts taken local branches, not lifted basic blocks, so budgets differ between modes. | Only matters when comparing stop points between modes. |
+| HID rate | One update per VBlank (real HID ~234 Hz); no accelerometer/gyro data. | Only if a title needs it. |
 
 ## Docs status
 
 - `docs/specs/` and `docs/investigations/` (named in AGENTS.md) do not exist yet.
-- The end of "System font and full RomFS (Step 9)" in `translator.md` gives the boot
-  frontier as of that step (stop after the first DSP calls). The frontier above
-  replaces it.
+- The boot frontiers recorded at the end of earlier steps in `translator.md` (Step 9
+  and before) are superseded by the frontier above.

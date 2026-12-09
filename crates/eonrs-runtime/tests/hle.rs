@@ -538,3 +538,46 @@ fn gx_display_transfer_and_texture_copy() {
     assert_eq!(&out[16..], &[2; 16]);
     assert!(!texture_copy(&mut mem, 0x0900_0000, 0x1400_2000, 16, 0, 0), "unmapped source refused");
 }
+
+#[test]
+fn frd_boss_offline_stubs_and_lcd_framebuffer_registers() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    let srv = connect_srv(&mut cpu, &mut mem, &mut rt);
+    let frd = get_service(&mut cpu, &mut mem, &mut rt, srv, "frd:u");
+
+    // GetMyFriendKey: success and four zero words, even over stale buffer contents.
+    ipc(&mut cpu, &mut mem, &mut rt, frd, &[0x0005_0000, 0xAAAA, 0xBBBB, 0xCCCC, 0xDDDD]);
+    assert_eq!(reply(&mem, 0), 0x0005_0140);
+    assert_eq!((1..=5).map(|i| reply(&mem, i)).collect::<Vec<_>>(), vec![0; 5]);
+
+    // GetFriendKeyList: zero friends, the receiving static buffer zero-filled.
+    mem.write_u32(TLS_BASE + 0x180, (0x40 << 14) | 2);
+    mem.write_u32(TLS_BASE + 0x184, 0x0800_0400);
+    mem.write_bytes(0x0800_0400, &[0xEE; 0x40]);
+    ipc(&mut cpu, &mut mem, &mut rt, frd, &[0x0011_0080, 0, 100]);
+    assert_eq!((reply(&mem, 0), reply(&mem, 1), reply(&mem, 2)), (0x0011_0082, 0, 0));
+    assert_eq!((reply(&mem, 3), reply(&mem, 4)), ((0x40 << 14) | 2, 0x0800_0400));
+    assert_eq!(mem.read_u32(0x0800_043C), 0);
+
+    let boss = get_service(&mut cpu, &mut mem, &mut rt, srv, "boss:U");
+    ipc(&mut cpu, &mut mem, &mut rt, boss, &[0x0030_0000]);
+    assert_eq!((reply(&mem, 0), reply(&mem, 1)), (0x0030_00C0, 0));
+
+    // Every stub is logged as stubbed, never as unimplemented.
+    let os = rt.os.as_ref().unwrap();
+    assert!(os.unimplemented_counts.is_empty(), "{:?}", os.unimplemented_counts);
+    let stubbed: Vec<&str> = os.log.iter().filter(|c| c.status == CallStatus::Stubbed).map(|c| c.name.as_str()).collect();
+    assert_eq!(stubbed, ["frd:u::GetMyFriendKey", "frd:u::GetFriendKeyList", "boss:U::GetStorageEntryInfo"]);
+
+    // WriteHWRegs to the top LCD's framebuffer A (physical FCRAM) and format: the
+    // display tracks the virtual address the title sees.
+    let gsp = get_service(&mut cpu, &mut mem, &mut rt, srv, "gsp::Gpu");
+    mem.write_u32(0x0800_0500, 0x2000_1000);
+    ipc(&mut cpu, &mut mem, &mut rt, gsp, &[0x0001_0082, 0x0040_0468, 4, 0x0001_0002, 0x0800_0500]);
+    mem.write_u32(0x0800_0500, 0x0000_0001);
+    ipc(&mut cpu, &mut mem, &mut rt, gsp, &[0x0001_0082, 0x0040_0470, 4, 0x0001_0002, 0x0800_0500]);
+    let os = rt.os.as_ref().unwrap();
+    let top = os.display.screens[0].expect("top screen known");
+    assert_eq!((top.addr, top.format), (os.linear_base + 0x1000, 1));
+    assert!(os.display.screens[1].is_none());
+}

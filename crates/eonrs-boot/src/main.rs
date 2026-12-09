@@ -1,6 +1,11 @@
 //! `eonrs-boot [--orig <dir>] [--out <dir>] [--max-blocks N] [--font <file>]
 //!             [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls]
-//!             [--trace-entry 0xADDR]... [--peek 0xADDR]... [--interp | --compare]`
+//!             [--trace-entry 0xADDR]... [--peek 0xADDR]... [--interp | --compare]
+//!             [--dump-frames N [--dump-every K] [--frames-dir DIR]] [--input-script FILE]`
+//!
+//! `--dump-frames N` writes up to N presented frames (top screen over bottom, 400x480 PNG)
+//! to `<work>\frames` (`E:\Temp\eonRS\frames` by default). `--input-script` is a testing
+//! aid that feeds scripted buttons/touch to the HID shared memory, one state per VBlank.
 //!
 //! `--interp` runs every guest function through `eonrs-diff`'s `arm_ref` interpreter with
 //! the same HLE kernel, scheduler and memory (no lifted code needed: build with
@@ -27,6 +32,7 @@ fn main() -> ExitCode {
     let mut shared_font = None;
     let mut debug = eonrs_boot::DebugOptions::default();
     let mut exec = eonrs_boot::ExecMode::default();
+    let (mut dump_frames, mut dump_every, mut frames_dir) = (None, 1u64, None);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -76,6 +82,44 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
+            "--dump-frames" => {
+                match args.get(i + 1).and_then(|a| a.parse::<u32>().ok()) {
+                    Some(n) => dump_frames = Some(n),
+                    None => {
+                        eprintln!("--dump-frames N  (most PNGs to write)");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
+            "--dump-every" => {
+                match args.get(i + 1).and_then(|a| a.parse::<u64>().ok()) {
+                    Some(n) if n > 0 => dump_every = n,
+                    _ => {
+                        eprintln!("--dump-every K  (fewest VBlanks between two dumped frames)");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
+            "--frames-dir" => {
+                frames_dir = args.get(i + 1).map(PathBuf::from);
+                i += 1;
+            }
+            "--input-script" => {
+                let Some(path) = args.get(i + 1) else {
+                    eprintln!("--input-script FILE");
+                    return ExitCode::FAILURE;
+                };
+                match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| eonrs_runtime::hle::hid::parse_input_script(&t)) {
+                    Ok(s) => debug.input_script = s,
+                    Err(e) => {
+                        eprintln!("--input-script {path}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
             "--trace-gx" => debug.trace_gx = true,
             "--trace-hle" => debug.trace_hle = true,
             "--trace-calls" => debug.trace_calls = true,
@@ -84,6 +128,8 @@ fn main() -> ExitCode {
             "-h" | "--help" => {
                 eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N] [--font <system font file>]");
                 eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-entry 0xADDR]... [--peek 0xADDR]...");
+                eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
+                eprintln!("       testing only: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y]` fed to the HID rings");
                 eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");
                 return ExitCode::SUCCESS;
             }
@@ -93,6 +139,10 @@ fn main() -> ExitCode {
             }
         }
         i += 1;
+    }
+    if let Some(n) = dump_frames {
+        let dir = frames_dir.unwrap_or_else(|| eonrs_loader::paths::work_dir().join("frames"));
+        debug.dump_frames = Some((dir, n, dump_every));
     }
     let Some(orig) = orig else {
         eprintln!("no prepared dump: pass --orig or rebuild with ORAS_ORIG_DIR set");
