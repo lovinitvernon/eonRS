@@ -182,6 +182,13 @@ impl PageMap {
         self.poke(addr, val);
     }
 
+    /// Identity of the byte backing `addr` (frame and offset), the same for every alias of
+    /// that frame; `None` when unmapped.
+    pub fn backing(&self, addr: u32) -> Option<u64> {
+        let f = self.table[(addr >> 12) as usize];
+        (f != UNMAPPED).then(|| (u64::from(f & !FLAGS) << 12) | u64::from(addr & 0xFFF))
+    }
+
     /// Store one byte straight into its frame (no protection, watch or journal).
     pub fn poke(&mut self, addr: u32, val: u8) {
         let f = self.table[(addr >> 12) as usize];
@@ -531,6 +538,26 @@ impl PageMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn journal_undo_restores_and_aliases_share_backing() {
+        let mut m = PageMap::new();
+        m.map_new(0x1000_0000, 0x1000);
+        assert!(m.alias(0x2000_0000, 0x1000_0000, 0x1000));
+        assert_eq!(m.backing(0x1000_0804), m.backing(0x2000_0804));
+        assert_eq!(m.backing(0x3000_0000), None);
+
+        m.write_u32(0x1000_0800, 0x1122_3344);
+        m.set_journaling(true);
+        let start = m.journal_pos();
+        m.write_u16(0x2000_0800, 0xBEEF);
+        m.journal_poke(0x1000_0803, 0x99);
+        assert_eq!(m.read_u32(0x1000_0800), 0x9922_BEEF);
+        assert_eq!(m.journal_since(start).len(), 3);
+        m.journal_undo(start);
+        assert_eq!(m.read_u32(0x2000_0800), 0x1122_3344);
+        assert!(m.journal_since(start).is_empty());
+    }
 
     #[test]
     fn alias_shares_frames_and_faults_are_halts() {

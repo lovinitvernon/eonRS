@@ -31,8 +31,10 @@ If two docs conflict, follow the more specific one and report the conflict.
   - Prepared game data: `E:\Temp\eonRS\data` (`as-v1.4`, `system\shared_font.bin`);
     override with `EONRS_DATA_DIR`. Boot reports: `E:\Temp\eonRS\boot-report`.
   - Scratch/test dirs go under `%TEMP%` (= `E:\Temp`) or `E:\Temp\eonRS`.
-- Moving the dump changes the path baked into `eonrs_game::ORIG_DIR` and
-  forces a full re-lift (~20 min); don't move it or `target/` during a build.
+  - Generated lift (`cargo lift`): `E:\Temp\eonRS\gen`; override with `EONRS_GEN_DIR`.
+- Moving the dump changes `eonrs_game::ORIG_DIR` (in the generated `meta.rs`), so run
+  `cargo lift` again; shards re-lift only if their code or the lifter changed. Don't
+  move the dump, the gen dir or `target/` during a build.
 
 ## Evidence rules
 - Do not invent offsets, addresses, SVC/IPC semantics, formats, build

@@ -445,18 +445,25 @@ fn replay_all(writes: &[JournalEntry], mem: &mut GuestMemory) {
 }
 
 /// Bytes whose final value differs between the lifted run (`lifted`) and the interpreted
-/// run, which left its result in `mem` and its own writes in `interp`.
+/// run, which left its result in `mem` and its own writes in `interp`. Bytes are keyed by
+/// their backing frame, because a write through one alias (e.g. the HLE writing GSP shared
+/// memory at the block's own address) changes every other mapping of it.
 fn memory_diffs(lifted: &[JournalEntry], interp: &[JournalEntry], mem: &mut GuestMemory) -> Vec<String> {
-    let mut want: HashMap<u32, u8> = HashMap::new();
+    let pages = mem.pages();
+    let mut want: HashMap<u64, (u32, u8)> = HashMap::new();
     for w in lifted {
-        want.insert(w.addr, w.new);
+        if let Some(k) = pages.backing(w.addr) {
+            want.insert(k, (w.addr, w.new));
+        }
     }
     for w in interp {
         // Bytes only the interpreter wrote should still hold their original value.
-        want.entry(w.addr).or_insert(w.old);
+        if let Some(k) = pages.backing(w.addr) {
+            want.entry(k).or_insert((w.addr, w.old));
+        }
     }
     let mut out: Vec<(u32, u8, u8)> =
-        want.into_iter().filter_map(|(a, v)| (mem.read_u8(a) != v).then(|| (a, v, mem.read_u8(a)))).collect();
+        want.into_values().filter_map(|(a, v)| (pages.read_u8(a) != v).then(|| (a, v, pages.read_u8(a)))).collect();
     out.sort_unstable();
     let n = out.len();
     let mut s: Vec<String> = out.into_iter().take(16).map(|(a, l, i)| format!("0x{a:08X}: {l:02X} vs {i:02X}")).collect();

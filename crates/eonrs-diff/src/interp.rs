@@ -59,7 +59,6 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
         let o = a.wrapping_sub(start) as usize;
         f.code.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
-    let mut no_calls = |t: u32, _: &mut CpuState, _: &mut GuestMemory| panic!("interp: arm_ref call to 0x{t:08X} not routed");
 
     cpu.thumb = f.thumb;
     cpu.r[15] = start;
@@ -150,7 +149,15 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
             let pops_pc = h & 0xFF00 == 0xBD00;
             // ADD/MOV PC, Rm (high-register forms)
             let hi_pc = matches!(h & 0xFF00, 0x4400 | 0x4600) && h & 0x87 == 0x87;
-            step_arm_ref(start, f.code, cpu, mem, &[], &mut no_calls)?;
+            // Calls and branches are routed above, so `arm_ref` only reports an "external
+            // call" for a Thumb PC load (`POP {pc}`, `MOV/ADD pc, Rm`) that leaves the
+            // function. Keep the target and the ISA it selected; it is classified below.
+            let mut left: Option<(u32, bool)> = None;
+            step_arm_ref(start, f.code, cpu, mem, &[], &mut |t: u32, c: &mut CpuState, _: &mut GuestMemory| left = Some((t, c.thumb)))?;
+            if let Some((t, thumb)) = left {
+                cpu.r[15] = t;
+                cpu.thumb = thumb;
+            }
             if pops_pc {
                 cpu.r[15] &= if cpu.thumb { !1 } else { !3 };
                 let target = cpu.r[15];
@@ -195,7 +202,7 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
                 cpu.r[15] = pc + 4;
                 continue;
             }
-            step_arm_ref(start, f.code, cpu, mem, &[], &mut no_calls)?;
+            step_arm_ref(start, f.code, cpu, mem, &[], &mut |t: u32, _: &mut CpuState, _: &mut GuestMemory| panic!("interp: arm_ref call to 0x{t:08X} not routed"))?;
             continue;
         }
         let op = (w >> 24) & 0xF;
@@ -295,7 +302,7 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
             && (w >> 12) & 0xF == 15
             && !(0x8..=0xB).contains(&dp_op)
             && !(op27_25 == 0b000 && w & 0x90 == 0x90);
-        step_arm_ref(start, f.code, cpu, mem, &[], &mut no_calls)?;
+        step_arm_ref(start, f.code, cpu, mem, &[], &mut |t: u32, _: &mut CpuState, _: &mut GuestMemory| panic!("interp: arm_ref call to 0x{t:08X} not routed"))?;
         if cpu.r[15] == pc + 4 {
             continue;
         }
@@ -420,4 +427,37 @@ fn switch8(ret: u32, f: &Function, cpu: &mut CpuState) -> Result<(), String> {
     cpu.thumb = cpu.r[12] & 1 != 0;
     cpu.r[15] = cpu.r[12] & !1;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn call(&mut self, t: u32, _: &mut CpuState, _: &mut GuestMemory) {
+            panic!("unexpected call to 0x{t:08X}");
+        }
+        fn svc(&mut self, i: u32, _: &mut CpuState, _: &mut GuestMemory) {
+            panic!("unexpected SVC 0x{i:X}");
+        }
+        fn block(&mut self, _: u32) {}
+    }
+
+    /// `push {r4, lr}; movs r0, #7; pop {r4, pc}` returns to a caller outside the function.
+    #[test]
+    fn thumb_pop_pc_returns_to_caller() {
+        let code: Vec<u8> = [0xB510u16, 0x2007, 0xBD10].iter().flat_map(|h| h.to_le_bytes()).collect();
+        let f = Function { start: 0x0010_0000, thumb: true, code: &code, switch8: &[] };
+        let mut mem = GuestMemory::new_paged();
+        mem.pages().map_new(0x0800_0000, 0x1000);
+        let mut cpu = CpuState::default();
+        cpu.r[13] = 0x0800_1000;
+        cpu.r[14] = 0x0020_0101;
+        run_function(&f, &mut cpu, &mut mem, &mut NoHost, 100).unwrap();
+        assert_eq!(cpu.r[0], 7);
+        assert_eq!(cpu.r[13], 0x0800_1000);
+        assert_eq!(cpu.r[15], 0x0020_0100);
+        assert!(cpu.thumb);
+    }
 }
