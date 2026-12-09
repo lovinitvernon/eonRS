@@ -3,6 +3,10 @@
 //! run through both `eonrs-lift` generated Rust and `arm_ref::run_arm_ref_with_calls`.
 //! Compares r0..r14, NZCV + thumb, all 32 VFP single registers and FPSCR bit-for-bit,
 //! 64 KiB of guest RAM, and the ordered outbound call log.
+//!
+//! The cases come from the checked-in `cases/vfp50.csv` (see `build/harness.rs`), and
+//! each case seeds its own random stream from its address, so a case's trials do not
+//! depend on which cases come before it.
 
 #![cfg(has_diff_targets)]
 
@@ -86,9 +90,9 @@ fn differential_vfp_matched_plus_atlas() {
         .unwrap_or_else(|_| decomp_dir.join("orig").join("as-v1.4"));
     let image = GameImage::load(&LoadOptions::from_orig_dir(&orig_dir).expect("orig dir")).expect("load image");
 
-    let mut rng = Rng(0x0F9F_5EED_0006_A11C);
     let (mut matched_ok, mut matched_total, mut atlas_ok, mut atlas_total) = (0, 0, 0, 0);
     let mut loop_skips = 0usize;
+    let mut clobbered_returns = 0usize;
     let mut mismatches: Vec<String> = Vec::new();
     let mut feature_union: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
 
@@ -107,6 +111,7 @@ fn differential_vfp_matched_plus_atlas() {
             &cro.raw_bytes[case.addr as usize..case.addr as usize + case.size]
         };
 
+        let mut rng = Rng(0x0F9F_5EED_0006_A11C ^ (u64::from(case.addr) << 16) ^ case.module.bytes().fold(0u64, |h, b| h.rotate_left(5) ^ u64::from(b)));
         let mut case_ok = true;
         for t in 0..TRIALS {
             let mut mem_lifted = GuestMemory::new_wrapping(RAM_BASE, RAM_SIZE);
@@ -162,6 +167,17 @@ fn differential_vfp_matched_plus_atlas() {
             let fail = |what: String, mismatches: &mut Vec<String>| {
                 mismatches.push(format!("{} ({}:0x{:08X}) trial {t}: {what}", case.symbol, case.module, case.addr));
             };
+            // Random pointers can store over the saved return address on the stack; the
+            // final `pop {.., pc}` then loads that value. The lifted function returns to it
+            // (r15 set), arm_ref stops on fetching it. When both landed on the same address,
+            // arm_ref had finished the function: compare the full state as usual.
+            let ref_res = match ref_res {
+                Err(e) if e.starts_with("PC 0x") && cpu_ref.r[15] != RETURN_SENTINEL && cpu_ref.r[15] == cpu_lifted.r[15] => {
+                    clobbered_returns += 1;
+                    Ok(0)
+                }
+                other => other,
+            };
             if let Err(e) = ref_res {
                 fail(format!("arm_ref error: {e}"), &mut mismatches);
                 case_ok = false;
@@ -202,6 +218,7 @@ fn differential_vfp_matched_plus_atlas() {
     println!("  Matched VFP functions        : {matched_ok} / {matched_total} agreed");
     println!("  Atlas VFP functions          : {atlas_ok} / {atlas_total} agreed");
     println!("  Cyclic random loop skips     : {loop_skips}");
+    println!("  Clobbered return addresses   : {clobbered_returns}");
     println!("  VFP forms covered ({})       : {}", feature_union.len(), feature_union.into_iter().collect::<Vec<_>>().join(" "));
     for m in mismatches.iter().take(20) {
         println!("    {m}");
