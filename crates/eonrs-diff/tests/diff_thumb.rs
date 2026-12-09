@@ -3,7 +3,7 @@ include!(concat!(env!("OUT_DIR"), "/thumb_tests.rs"));
 use eonrs_diff::arm_ref::{run_arm_ref_with_calls, RETURN_SENTINEL};
 use eonrs_runtime::{CpuState, GuestMemory, RuntimeCtx};
 
-fn callee(target: u32, cpu: &mut CpuState, _: &mut GuestMemory, _: &mut RuntimeCtx) {
+fn callee(target: u32, cpu: &mut CpuState, _: &mut GuestMemory, _: &mut dyn eonrs_runtime::Rt) {
     assert_eq!(target, 0x2000);
     assert!(!cpu.thumb);
     cpu.r[0] = cpu.r[0].wrapping_add(17);

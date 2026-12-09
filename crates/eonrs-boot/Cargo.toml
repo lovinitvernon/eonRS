@@ -6,9 +6,17 @@ license.workspace = true
 description = "First-boot runner: maps the player's prepared ORAS files, starts lifted code at the entry point under the HLE kernel, and reports how far it gets."
 publish = false
 
+[features]
+default = ["lifted"]
+# Link the lifted shards. `cargo run -p eonrs-boot --no-default-features -- --interp` boots
+# through the interpreter alone and never compiles or links lifted code.
+lifted = ["eonrs-game/lifted"]
+
 [dependencies]
+eonrs-cpu = { path = "../eonrs-cpu" }
 eonrs-runtime = { path = "../eonrs-runtime" }
 eonrs-loader = { path = "../eonrs-loader" }
-eonrs-game = { path = "../eonrs-game" }
+eonrs-game = { path = "../eonrs-game", default-features = false }
+eonrs-diff = { path = "../eonrs-diff", default-features = false }
 serde.workspace = true
 serde_json.workspace = true

@@ -1,8 +1,13 @@
 //! First boot: map the player's prepared ORAS files into a paged guest address space, start
 //! the lifted code at the entry point under the HLE kernel, and report how far it gets.
 
+pub mod exec;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+pub use exec::ExecMode;
 
 use eonrs_loader::{GameImage, LoadOptions};
 use eonrs_runtime::hle::{BootConfig, CallStatus, HleCall, KObj, Os, CONFIG_MEM, SHARED_PAGE, TLS_BASE};
@@ -25,10 +30,12 @@ pub struct BootOptions {
     pub shared_font: Option<PathBuf>,
     /// Debugging aids. All off by default; none changes what the guest sees.
     pub debug: DebugOptions,
+    /// Lifted code (default), the reference interpreter, or both compared per call.
+    pub exec: ExecMode,
 }
 
 /// Opt-in boot debugging (`eonrs-boot --watch-mem/--trace-gx/--trace-hle/--trace-calls/
-/// --trace-entry`). These only observe: they never skip waits, fake events, write guest
+/// --trace-entry/--peek`). Command-line flags only: no environment variable turns any on. These only observe: they never skip waits, fake events, write guest
 /// memory or inject input.
 #[derive(Debug, Clone, Default)]
 pub struct DebugOptions {
@@ -39,10 +46,12 @@ pub struct DebugOptions {
     pub trace_gx: bool,
     /// Print each SVC / IPC call as it is made.
     pub trace_hle: bool,
-    /// Print every dispatched guest call (very verbose; also `EONRS_TRACE=1`).
+    /// Print every dispatched guest call (very verbose).
     pub trace_calls: bool,
     /// Print entries to these guest functions.
     pub trace_entries: Vec<u32>,
+    /// Guest words to print after the run stops (`--peek`).
+    pub peek: Vec<u32>,
 }
 
 /// Parse `0xADDR` or `0xADDR:LEN` (hex address, decimal or hex length, default 4).
@@ -114,6 +123,10 @@ pub struct ModuleRec {
 #[derive(Debug, Clone, Serialize)]
 pub struct BootReport {
     pub orig_dir: String,
+    /// `lifted`, `interp` or `compare`, with the per-mode call counters.
+    pub exec_mode: String,
+    /// The generated shards predate the lifter/generator in this checkout (rerun `cargo lift`).
+    pub lift_stale: bool,
     /// System shared font used (path and facts) or why there is none.
     pub shared_font: String,
     /// Files in the served RomFS.
@@ -361,10 +374,16 @@ fn setup_memory(image: &GameImage, mem: &mut GuestMemory, stack_size: u32, stati
 pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
     let load = LoadOptions::from_orig_dir(&opts.orig_dir).map_err(|e| e.to_string())?;
     let image = GameImage::load(&load).map_err(|e| e.to_string())?;
-    let modules = eonrs_game::modules();
-    if modules.is_empty() {
-        return Err("eonrs-game was built without a dump: no lifted functions (set ORAS_ORIG_DIR and rebuild)".into());
+    if eonrs_game::MODULE_NAMES.is_empty() {
+        return Err("no generated lift: run `cargo lift` (needs the prepared dump and atlas), then rebuild".into());
     }
+    if opts.exec != ExecMode::Interp && !eonrs_game::HAS_LIFTED_CODE {
+        return Err("built without the lifted shards (--no-default-features): only --interp is available".into());
+    }
+    if eonrs_game::lift_is_stale() {
+        eprintln!("warning: the generated shards predate this checkout's lifter/generator; run `cargo lift` and rebuild");
+    }
+    let modules = exec::module_tables(opts.exec);
 
     let mut mem = GuestMemory::new_paged();
     let static_maps = load
@@ -395,12 +414,15 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
     };
     let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, modules))), max_blocks: opts.max_blocks, ..Default::default() };
     rt.module_bases = vec![0; modules.len()];
-    rt.trace_calls = opts.debug.trace_calls || std::env::var("EONRS_TRACE").is_ok_and(|v| v == "1");
+    rt.trace_calls = opts.debug.trace_calls;
     rt.trace_entries = opts.debug.trace_entries.clone();
     for &(addr, len) in &opts.debug.watch_mem {
         mem.pages().watch(addr, len);
     }
     rt.watch_mem = mem.pages().watching();
+    if opts.exec == ExecMode::Compare {
+        mem.pages().set_journaling(true);
+    }
     for &(off, _, f) in modules[0].funcs {
         rt.dispatch.register(off, f);
     }
@@ -420,12 +442,10 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.call_vaddr(entry, &mut cpu, &mut mem)));
     let _ = std::panic::take_hook();
 
-    // Debugging aid: EONRS_PEEK=0x1402C8,0x1402CC prints guest words after the stop.
-    if let Ok(list) = std::env::var("EONRS_PEEK") {
-        for a in list.split(',').filter_map(|t| u32::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok()) {
-            let v = if mem.pages().is_range_mapped(a, 4) { format!("0x{:08X}", mem.read_u32(a)) } else { "unmapped".into() };
-            eprintln!("peek 0x{a:08X} = {v}");
-        }
+    // `--peek 0xADDR`: print guest words after the stop.
+    for &a in &opts.debug.peek {
+        let v = if mem.pages().is_range_mapped(a, 4) { format!("0x{:08X}", mem.read_u32(a)) } else { "unmapped".into() };
+        eprintln!("peek 0x{a:08X} = {v}");
     }
     let os = rt.os.take().expect("os");
     let stop_thread = os.sched.take_stop().map_or(eonrs_runtime::hle::sched::MAIN_THREAD, |s| s.thread);
@@ -461,6 +481,8 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
             Some(Halt::Kernel(s)) => ("kernel stop".into(), s.clone(), None),
             Some(Halt::Budget { pc }) => ("block budget exhausted".into(), format!("{} blocks executed; next block 0x{pc:08X} (probable spin loop)", opts.max_blocks), None),
             Some(Halt::ThreadExit) => ("thread exit".into(), "a guest thread exited".into(), None),
+            Some(Halt::Interp { pc, message }) => ("interpreter stop".into(), format!("at 0x{pc:08X}: {message}"), None),
+            Some(Halt::Divergence(d)) => ("lifted/interpreted divergence".into(), d.clone(), None),
             None => {
                 let msg = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
                 ("host panic".into(), msg, None)
@@ -521,8 +543,23 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         d.semaphore_event
     );
     let hle_tail = os.log.iter().rev().take(40).rev().map(|c| call_rec(c, &map)).collect();
+    let st = &exec::STATS;
+    let exec_mode = match opts.exec {
+        ExecMode::Lifted => "lifted".to_string(),
+        ExecMode::Interp => format!("interp ({} interpreted calls)", st.interpreted_calls.load(Ordering::Relaxed)),
+        ExecMode::Compare => format!(
+            "compare ({} calls compared; not compared: {} with a thread switch, {} past the {}-entry journal limit, {} without interpretable code)",
+            st.compared_calls.load(Ordering::Relaxed),
+            st.skipped_thread_switch.load(Ordering::Relaxed),
+            st.skipped_journal_limit.load(Ordering::Relaxed),
+            exec::JOURNAL_LIMIT,
+            st.lifted_only_calls.load(Ordering::Relaxed)
+        ),
+    };
     Ok(BootReport {
         orig_dir: opts.orig_dir.display().to_string(),
+        exec_mode,
+        lift_stale: eonrs_game::lift_is_stale(),
         shared_font: shared_font_note,
         romfs_files: os.romfs_files,
         entry: format!("0x{entry:08X}"),
@@ -573,8 +610,15 @@ pub fn markdown(r: &BootReport) -> String {
     let mut s = String::new();
     s.push_str("# eonRS first boot report\n\n");
     s.push_str(&format!(
-        "- Dump: `{}` (RomFS: {} files)\n- System font: {}\n- Entry: {}\n- Stop: **{}**: {}\n",
-        r.orig_dir, r.romfs_files, r.shared_font, r.entry, r.stop_kind, r.stop_detail
+        "- Dump: `{}` (RomFS: {} files)\n- System font: {}\n- Execution: {}{}\n- Entry: {}\n- Stop: **{}**: {}\n",
+        r.orig_dir,
+        r.romfs_files,
+        r.shared_font,
+        r.exec_mode,
+        if r.lift_stale { " (generated shards are stale: run `cargo lift`)" } else { "" },
+        r.entry,
+        r.stop_kind,
+        r.stop_detail
     ));
     s.push_str(&format!(
         "- Last function entered: {}:{} ({})\n- Guest calls dispatched: {} ({} distinct functions; {} code.bin functions registered at start)\n",
@@ -671,8 +715,9 @@ mod tests {
         assert_eq!(super::parse_watch("0x1000:0x100000"), Some((0x1000, 0x10_0000)));
         assert_eq!(super::parse_watch("0x1000:0x100001"), None);
         assert_eq!(super::parse_watch("0x1000:0"), None);
+        assert_eq!(super::BootOptions { orig_dir: Default::default(), max_blocks: 0, log_limit: 0, shared_font: None, debug: Default::default(), exec: Default::default() }.exec, super::ExecMode::Lifted);
         let d = super::DebugOptions::default();
-        assert!(d.watch_mem.is_empty() && !d.trace_gx && !d.trace_hle && !d.trace_calls && d.trace_entries.is_empty());
+        assert!(d.watch_mem.is_empty() && !d.trace_gx && !d.trace_hle && !d.trace_calls && d.trace_entries.is_empty() && d.peek.is_empty());
     }
 
     #[test]

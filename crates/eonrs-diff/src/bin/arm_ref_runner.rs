@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 
 use eonrs_diff::arm_ref::{run_arm_ref, RETURN_SENTINEL};
-use eonrs_runtime::{CpuState, GuestMemory};
+use eonrs_cpu::{CpuState, GuestMemory};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]

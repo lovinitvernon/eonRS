@@ -1,7 +1,8 @@
-#[path = "../../gen/lift_all.rs"]
-mod lift_all;
+#[path = "../../../eonrs-gen/build_support.rs"]
+mod build_support;
 
+/// Use `<gen_dir>/s13.rs` written by `eonrs-gen` (`cargo lift`); no lifting happens here, so
+/// this crate recompiles only when that file's contents change.
 fn main() {
-    println!("cargo:rerun-if-changed=../../gen/lift_all.rs");
-    lift_all::shard_main(13);
+    build_support::generated_or_stub("s13.rs", "EONRS_SHARD_SRC", build_support::EMPTY_SHARD.as_bytes());
 }

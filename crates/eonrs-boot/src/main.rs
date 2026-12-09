@@ -1,6 +1,11 @@
 //! `eonrs-boot [--orig <dir>] [--out <dir>] [--max-blocks N] [--font <file>]
 //!             [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls]
-//!             [--trace-entry 0xADDR]...`
+//!             [--trace-entry 0xADDR]... [--peek 0xADDR]... [--interp | --compare]`
+//!
+//! `--interp` runs every guest function through `eonrs-diff`'s `arm_ref` interpreter with
+//! the same HLE kernel, scheduler and memory (no lifted code needed: build with
+//! `--no-default-features` to skip the shards entirely). `--compare` runs the lifted and
+//! interpreted body of each call side by side and stops at the first divergence.
 //!
 //! The debugging flags only observe the run (traces go to stderr, watched writes to the
 //! report); none is on by default. `--watch-mem` takes any range up to 1 MiB and logs each
@@ -21,6 +26,7 @@ fn main() -> ExitCode {
     let mut max_blocks = 200_000_000u32;
     let mut shared_font = None;
     let mut debug = eonrs_boot::DebugOptions::default();
+    let mut exec = eonrs_boot::ExecMode::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -60,12 +66,25 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
+            "--peek" => {
+                match args.get(i + 1).and_then(|a| eonrs_boot::parse_watch(a)) {
+                    Some((a, _)) => debug.peek.push(a),
+                    None => {
+                        eprintln!("--peek 0xADDR");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
             "--trace-gx" => debug.trace_gx = true,
             "--trace-hle" => debug.trace_hle = true,
             "--trace-calls" => debug.trace_calls = true,
+            "--interp" => exec = eonrs_boot::ExecMode::Interp,
+            "--compare" => exec = eonrs_boot::ExecMode::Compare,
             "-h" | "--help" => {
                 eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N] [--font <system font file>]");
-                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-entry 0xADDR]...");
+                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-entry 0xADDR]... [--peek 0xADDR]...");
+                eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");
                 return ExitCode::SUCCESS;
             }
             other => {
@@ -82,7 +101,7 @@ fn main() -> ExitCode {
     if let Err(e) = eonrs_boot::write_lift_report(&out) {
         eprintln!("writing lift report: {e}");
     }
-    let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks, log_limit: 200_000, shared_font, debug };
+    let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks, log_limit: 200_000, shared_font, debug, exec };
     // Lifted code recurses natively with the guest call stack; give it room.
     let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || eonrs_boot::boot(&opts)).unwrap();
     let report = match handle.join().unwrap() {

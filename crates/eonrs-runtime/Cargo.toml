@@ -6,4 +6,5 @@ license.workspace = true
 description = "Core runtime state for lifted ARMv6K code: CpuState, GuestPtr, GuestMemory, and FunctionDispatchTable."
 
 [dependencies]
+eonrs-cpu = { path = "../eonrs-cpu" }
 eonrs-loader = { path = "../eonrs-loader" }

@@ -1,3 +1,13 @@
 # Builds and caches live on E:\Temp, never C: (see AGENTS.md "Disk locations").
 [build]
 target-dir = 'E:\Temp\eonRS\target'
+
+# Link with LLVM's lld (`rust-lld`, shipped with the Rust toolchain) instead of link.exe:
+# the boot binary links ~650 MB of lifted shard code, where lld is several times faster.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+[alias]
+# Lift the player's dump into the generated shard sources (see crates/eonrs-gen). Only
+# shards whose function list or lifter changed are regenerated and later recompiled.
+lift = "run -p eonrs-gen --"

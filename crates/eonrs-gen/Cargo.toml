@@ -1,0 +1,12 @@
+[package]
+name = "eonrs-gen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Generator for the lifted game: plans and lifts the player's dump into the eonrs-game shard sources, regenerating only shards whose inputs changed (`cargo lift`)."
+publish = false
+
+[dependencies]
+eonrs-atlas = { path = "../eonrs-atlas" }
+eonrs-lift = { path = "../eonrs-lift" }
+eonrs-loader = { path = "../eonrs-loader" }

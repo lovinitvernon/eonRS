@@ -2,7 +2,7 @@
 //! IPC command buffer at TLS+0x80, then `rt.hle_svc`.
 
 use eonrs_runtime::hle::{BootConfig, CallStatus, Os, TLS_BASE};
-use eonrs_runtime::{CpuState, GuestMemory, Halt, RuntimeCtx};
+use eonrs_runtime::{CpuState, GuestMemory, Halt, Rt, RuntimeCtx};
 
 fn setup(romfs: Option<std::path::PathBuf>) -> (CpuState, GuestMemory, RuntimeCtx) {
     let mut mem = GuestMemory::new_paged();
@@ -114,7 +114,7 @@ const EV_SLOT: u32 = 0x0800_0100;
 const MARK: u32 = 0x0800_0104;
 
 /// Guest thread body: signal the event whose handle main stored, mark, exit.
-fn signalling_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) {
+fn signalling_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt) {
     mem.write_u32(MARK, cpu.r[0]); // thread argument
     cpu.r[0] = mem.read_u32(EV_SLOT);
     rt.hle_svc(0x18, cpu, mem); // SignalEvent
@@ -123,7 +123,7 @@ fn signalling_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut Runtime
 }
 
 /// Guest thread body that blocks forever on a second event.
-fn blocked_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) {
+fn blocked_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt) {
     cpu.r[0] = mem.read_u32(EV_SLOT + 0x10);
     cpu.r[2] = u32::MAX;
     cpu.r[3] = u32::MAX;

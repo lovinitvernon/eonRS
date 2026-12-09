@@ -3,11 +3,13 @@ resolver = "2"
 members = [
     "crates/eonrs-loader",
     "crates/eonrs-atlas",
+    "crates/eonrs-cpu",
     "crates/eonrs-runtime",
     "crates/eonrs-lift",
     "crates/eonrs-diff",
     "crates/eonrs-cli",
     "crates/eonrs-mods",
+    "crates/eonrs-gen",
     "crates/eonrs-game",
     "crates/eonrs-boot",
     "crates/eonrs-game/shards/*",
@@ -26,56 +28,100 @@ toml = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
-# The lifter runs inside build scripts over ~74k functions; optimise them.
+# Build scripts (eonrs-diff lifts its test functions) run optimised.
 [profile.dev.build-override]
 opt-level = 3
 [profile.release.build-override]
 opt-level = 3
 
+# `cargo lift` lifts ~74k functions; the generator and the lifter run optimised even in dev.
+[profile.dev.package.eonrs-gen]
+opt-level = 3
+[profile.dev.package.eonrs-lift]
+opt-level = 3
+[profile.dev.package.eonrs-loader]
+opt-level = 3
+[profile.dev.package.eonrs-atlas]
+opt-level = 3
+
+# Shards hold ~460 MB of generated Rust. They rebuild only when `cargo lift` rewrites
+# them, so skip optimisation, debug info and the incremental cache.
 [profile.dev.package.eonrs-game-s00]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s01]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s02]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s03]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s04]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s05]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s06]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s07]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s08]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s09]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s10]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s11]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s12]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s13]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s14]
+opt-level = 0
 debug = false
+incremental = false
 
 [profile.dev.package.eonrs-game-s15]
+opt-level = 0
 debug = false
+incremental = false

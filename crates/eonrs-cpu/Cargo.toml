@@ -1,0 +1,8 @@
+[package]
+name = "eonrs-cpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Guest CPU state, paged guest memory and the runtime interface lifted ARMv6K code calls (the only dependency of the lifted shards)."
+
+[dependencies]

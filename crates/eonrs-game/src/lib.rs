@@ -1,94 +1,99 @@
 //! The statically lifted game: every Progress Atlas function of code.bin and the 145 CROs,
-//! lifted at build time from the player's own dump (see `gen/lift_all.rs`) and split over
-//! 16 shard crates so they compile in parallel. Without a dump the tables are empty.
+//! lifted from the player's own dump by `eonrs-gen` (`cargo lift`) into 16 shard crates
+//! that compile in parallel. Without a generated lift the tables are empty.
+//!
+//! Besides the lifted functions this exposes the function table itself ([`functions`]:
+//! module, entry, size, ISA), which the boot runner's interpreter uses with or without the
+//! `lifted` feature.
 
 use std::sync::OnceLock;
 
-use eonrs_runtime::{LiftedFn, ModuleFns};
+use eonrs_cpu::{LiftedFn, ModuleFns};
 
-include!(concat!(env!("OUT_DIR"), "/meta.rs"));
+include!(env!("EONRS_GAME_META"));
+
+/// `functions.bin` from `eonrs-gen`: 12-byte little-endian records
+/// `(module slot u16, thumb u8, 0u8, entry u32, size u32)`.
+static FUNCTION_TABLE: &[u8] = include_bytes!(env!("EONRS_GAME_FUNCTIONS"));
+
+/// Fingerprint of the lifter and generator sources this crate was built against.
+pub const LIFTER_FINGERPRINT: &str = env!("EONRS_LIFTER_FINGERPRINT");
+
+/// Whether the generated shards were made by a different lifter/generator than the one in
+/// this checkout (rerun `cargo lift`).
+pub fn lift_is_stale() -> bool {
+    !GEN_FINGERPRINT.is_empty() && GEN_FINGERPRINT != LIFTER_FINGERPRINT
+}
+
+/// Whether this build links the lifted shards (the `lifted` feature).
+pub const HAS_LIFTED_CODE: bool = cfg!(feature = "lifted");
 
 type Entry = (&'static str, u32, bool, LiftedFn);
-
-static SHARD_FUNCS: [&[Entry]; 16] = [
-    &eonrs_game_s00::FUNCS,
-    &eonrs_game_s01::FUNCS,
-    &eonrs_game_s02::FUNCS,
-    &eonrs_game_s03::FUNCS,
-    &eonrs_game_s04::FUNCS,
-    &eonrs_game_s05::FUNCS,
-    &eonrs_game_s06::FUNCS,
-    &eonrs_game_s07::FUNCS,
-    &eonrs_game_s08::FUNCS,
-    &eonrs_game_s09::FUNCS,
-    &eonrs_game_s10::FUNCS,
-    &eonrs_game_s11::FUNCS,
-    &eonrs_game_s12::FUNCS,
-    &eonrs_game_s13::FUNCS,
-    &eonrs_game_s14::FUNCS,
-    &eonrs_game_s15::FUNCS,
-];
-
 /// `(module, function entry, address, word, thumb, class)` for every untranslated instruction.
 pub type Gap = (&'static str, u32, u32, u32, bool, &'static str);
-static SHARD_GAPS: [&[Gap]; 16] = [
-    eonrs_game_s00::GAPS,
-    eonrs_game_s01::GAPS,
-    eonrs_game_s02::GAPS,
-    eonrs_game_s03::GAPS,
-    eonrs_game_s04::GAPS,
-    eonrs_game_s05::GAPS,
-    eonrs_game_s06::GAPS,
-    eonrs_game_s07::GAPS,
-    eonrs_game_s08::GAPS,
-    eonrs_game_s09::GAPS,
-    eonrs_game_s10::GAPS,
-    eonrs_game_s11::GAPS,
-    eonrs_game_s12::GAPS,
-    eonrs_game_s13::GAPS,
-    eonrs_game_s14::GAPS,
-    eonrs_game_s15::GAPS,
-];
-static SHARD_FAILED: [&[(&str, u32, bool, &str)]; 16] = [
-    eonrs_game_s00::FAILED,
-    eonrs_game_s01::FAILED,
-    eonrs_game_s02::FAILED,
-    eonrs_game_s03::FAILED,
-    eonrs_game_s04::FAILED,
-    eonrs_game_s05::FAILED,
-    eonrs_game_s06::FAILED,
-    eonrs_game_s07::FAILED,
-    eonrs_game_s08::FAILED,
-    eonrs_game_s09::FAILED,
-    eonrs_game_s10::FAILED,
-    eonrs_game_s11::FAILED,
-    eonrs_game_s12::FAILED,
-    eonrs_game_s13::FAILED,
-    eonrs_game_s14::FAILED,
-    eonrs_game_s15::FAILED,
-];
+type Failed = (&'static str, u32, bool, &'static str);
 
-/// Atlas functions handed to the lifter / lifted successfully (gaps included).
-pub const ATTEMPTED: usize = eonrs_game_s00::ATTEMPTED + eonrs_game_s01::ATTEMPTED + eonrs_game_s02::ATTEMPTED + eonrs_game_s03::ATTEMPTED + eonrs_game_s04::ATTEMPTED + eonrs_game_s05::ATTEMPTED + eonrs_game_s06::ATTEMPTED + eonrs_game_s07::ATTEMPTED + eonrs_game_s08::ATTEMPTED + eonrs_game_s09::ATTEMPTED + eonrs_game_s10::ATTEMPTED + eonrs_game_s11::ATTEMPTED + eonrs_game_s12::ATTEMPTED + eonrs_game_s13::ATTEMPTED + eonrs_game_s14::ATTEMPTED + eonrs_game_s15::ATTEMPTED;
-/// Extra entry points derived from direct branches into atlas records.
-pub const DERIVED: usize = eonrs_game_s00::DERIVED + eonrs_game_s01::DERIVED + eonrs_game_s02::DERIVED + eonrs_game_s03::DERIVED + eonrs_game_s04::DERIVED + eonrs_game_s05::DERIVED + eonrs_game_s06::DERIVED + eonrs_game_s07::DERIVED + eonrs_game_s08::DERIVED + eonrs_game_s09::DERIVED + eonrs_game_s10::DERIVED + eonrs_game_s11::DERIVED + eonrs_game_s12::DERIVED + eonrs_game_s13::DERIVED + eonrs_game_s14::DERIVED + eonrs_game_s15::DERIVED;
-/// Records (ARM or Thumb) extended past their atlas end because their last instruction falls through.
-pub const EXTENDED: usize = eonrs_game_s00::EXTENDED + eonrs_game_s01::EXTENDED + eonrs_game_s02::EXTENDED + eonrs_game_s03::EXTENDED + eonrs_game_s04::EXTENDED + eonrs_game_s05::EXTENDED + eonrs_game_s06::EXTENDED + eonrs_game_s07::EXTENDED + eonrs_game_s08::EXTENDED + eonrs_game_s09::EXTENDED + eonrs_game_s10::EXTENDED + eonrs_game_s11::EXTENDED + eonrs_game_s12::EXTENDED + eonrs_game_s13::EXTENDED + eonrs_game_s14::EXTENDED + eonrs_game_s15::EXTENDED;
-pub const LIFTED: usize = eonrs_game_s00::LIFTED + eonrs_game_s01::LIFTED + eonrs_game_s02::LIFTED + eonrs_game_s03::LIFTED + eonrs_game_s04::LIFTED + eonrs_game_s05::LIFTED + eonrs_game_s06::LIFTED + eonrs_game_s07::LIFTED + eonrs_game_s08::LIFTED + eonrs_game_s09::LIFTED + eonrs_game_s10::LIFTED + eonrs_game_s11::LIFTED + eonrs_game_s12::LIFTED + eonrs_game_s13::LIFTED + eonrs_game_s14::LIFTED + eonrs_game_s15::LIFTED;
+macro_rules! shards {
+    ($($s:ident),*) => {
+        #[cfg(feature = "lifted")]
+        static SHARD_FUNCS: &[&[Entry]] = &[$($s::FUNCS),*];
+        #[cfg(feature = "lifted")]
+        static SHARD_GAPS: &[&[Gap]] = &[$($s::GAPS),*];
+        #[cfg(feature = "lifted")]
+        static SHARD_FAILED: &[&[Failed]] = &[$($s::FAILED),*];
+        /// Atlas functions handed to the lifter / lifted successfully (gaps included).
+        #[cfg(feature = "lifted")]
+        pub const ATTEMPTED: usize = 0 $(+ $s::ATTEMPTED)*;
+        /// Extra entry points derived from direct branches into atlas records.
+        #[cfg(feature = "lifted")]
+        pub const DERIVED: usize = 0 $(+ $s::DERIVED)*;
+        /// Records (ARM or Thumb) extended past their atlas end because their last instruction falls through.
+        #[cfg(feature = "lifted")]
+        pub const EXTENDED: usize = 0 $(+ $s::EXTENDED)*;
+        #[cfg(feature = "lifted")]
+        pub const LIFTED: usize = 0 $(+ $s::LIFTED)*;
+        /// Gap sites / functions a linear decode of the same slices would report (before/after for reachability decoding).
+        #[cfg(feature = "lifted")]
+        pub const LINEAR_GAP_SITES: usize = 0 $(+ $s::LINEAR_GAP_SITES)*;
+        #[cfg(feature = "lifted")]
+        pub const LINEAR_GAP_FUNCS: usize = 0 $(+ $s::LINEAR_GAP_FUNCS)*;
+    };
+}
 
-/// Gap sites / functions a linear decode of the same slices would report (before/after for reachability decoding).
-pub const LINEAR_GAP_SITES: usize = eonrs_game_s00::LINEAR_GAP_SITES + eonrs_game_s01::LINEAR_GAP_SITES + eonrs_game_s02::LINEAR_GAP_SITES + eonrs_game_s03::LINEAR_GAP_SITES + eonrs_game_s04::LINEAR_GAP_SITES + eonrs_game_s05::LINEAR_GAP_SITES + eonrs_game_s06::LINEAR_GAP_SITES + eonrs_game_s07::LINEAR_GAP_SITES + eonrs_game_s08::LINEAR_GAP_SITES + eonrs_game_s09::LINEAR_GAP_SITES + eonrs_game_s10::LINEAR_GAP_SITES + eonrs_game_s11::LINEAR_GAP_SITES + eonrs_game_s12::LINEAR_GAP_SITES + eonrs_game_s13::LINEAR_GAP_SITES + eonrs_game_s14::LINEAR_GAP_SITES + eonrs_game_s15::LINEAR_GAP_SITES;
-pub const LINEAR_GAP_FUNCS: usize = eonrs_game_s00::LINEAR_GAP_FUNCS + eonrs_game_s01::LINEAR_GAP_FUNCS + eonrs_game_s02::LINEAR_GAP_FUNCS + eonrs_game_s03::LINEAR_GAP_FUNCS + eonrs_game_s04::LINEAR_GAP_FUNCS + eonrs_game_s05::LINEAR_GAP_FUNCS + eonrs_game_s06::LINEAR_GAP_FUNCS + eonrs_game_s07::LINEAR_GAP_FUNCS + eonrs_game_s08::LINEAR_GAP_FUNCS + eonrs_game_s09::LINEAR_GAP_FUNCS + eonrs_game_s10::LINEAR_GAP_FUNCS + eonrs_game_s11::LINEAR_GAP_FUNCS + eonrs_game_s12::LINEAR_GAP_FUNCS + eonrs_game_s13::LINEAR_GAP_FUNCS + eonrs_game_s14::LINEAR_GAP_FUNCS + eonrs_game_s15::LINEAR_GAP_FUNCS;
+shards!(
+    eonrs_game_s00, eonrs_game_s01, eonrs_game_s02, eonrs_game_s03, eonrs_game_s04, eonrs_game_s05, eonrs_game_s06, eonrs_game_s07,
+    eonrs_game_s08, eonrs_game_s09, eonrs_game_s10, eonrs_game_s11, eonrs_game_s12, eonrs_game_s13, eonrs_game_s14, eonrs_game_s15
+);
+
+#[cfg(not(feature = "lifted"))]
+static SHARD_FUNCS: &[&[Entry]] = &[];
+#[cfg(not(feature = "lifted"))]
+static SHARD_GAPS: &[&[Gap]] = &[];
+#[cfg(not(feature = "lifted"))]
+static SHARD_FAILED: &[&[Failed]] = &[];
+#[cfg(not(feature = "lifted"))]
+pub const ATTEMPTED: usize = 0;
+#[cfg(not(feature = "lifted"))]
+pub const DERIVED: usize = 0;
+#[cfg(not(feature = "lifted"))]
+pub const EXTENDED: usize = 0;
+#[cfg(not(feature = "lifted"))]
+pub const LIFTED: usize = 0;
+#[cfg(not(feature = "lifted"))]
+pub const LINEAR_GAP_SITES: usize = 0;
+#[cfg(not(feature = "lifted"))]
+pub const LINEAR_GAP_FUNCS: usize = 0;
 
 pub fn gaps() -> impl Iterator<Item = &'static Gap> {
     SHARD_GAPS.iter().flat_map(|s| s.iter())
 }
 
-pub fn failed() -> impl Iterator<Item = &'static (&'static str, u32, bool, &'static str)> {
+pub fn failed() -> impl Iterator<Item = &'static Failed> {
     SHARD_FAILED.iter().flat_map(|s| s.iter())
 }
 
-/// Per-module function tables in slot order (`MODULE_NAMES`; slot 0 is code.bin).
+/// Per-module lifted-function tables in slot order (`MODULE_NAMES`; slot 0 is code.bin).
+/// Without the `lifted` feature every module has an empty table.
 pub fn modules() -> &'static [ModuleFns] {
     static MODULES: OnceLock<Vec<ModuleFns>> = OnceLock::new();
     MODULES.get_or_init(|| {
@@ -98,10 +103,41 @@ pub fn modules() -> &'static [ModuleFns] {
                 per[i].push((off, thumb, f));
             }
         }
+        for v in &mut per {
+            v.sort_unstable_by_key(|e| e.0);
+        }
         MODULE_NAMES
             .iter()
             .zip(per)
             .map(|(&name, funcs)| ModuleFns { name, funcs: Box::leak(funcs.into_boxed_slice()) })
+            .collect()
+    })
+}
+
+/// One function the generator planned (lifted or not): what the lifted function covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FnInfo {
+    /// Index into [`MODULE_NAMES`] (0 = code.bin).
+    pub module: u16,
+    pub thumb: bool,
+    /// Entry (absolute for code.bin, module-relative for CROs).
+    pub addr: u32,
+    /// Bytes covered, including any fall-through or switch-target extension.
+    pub size: u32,
+}
+
+/// Every planned function, sorted by `(module, addr)`.
+pub fn functions() -> &'static [FnInfo] {
+    static TABLE: OnceLock<Vec<FnInfo>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        FUNCTION_TABLE
+            .chunks_exact(12)
+            .map(|c| FnInfo {
+                module: u16::from_le_bytes([c[0], c[1]]),
+                thumb: c[2] != 0,
+                addr: u32::from_le_bytes([c[4], c[5], c[6], c[7]]),
+                size: u32::from_le_bytes([c[8], c[9], c[10], c[11]]),
+            })
             .collect()
     })
 }

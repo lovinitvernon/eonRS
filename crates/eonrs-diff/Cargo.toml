@@ -5,16 +5,23 @@ edition.workspace = true
 license.workspace = true
 description = "Differential test harness comparing lifted ARMv6K Rust against matched oras-decomp C++."
 
+[features]
+default = ["harness"]
+# Lift the differential test functions and build the matched C++ shims (build.rs). Without
+# it the crate is just the reference interpreter (`arm_ref`), as `eonrs-boot` uses it.
+harness = ["dep:cc", "dep:eonrs-atlas", "dep:eonrs-lift", "dep:eonrs-loader"]
+
 [dependencies]
-eonrs-runtime = { path = "../eonrs-runtime" }
+eonrs-cpu = { path = "../eonrs-cpu" }
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 eonrs-loader = { path = "../eonrs-loader" }
+eonrs-runtime = { path = "../eonrs-runtime" }
 
 [build-dependencies]
-cc = "1"
-eonrs-atlas = { path = "../eonrs-atlas" }
-eonrs-lift = { path = "../eonrs-lift" }
-eonrs-loader = { path = "../eonrs-loader" }
+cc = { version = "1", optional = true }
+eonrs-atlas = { path = "../eonrs-atlas", optional = true }
+eonrs-lift = { path = "../eonrs-lift", optional = true }
+eonrs-loader = { path = "../eonrs-loader", optional = true }

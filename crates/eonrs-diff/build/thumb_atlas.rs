@@ -116,7 +116,7 @@ pub fn generate(decomp: &Path, image: &GameImage, out_dir: &Path) {
     candidates.sort_by_key(|&(a, size)| (a != 0x104324, std::cmp::Reverse(size), a));
     let selected: Vec<_> = candidates.iter().take(50).map(|&(a, _)| a).collect();
     writeln!(out, "pub const THUMB_DIFF_ADDRS: &[u32] = &{:?};", selected).unwrap();
-    out.push_str("pub struct ThumbCase { pub module: &'static str, pub addr: u32, pub size: usize, pub symbol: &'static str, pub lifted: eonrs_runtime::LiftedFn }\n");
+    out.push_str("pub struct ThumbCase { pub module: &'static str, pub addr: u32, pub size: usize, pub symbol: &'static str, pub lifted: eonrs_cpu::LiftedFn }\n");
     writeln!(out, "pub const ISA_CORRECTIONS: usize = {corrected_count};\npub const DATA_CORRECTIONS: usize = {data_count};").unwrap();
     writeln!(out, "pub const ATLAS_THUMB_COUNT: usize = {count};\npub const CASES_THUMB: &[ThumbCase] = &[{entries}];\npub const THUMB_ERRORS: &[(&str,&str)] = &[{errors}];").unwrap();
     fs::write(out_dir.join("lifted_thumb.rs"), out).unwrap();

@@ -49,6 +49,23 @@ pub struct PageMap {
     /// sysmodule applying relocations to code.bin) map a process's code pages writable.
     /// Guest code never runs with this set.
     privileged: bool,
+    /// Byte-level write journal (`eonrs-boot --compare` only; `None` otherwise).
+    journal: Option<Journal>,
+}
+
+/// One journaled byte write: the value before and after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JournalEntry {
+    pub addr: u32,
+    pub old: u8,
+    pub new: u8,
+}
+
+/// Write journal with stable logical positions: `base` counts entries already dropped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Journal {
+    base: usize,
+    entries: Vec<JournalEntry>,
 }
 
 impl std::fmt::Debug for PageMap {
@@ -91,7 +108,99 @@ impl PageMap {
             watch_hits: 0,
             watch_function: 0,
             privileged: false,
+            journal: None,
         }
+    }
+
+    /// Start or stop journaling every guest write (old and new byte values). Used by
+    /// `eonrs-boot --compare` to undo one side of a lifted/interpreted run; off by default.
+    pub fn set_journaling(&mut self, on: bool) {
+        self.journal = on.then(Journal::default);
+    }
+
+    pub fn journaling(&self) -> bool {
+        self.journal.is_some()
+    }
+
+    /// Logical position of the next journal entry (0 when journaling is off).
+    pub fn journal_pos(&self) -> usize {
+        self.journal.as_ref().map_or(0, |j| j.base + j.entries.len())
+    }
+
+    /// Entries from logical position `from` on (empty if they were dropped).
+    pub fn journal_since(&self, from: usize) -> &[JournalEntry] {
+        match &self.journal {
+            Some(j) if from >= j.base => &j.entries[(from - j.base).min(j.entries.len())..],
+            _ => &[],
+        }
+    }
+
+    /// Whether every entry from `from` on is still held.
+    pub fn journal_holds(&self, from: usize) -> bool {
+        self.journal.as_ref().is_some_and(|j| from >= j.base)
+    }
+
+    /// Undo every write from logical position `from` on (newest first) and drop those
+    /// entries. Restores bytes directly, ignoring read-only flags and watches.
+    pub fn journal_undo(&mut self, from: usize) {
+        let Some(mut j) = self.journal.take() else { return };
+        let keep = from.saturating_sub(j.base).min(j.entries.len());
+        for e in j.entries[keep..].iter().rev() {
+            self.poke(e.addr, e.old);
+        }
+        j.entries.truncate(keep);
+        self.journal = Some(j);
+    }
+
+    /// Drop every entry (positions keep counting up). For when no open undo point is left.
+    pub fn journal_drop_all(&mut self) {
+        if let Some(j) = &mut self.journal {
+            j.base += j.entries.len();
+            j.entries.clear();
+        }
+    }
+
+    /// Drop entries before logical position `pos` (none of them can be undone afterwards).
+    pub fn journal_drop_before(&mut self, pos: usize) {
+        if let Some(j) = &mut self.journal {
+            let n = pos.saturating_sub(j.base).min(j.entries.len());
+            j.entries.drain(..n);
+            j.base += n;
+        }
+    }
+
+    /// Like [`PageMap::poke`], but journaled when journaling is on (replaying a recorded
+    /// write so that enclosing undo points still cover it).
+    pub fn journal_poke(&mut self, addr: u32, val: u8) {
+        if !self.is_mapped(addr) {
+            return;
+        }
+        if self.journal.is_some() {
+            let old = self.read_u8(addr);
+            self.journal.as_mut().unwrap().entries.push(JournalEntry { addr, old, new: val });
+        }
+        self.poke(addr, val);
+    }
+
+    /// Store one byte straight into its frame (no protection, watch or journal).
+    pub fn poke(&mut self, addr: u32, val: u8) {
+        let f = self.table[(addr >> 12) as usize];
+        if f != UNMAPPED {
+            self.frames[(f & !FLAGS) as usize][(addr & 0xFFF) as usize] = val;
+        }
+    }
+
+    /// Journal a write, then perform it with the usual protection/watch checks.
+    #[cold]
+    fn journaled_write(&mut self, addr: u32, bytes: &[u8]) {
+        if (0..bytes.len() as u32).all(|i| self.is_mapped(addr.wrapping_add(i))) {
+            for (i, &new) in bytes.iter().enumerate() {
+                let a = addr.wrapping_add(i as u32);
+                let old = self.read_u8(a);
+                self.journal.as_mut().expect("journal").entries.push(JournalEntry { addr: a, old, new });
+            }
+        }
+        self.write_bytes_plain(addr, bytes);
     }
 
     /// Longest range one [`PageMap::watch`] call accepts.
@@ -322,6 +431,9 @@ impl PageMap {
 
     #[inline]
     pub fn write_u8(&mut self, addr: u32, val: u8) {
+        if self.journal.is_some() {
+            return self.journaled_write(addr, &[val]);
+        }
         if self.hits_watch(addr, 1) {
             return self.watched_write(addr, &[val]);
         }
@@ -341,6 +453,9 @@ impl PageMap {
 
     #[inline]
     pub fn write_u16(&mut self, addr: u32, val: u16) {
+        if self.journal.is_some() {
+            return self.journaled_write(addr, &val.to_le_bytes());
+        }
         if self.hits_watch(addr, 2) {
             return self.watched_write(addr, &val.to_le_bytes());
         }
@@ -371,6 +486,9 @@ impl PageMap {
 
     #[inline]
     pub fn write_u32(&mut self, addr: u32, val: u32) {
+        if self.journal.is_some() {
+            return self.journaled_write(addr, &val.to_le_bytes());
+        }
         if self.hits_watch(addr, 4) {
             return self.watched_write(addr, &val.to_le_bytes());
         }
@@ -385,6 +503,13 @@ impl PageMap {
     }
 
     pub fn write_bytes(&mut self, addr: u32, bytes: &[u8]) {
+        if self.journal.is_some() {
+            return self.journaled_write(addr, bytes);
+        }
+        self.write_bytes_plain(addr, bytes);
+    }
+
+    fn write_bytes_plain(&mut self, addr: u32, bytes: &[u8]) {
         let mut a = addr;
         let mut rest = bytes;
         while !rest.is_empty() {

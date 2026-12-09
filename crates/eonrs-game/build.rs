@@ -1,23 +1,18 @@
-#[path = "gen/lift_all.rs"]
-mod lift_all;
+#[path = "../eonrs-gen/build_support.rs"]
+mod build_support;
 
-use std::fmt::Write as _;
-
+/// Pick up `meta.rs` and `functions.bin` from `eonrs-gen`'s output (empty stand-ins when
+/// nothing was generated) and record the current lifter fingerprint, so the boot runner
+/// can tell when the generated shards predate a lifter change.
 fn main() {
-    println!("cargo:rerun-if-changed=gen/lift_all.rs");
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("meta.rs");
-    let mut src = String::new();
-    match lift_all::find_inputs() {
-        Some(inputs) => {
-            let plan = lift_all::plan(&inputs);
-            writeln!(src, "pub static MODULE_NAMES: &[&str] = &{:?};", plan.modules).unwrap();
-            writeln!(src, "pub static ORIG_DIR: Option<&str> = Some({:?});", inputs.orig_dir.display().to_string()).unwrap();
-            writeln!(src, "pub const ATLAS_RECORDS: usize = {};", plan.jobs.iter().filter(|j| !j.derived).count() + plan.skipped.len()).unwrap();
-            writeln!(src, "pub static SKIPPED: &[(&str, u32, &str)] = &{:?};", plan.skipped).unwrap();
-        }
-        None => {
-            src.push_str("pub static MODULE_NAMES: &[&str] = &[];\npub static ORIG_DIR: Option<&str> = None;\npub const ATLAS_RECORDS: usize = 0;\npub static SKIPPED: &[(&str, u32, &str)] = &[];\n");
-        }
+    let meta = build_support::generated_or_stub("meta.rs", "EONRS_GAME_META", build_support::EMPTY_META.as_bytes());
+    build_support::generated_or_stub("functions.bin", "EONRS_GAME_FUNCTIONS", b"");
+    if !meta {
+        println!(
+            "cargo:warning=eonrs-game: no generated lift in {}; building empty tables (run `cargo lift`, see crates/eonrs-gen)",
+            build_support::gen_dir().display()
+        );
     }
-    std::fs::write(out, src).unwrap();
+    let crates = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
+    println!("cargo:rustc-env=EONRS_LIFTER_FINGERPRINT={}", build_support::lifter_fingerprint(&crates));
 }

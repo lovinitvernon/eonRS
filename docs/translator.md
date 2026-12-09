@@ -301,15 +301,16 @@ validation, not proof of complete game behavior or real external callee effects.
 
 ### First boot (Step 7)
 
-**Whole-atlas lift.** `crates/eonrs-game` lifts every Progress Atlas record
-(`functions.csv`, 74,085 records: code.bin plus all 145 CROs; ARM, Thumb and VFP) at
-build time from the player's prepared files. The shared generator
-(`crates/eonrs-game/gen/lift_all.rs`) applies the Step 6B-2 Thumb→ARM/data corrections
-(hash-checked), attaches recovered jump tables, and splits the functions into 16 shard
-crates (`crates/eonrs-game/shards/sNN`) so rustc compiles them in parallel. Inputs are
-`$ORAS_ORIG_DIR`, then `<data>\as-v1.4` (`$EONRS_DATA_DIR`, default `E:\Temp\eonRS\data`), then `%LOCALAPPDATA%\eonRS\data\as-v1.4`, then
+**Whole-atlas lift.** `cargo lift` (`crates/eonrs-gen`) lifts every Progress Atlas record
+(`functions.csv`, 74,085 records: code.bin plus all 145 CROs; ARM, Thumb and VFP) from
+the player's prepared files. The generator (`crates/eonrs-gen/src/lift_all.rs`) applies
+the Step 6B-2 Thumb→ARM/data corrections (hash-checked), attaches recovered jump tables,
+and splits the functions into 16 shard crates (`crates/eonrs-game/shards/sNN`) so rustc
+compiles them in parallel. Inputs are
+`$ORAS_ORIG_DIR`, then `<data>s-v1.4` (`$EONRS_DATA_DIR`, default `E:\Temp\eonRS\data`), then `%LOCALAPPDATA%\eonRS\datas-v1.4`, then
 `../oras-decomp/orig/as-v1.4`; without a dump (or with `EONRS_SKIP_LIFT=1`) the tables
-are empty and everything still builds.
+are empty and everything still builds. See "Build workflow" below for where the output
+goes and when shards recompile.
 
 Lifting uses `lift_with_options` in boot mode:
 - An instruction the lifter cannot translate becomes `rt.lift_gap(module, addr, word)`
@@ -485,3 +486,71 @@ command raises its completion interrupt (DMA, PSC0/PSC1, P3D, PPF).
 Boot now finishes graphics initialisation and stops after the first DSP calls
 (`dsp::DSP` LoadComponent / RegisterInterruptEvents / GetSemaphoreEventHandle are not
 implemented yet) with a null-pointer write at 0x1A in `0x1643B8`.
+
+### Build workflow and fast boot debugging
+
+Building the lifted game is two steps:
+
+```powershell
+cargo lift
+cargo build -p eonrs-boot
+```
+
+**`cargo lift`** (an alias for `cargo run -p eonrs-gen --`) writes the generated Rust to
+the gen dir: `$EONRS_GEN_DIR`, else `<work>\gen` (default `E:\Temp\eonRS\gen`). Nothing
+generated goes into the repository. Per shard it writes `sNN.rs` and `sNN.key`; the key is
+a hash of the shard's function list plus the lifter fingerprint (the sources of
+`eonrs-lift` and `eonrs-gen`). A shard whose key is unchanged is not lifted again, and a
+file is only rewritten when its bytes change. `--force` regenerates everything. The
+generator also writes `meta.rs` (module names, gaps, failed records, switch8 helpers, the
+fingerprint) and `functions.bin` (the function list the interpreter uses).
+
+**Why shards no longer rebuild on HLE changes.** Cargo recompiles a crate whenever its
+build script runs again, even if the output is identical, so the shards no longer lift in
+their build scripts. Their build script only points `include!` at `<gen>\sNN.rs` and
+watches that one file. The shards depend only on `crates/eonrs-cpu` (CPU state, guest
+memory, paging, VFP and media helpers, and the `Rt` trait). Lifted code calls the
+runtime through `&mut dyn eonrs_cpu::Rt`, which `eonrs-runtime` implements, so editing
+the runtime or the HLE never touches a shard. A lifter change recompiles only the shards
+whose generated text changed. If the lifter sources are newer than the last `cargo lift`,
+`eonrs-boot` warns that the lift is stale.
+
+**Profiles and linking.** `.cargo/config.toml` links with `rust-lld.exe` (it ships with
+the Rust toolchain). In the dev profile the shards build at `opt-level = 0` with no debug
+info and no incremental cache; the generator, lifter, loader and atlas run at
+`opt-level = 3` because `cargo lift` runs them over the whole game.
+
+**`eonrs-boot --interp`.** Runs guest code through the `eonrs-diff` reference interpreter
+(`arm_ref`: ARM, Thumb, VFP and media) with the same HLE, memory, scheduler and module
+loader as the lifted build. Every function in `functions.bin` is registered with an
+interpreter thunk (`crates/eonrs-boot/src/exec.rs`), and `eonrs_diff::interp::run_function`
+copies the lifter's function-scoped rules: returns are checked against the entry LR,
+a Thumb `BL` inside the same function is a jump, any other indirect PC write is a tail
+call unless it lands inside the function (jump tables), and SVC, TPIDRURO,
+`LDREX`/`STREX`/`CLREX` and the switch8 helper are handled by the interpreter itself.
+An HLE-only debug loop needs no shards at all:
+
+```powershell
+cargo lift
+cargo build -p eonrs-boot --no-default-features
+eonrs-boot --interp
+```
+
+`--no-default-features` turns off the `lifted` feature, so `eonrs-game` is built
+without shards. `--interp` still needs `cargo lift` for the function list. Without
+`lifted`, `eonrs-boot` refuses to run unless `--interp` is given.
+
+**`eonrs-boot --compare`.** Runs each guest call twice: lifted first, then interpreted,
+and stops with `Halt::Divergence` at the first call whose registers (r0–r14, CPSR flags,
+VFP) or memory writes differ. The lifted body runs under a recording `Rt` that logs the
+calls and SVCs it makes, with registers before and after, and the memory writes they
+cause. `GuestMemory` keeps a byte-level write journal in this mode, so the lifted
+writes are undone and the interpreter then runs from the same state, with the
+recorded callee and SVC effects replayed instead of being executed again. A call is
+not compared (and is counted as skipped) when a thread switch happened inside it or
+when its journal grows past 8M entries.
+
+**Debug flags.** Probe shortcuts stay opt-in flags: `--watch-mem`, `--trace-gx`,
+`--trace-hle`, `--trace-calls`, `--trace-entry` and `--peek 0xADDR` (repeatable). `--peek` replaces the old `EONRS_PEEK` environment
+variable, and `EONRS_TRACE` is gone too: no probe or trace is switched on by an environment
+variable.

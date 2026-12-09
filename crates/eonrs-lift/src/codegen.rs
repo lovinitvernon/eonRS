@@ -326,7 +326,10 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
     writeln!(out, "#[allow(non_snake_case, unused_variables, unused_mut, unused_assignments, unused_parens, clippy::all)]").unwrap();
     writeln!(
         out,
-        "pub fn {}(cpu: &mut eonrs_runtime::CpuState, mem: &mut eonrs_runtime::GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx) {{",
+        // Boot lifts are reached only through their shard's `FUNCS` table; keeping them
+        // private keeps ~74k symbols out of the shard metadata every dependent crate loads.
+        "{}fn {}(cpu: &mut eonrs_cpu::CpuState, mem: &mut eonrs_cpu::GuestMemory, rt: &mut dyn eonrs_cpu::Rt) {{",
+        if opts.boot { "" } else { "pub " },
         input.symbol
     )
     .unwrap();
@@ -367,14 +370,13 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
 
         writeln!(out, "    let mut pc: u32 = 0x{entry:08X};").unwrap();
         writeln!(out, "    loop {{").unwrap();
-        writeln!(out, "        if rt.max_blocks != 0 {{").unwrap();
-        if cx.boot {
-            writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.budget_exhausted({}); }}", if cx.reloc { "base.wrapping_add(pc)" } else { "pc" }).unwrap();
-        } else {
-            writeln!(out, "            if rt.blocks_executed >= rt.max_blocks {{ rt.timed_out = true; cpu.r[15] = pc; return; }}").unwrap();
-        }
-        writeln!(out, "            rt.blocks_executed += 1;").unwrap();
-        writeln!(out, "        }}").unwrap();
+        writeln!(
+            out,
+            "        if !rt.enter_block({}, {}) {{ cpu.r[15] = pc; return; }}",
+            if cx.boot && cx.reloc { "base.wrapping_add(pc)" } else { "pc" },
+            cx.boot
+        )
+        .unwrap();
         writeln!(out, "        match pc {{").unwrap();
 
         let leader_vec: Vec<u32> = leaders.into_iter().collect();
@@ -1019,14 +1021,14 @@ fn emit_insn(
 
         ArmInsn::Parallel { cond, kind, op, rd, rn, rm } => {
             let ind = wrap_cond(out, cond);
-            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::parallel(cpu, {kind}, {op}, {}, {});", reg_read(rn), reg_read(rm)).unwrap();
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::parallel(cpu, {kind}, {op}, {}, {});", reg_read(rn), reg_read(rm)).unwrap();
             close_cond(out, cond);
             Ok(false)
         }
 
         ArmInsn::Sel { cond, rd, rn, rm } => {
             let ind = wrap_cond(out, cond);
-            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::sel(cpu, {}, {});", reg_read(rn), reg_read(rm)).unwrap();
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::sel(cpu, {}, {});", reg_read(rn), reg_read(rm)).unwrap();
             close_cond(out, cond);
             Ok(false)
         }
@@ -1041,7 +1043,7 @@ fn emit_insn(
                 (true, n) => format!("((({x}) as i32 >> {n}) as u32)"),
             };
             let f = if unsigned { "usat" } else { "ssat" };
-            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::{f}(cpu, {shifted}, {bits});").unwrap();
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::{f}(cpu, {shifted}, {bits});").unwrap();
             close_cond(out, cond);
             Ok(false)
         }
@@ -1049,7 +1051,7 @@ fn emit_insn(
         ArmInsn::Saturate16 { cond, unsigned, bits, rd, rn } => {
             let ind = wrap_cond(out, cond);
             let f = if unsigned { "usat16" } else { "ssat16" };
-            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::{f}(cpu, {}, {bits});", reg_read(rn)).unwrap();
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::{f}(cpu, {}, {bits});", reg_read(rn)).unwrap();
             close_cond(out, cond);
             Ok(false)
         }
@@ -1069,7 +1071,7 @@ fn emit_insn(
 
         ArmInsn::Usad { cond, rd, rn, rm, ra } => {
             let ind = wrap_cond(out, cond);
-            let sum = format!("eonrs_runtime::media::usad8({}, {})", reg_read(rn), reg_read(rm));
+            let sum = format!("eonrs_cpu::media::usad8({}, {})", reg_read(rn), reg_read(rm));
             if ra == 15 {
                 writeln!(out, "{ind}cpu.r[{rd}] = {sum};").unwrap();
             } else {
@@ -1081,16 +1083,16 @@ fn emit_insn(
 
         ArmInsn::HalfMul { cond, op, n_top, m_top, rd, ra, rm, rn } => {
             let ind = wrap_cond(out, cond);
-            let hn = format!("eonrs_runtime::media::half({}, {n_top})", reg_read(rn));
-            let hm = format!("eonrs_runtime::media::half({}, {m_top})", reg_read(rm));
+            let hn = format!("eonrs_cpu::media::half({}, {n_top})", reg_read(rn));
+            let hm = format!("eonrs_cpu::media::half({}, {m_top})", reg_read(rm));
             match op {
-                0 => writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::add_q(cpu, ({hn} * {hm}) as u32, {});", reg_read(ra)).unwrap(),
+                0 => writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::add_q(cpu, ({hn} * {hm}) as u32, {});", reg_read(ra)).unwrap(),
                 1 => {
                     writeln!(out, "{ind}let p = ((({} as i32 as i64) * ({hm} as i64)) >> 16) as u32;", reg_read(rn)).unwrap();
                     if n_top {
                         writeln!(out, "{ind}cpu.r[{rd}] = p;").unwrap();
                     } else {
-                        writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::add_q(cpu, p, {});", reg_read(ra)).unwrap();
+                        writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::add_q(cpu, p, {});", reg_read(ra)).unwrap();
                     }
                 }
                 2 => {
@@ -1109,11 +1111,11 @@ fn emit_insn(
             let (n, m) = (reg_read(rn), reg_read(rm));
             if long {
                 writeln!(out, "{ind}let acc = ((cpu.r[{rd}] as u64) << 32) | cpu.r[{ra}] as u64;").unwrap();
-                writeln!(out, "{ind}let res = eonrs_runtime::media::dual_mul_long({n}, {m}, acc, {sub}, {swap});").unwrap();
+                writeln!(out, "{ind}let res = eonrs_cpu::media::dual_mul_long({n}, {m}, acc, {sub}, {swap});").unwrap();
                 writeln!(out, "{ind}cpu.r[{ra}] = res as u32; cpu.r[{rd}] = (res >> 32) as u32;").unwrap();
             } else {
                 let acc = if ra == 15 { "None".to_string() } else { format!("Some({})", reg_read(ra)) };
-                writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::dual_mul(cpu, {n}, {m}, {acc}, {sub}, {swap});").unwrap();
+                writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::dual_mul(cpu, {n}, {m}, {acc}, {sub}, {swap});").unwrap();
             }
             close_cond(out, cond);
             Ok(false)
@@ -1122,14 +1124,14 @@ fn emit_insn(
         ArmInsn::MostSigMul { cond, sub, round, rd, ra, rm, rn } => {
             let ind = wrap_cond(out, cond);
             let acc = if ra == 15 && !sub { "0".to_string() } else { reg_read(ra) };
-            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::most_sig_mul({}, {}, {acc}, {sub}, {round});", reg_read(rn), reg_read(rm)).unwrap();
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::most_sig_mul({}, {}, {acc}, {sub}, {round});", reg_read(rn), reg_read(rm)).unwrap();
             close_cond(out, cond);
             Ok(false)
         }
 
         ArmInsn::SatArith { cond, op, rd, rn, rm } => {
             let ind = wrap_cond(out, cond);
-            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_runtime::media::qarith(cpu, {op}, {}, {});", reg_read(rm), reg_read(rn)).unwrap();
+            writeln!(out, "{ind}cpu.r[{rd}] = eonrs_cpu::media::qarith(cpu, {op}, {}, {});", reg_read(rm), reg_read(rn)).unwrap();
             close_cond(out, cond);
             Ok(false)
         }
@@ -1317,7 +1319,7 @@ fn vreg_set(double: bool, i: u8, val: &str) -> String {
 
 /// Emit one VFPv2 instruction (scalar only; FPSCR.LEN/STRIDE are assumed zero).
 fn emit_vfp(out: &mut String, ind: &str, pc_addr: u32, op: VfpInsn, lit_pool: &BTreeMap<u32, u32>, cx: &Cx) {
-    const V: &str = "eonrs_runtime::vfp";
+    const V: &str = "eonrs_cpu::vfp";
     let base_expr = |rn: u8| -> String {
         if rn == 15 {
             cx.abs(pc_addr.wrapping_add(8) & !3)

@@ -1,0 +1,423 @@
+//! `arm_ref` as a whole-program interpreter for `eonrs-boot --interp` / `--compare`.
+//!
+//! [`run_function`] executes one guest function call the way a lifted function does:
+//! from its entry until it returns to its caller, with every call out of it (`BL`, `BLX`,
+//! tail calls) and every `SVC` handed to a [`Host`]. The boot runner's host dispatches
+//! calls through the same `RuntimeCtx::call_vaddr` the lifted code uses, so the HLE
+//! kernel, scheduler, memory and call stack are shared; only the function bodies differ.
+//!
+//! Ordinary instructions run through [`crate::arm_ref::step_arm_ref`]. This module decodes
+//! only what decides control flow and what `arm_ref` leaves to a runtime (SVC, TLS reads,
+//! exclusives), mirroring the function-scoped rules of `eonrs-lift` boot mode:
+//! - `BL`/`BLX` out of the function call the host and continue after the call; a Thumb
+//!   `BL`/`BLX Rm` into the function itself is a local jump;
+//! - a branch or PC write that lands inside the function (same ISA) is a jump;
+//! - `BX LR`, `MOV PC, LR`, `POP {..PC}` / `LDM ..{PC}` and `LDR PC, [SP], #4` return;
+//! - any other PC write is a return when it targets the caller's return address and
+//!   otherwise a tail call (host call, then return).
+//!
+//! Code is read from `code`, a copy of guest memory over the function's lifted extent.
+
+use eonrs_cpu::{CpuState, GuestMemory};
+
+use crate::arm_ref::{eval_cond, step_arm_ref};
+
+/// What a running function needs from the boot runtime.
+pub trait Host {
+    /// Call the guest function at `target` (direct, indirect or tail call).
+    fn call(&mut self, target: u32, cpu: &mut CpuState, mem: &mut GuestMemory);
+    /// `SVC #imm`.
+    fn svc(&mut self, imm: u32, cpu: &mut CpuState, mem: &mut GuestMemory);
+    /// A taken branch to `pc` inside the function (block budget; may halt the run).
+    fn block(&mut self, pc: u32);
+}
+
+/// The function being interpreted.
+pub struct Function<'a> {
+    /// Absolute entry address.
+    pub start: u32,
+    pub thumb: bool,
+    /// Guest bytes `[start, start + code.len())`.
+    pub code: &'a [u8],
+    /// Absolute addresses of code.bin's Thumb switch8 helper (`__ARM_common_switch8`):
+    /// a `BL` to one is a table dispatch, as the lifter lowers it.
+    pub switch8: &'a [u32],
+}
+
+/// Run one call of `f`; `cpu.r[14]` holds the caller's return address. Returns when the
+/// function returns; `Err` for an instruction `arm_ref` cannot execute (or `max_steps`).
+pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<(), String> {
+    let entry_lr = cpu.r[14] & !1;
+    let start = f.start;
+    let end = start.wrapping_add(f.code.len() as u32);
+    let in_fn = |a: u32| a >= start && a < end;
+    let half = |a: u32| -> Option<u16> {
+        let o = a.wrapping_sub(start) as usize;
+        f.code.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
+    let word = |a: u32| -> Option<u32> {
+        let o = a.wrapping_sub(start) as usize;
+        f.code.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let mut no_calls = |t: u32, _: &mut CpuState, _: &mut GuestMemory| panic!("interp: arm_ref call to 0x{t:08X} not routed");
+
+    cpu.thumb = f.thumb;
+    cpu.r[15] = start;
+    for _ in 0..max_steps {
+        let pc = cpu.r[15];
+        if cpu.thumb {
+            let h = half(pc).ok_or_else(|| format!("Thumb PC 0x{pc:08X} outside function 0x{start:08X}..0x{end:08X}"))?;
+            // SVC #imm8
+            if h & 0xFF00 == 0xDF00 {
+                host.svc(u32::from(h & 0xFF), cpu, mem);
+                cpu.r[15] = pc + 2;
+                continue;
+            }
+            // B<cond> label
+            if h & 0xF000 == 0xD000 && (h >> 8) & 0xF < 0xE {
+                if eval_cond(((h >> 8) & 0xF) as u8, cpu) {
+                    let target = pc.wrapping_add(4).wrapping_add(((h as u8 as i8 as i32) << 1) as u32);
+                    if branch(target, true, f, cpu, mem, host, entry_lr) {
+                        return Ok(());
+                    }
+                } else {
+                    cpu.r[15] = pc + 2;
+                }
+                continue;
+            }
+            // B label
+            if h & 0xF800 == 0xE000 {
+                let target = pc.wrapping_add(4).wrapping_add(((((h & 0x7FF) as i32) << 21) >> 20) as u32);
+                if branch(target, true, f, cpu, mem, host, entry_lr) {
+                    return Ok(());
+                }
+                continue;
+            }
+            // BL / BLX label (two halfwords)
+            if h & 0xF800 == 0xF000 {
+                let Some(h2) = half(pc + 2) else { return Err(format!("Thumb BL prefix at 0x{pc:08X} without suffix")) };
+                let off = ((((h & 0x7FF) as i32) << 21) >> 9) as u32 | (u32::from(h2 & 0x7FF) << 1);
+                let mut target = pc.wrapping_add(4).wrapping_add(off);
+                if h2 & 0xF800 == 0xE800 {
+                    target &= !3;
+                }
+                cpu.r[14] = (pc + 4) | 1;
+                match h2 & 0xF800 {
+                    // `BLX __ARM_common_switch8` (an ARM helper) with its byte table after the call.
+                    0xE800 | 0xF800 if f.switch8.contains(&target) => switch8(pc + 4, f, cpu)?,
+                    0xF800 if in_fn(target) => {
+                        host.block(target);
+                        cpu.r[15] = target;
+                    }
+                    0xF800 => {
+                        host.call(target, cpu, mem);
+                        cpu.thumb = true;
+                        cpu.r[15] = pc + 4;
+                    }
+                    0xE800 => {
+                        cpu.thumb = false;
+                        host.call(target, cpu, mem);
+                        cpu.thumb = true;
+                        cpu.r[15] = pc + 4;
+                    }
+                    _ => return Err(format!("invalid Thumb BL suffix 0x{h2:04X} at 0x{pc:08X}")),
+                }
+                continue;
+            }
+            // BX / BLX Rm
+            if h & 0xFF00 == 0x4700 {
+                let rm = usize::from((h >> 3) & 0xF);
+                let raw = if rm == 15 { pc.wrapping_add(4) } else { cpu.r[rm] };
+                if h & 0x80 != 0 {
+                    cpu.r[14] = (pc + 2) | 1;
+                    let t = raw & 1 != 0;
+                    let target = raw & if t { !1 } else { !3 };
+                    if t && in_fn(target) {
+                        host.block(target);
+                        cpu.r[15] = target;
+                    } else {
+                        cpu.thumb = t;
+                        host.call(target, cpu, mem);
+                        cpu.thumb = true;
+                        cpu.r[15] = pc + 2;
+                    }
+                } else if indirect(raw, true, rm == 14, f, cpu, mem, host, entry_lr) {
+                    return Ok(());
+                }
+                continue;
+            }
+            // POP {.., PC}
+            let pops_pc = h & 0xFF00 == 0xBD00;
+            // ADD/MOV PC, Rm (high-register forms)
+            let hi_pc = matches!(h & 0xFF00, 0x4400 | 0x4600) && h & 0x87 == 0x87;
+            step_arm_ref(start, f.code, cpu, mem, &[], &mut no_calls)?;
+            if pops_pc {
+                cpu.r[15] &= if cpu.thumb { !1 } else { !3 };
+                let target = cpu.r[15];
+                if cpu.thumb && in_fn(target) {
+                    host.block(target);
+                    continue;
+                }
+                return Ok(());
+            }
+            if hi_pc {
+                let target = cpu.r[15] & !1;
+                cpu.r[15] = target;
+                let from_lr = (h >> 3) & 0xF == 14;
+                if data_pc_write(target, from_lr, f, cpu, mem, host, entry_lr) {
+                    return Ok(());
+                }
+                continue;
+            }
+            if cpu.r[15] != pc + 2 && cpu.r[15] != pc + 4 {
+                return Err(format!("unexpected Thumb PC write at 0x{pc:08X} (0x{h:04X})"));
+            }
+            continue;
+        }
+
+        let w = word(pc).ok_or_else(|| format!("ARM PC 0x{pc:08X} outside function 0x{start:08X}..0x{end:08X}"))?;
+        let cond = (w >> 28) as u8;
+        if cond == 0xF {
+            // BLX label
+            if (w >> 25) & 7 == 0b101 {
+                let off = ((((w & 0x00FF_FFFF) << 8) as i32) >> 6) as u32 | (((w >> 24) & 1) << 1);
+                let target = pc.wrapping_add(8).wrapping_add(off);
+                cpu.r[14] = pc + 4;
+                cpu.thumb = true;
+                host.call(target, cpu, mem);
+                cpu.thumb = false;
+                cpu.r[15] = pc + 4;
+                continue;
+            }
+            // CLREX
+            if w == 0xF57F_F01F {
+                cpu.exclusive_addr = None;
+                cpu.r[15] = pc + 4;
+                continue;
+            }
+            step_arm_ref(start, f.code, cpu, mem, &[], &mut no_calls)?;
+            continue;
+        }
+        let op = (w >> 24) & 0xF;
+        // Control flow and system instructions this driver owns; conditions first.
+        let owned = op == 0xF
+            || op & 0xE == 0xA
+            || w & 0x0FFF_FFD0 == 0x012F_FF10
+            || w & 0x0FFF_0FFF == 0x0E1D_0F70
+            || exclusive(w).is_some();
+        if owned && !eval_cond(cond, cpu) {
+            cpu.r[15] = pc + 4;
+            continue;
+        }
+        // SVC #imm24
+        if op == 0xF {
+            host.svc(w & 0x00FF_FFFF, cpu, mem);
+            cpu.r[15] = pc + 4;
+            continue;
+        }
+        // B / BL label
+        if op & 0xE == 0xA {
+            let target = pc.wrapping_add(8).wrapping_add((((w & 0x00FF_FFFF) << 8) as i32 >> 6) as u32);
+            if op == 0xB {
+                cpu.r[14] = pc + 4;
+                host.call(target, cpu, mem);
+                cpu.thumb = false;
+                cpu.r[15] = pc + 4;
+            } else if branch(target, false, f, cpu, mem, host, entry_lr) {
+                return Ok(());
+            }
+            continue;
+        }
+        // BX / BLX Rm
+        if w & 0x0FFF_FFD0 == 0x012F_FF10 {
+            let rm = (w & 0xF) as usize;
+            let raw = if rm == 15 { pc.wrapping_add(8) } else { cpu.r[rm] };
+            if w & 0x20 != 0 {
+                cpu.r[14] = pc + 4;
+                cpu.thumb = raw & 1 != 0;
+                host.call(raw & if cpu.thumb { !1 } else { !3 }, cpu, mem);
+                cpu.thumb = false;
+                cpu.r[15] = pc + 4;
+            } else if indirect(raw, false, rm == 14, f, cpu, mem, host, entry_lr) {
+                return Ok(());
+            }
+            continue;
+        }
+        // MRC p15, 0, Rd, c13, c0, 3 (TPIDRURO)
+        if w & 0x0FFF_0FFF == 0x0E1D_0F70 {
+            cpu.r[((w >> 12) & 0xF) as usize] = cpu.tpidruro;
+            cpu.r[15] = pc + 4;
+            continue;
+        }
+        if let Some((load, size)) = exclusive(w) {
+            let rn = ((w >> 16) & 0xF) as usize;
+            let rd = ((w >> 12) & 0xF) as usize;
+            let rt = (w & 0xF) as usize;
+            let ea = cpu.r[rn];
+            if load {
+                cpu.exclusive_addr = Some(ea);
+                match size {
+                    1 => cpu.r[rd] = u32::from(mem.read_u8(ea)),
+                    2 => cpu.r[rd] = u32::from(mem.read_u16(ea)),
+                    4 => cpu.r[rd] = mem.read_u32(ea),
+                    _ => {
+                        cpu.r[rd] = mem.read_u32(ea);
+                        cpu.r[rd + 1] = mem.read_u32(ea.wrapping_add(4));
+                    }
+                }
+            } else {
+                if cpu.exclusive_addr == Some(ea) {
+                    match size {
+                        1 => mem.write_u8(ea, cpu.r[rt] as u8),
+                        2 => mem.write_u16(ea, cpu.r[rt] as u16),
+                        4 => mem.write_u32(ea, cpu.r[rt]),
+                        _ => {
+                            mem.write_u32(ea, cpu.r[rt]);
+                            mem.write_u32(ea.wrapping_add(4), cpu.r[rt + 1]);
+                        }
+                    }
+                    cpu.r[rd] = 0;
+                } else {
+                    cpu.r[rd] = 1;
+                }
+                cpu.exclusive_addr = None;
+            }
+            cpu.r[15] = pc + 4;
+            continue;
+        }
+
+        // Everything else runs in arm_ref; then classify any PC write it made.
+        let op27_25 = (w >> 25) & 7;
+        let ldr_pc = (op27_25 == 0b010 || (op27_25 == 0b011 && w & 0x10 == 0)) && w & 0x0010_F000 == 0x0010_F000;
+        let ldm_pc = op27_25 == 0b100 && w & 0x0010_8000 == 0x0010_8000;
+        let dp_op = (w >> 21) & 0xF;
+        let dp_pc = (op27_25 == 0b000 || op27_25 == 0b001)
+            && (w >> 12) & 0xF == 15
+            && !(0x8..=0xB).contains(&dp_op)
+            && !(op27_25 == 0b000 && w & 0x90 == 0x90);
+        step_arm_ref(start, f.code, cpu, mem, &[], &mut no_calls)?;
+        if cpu.r[15] == pc + 4 {
+            continue;
+        }
+        if ldm_pc {
+            let target = cpu.r[15] & if cpu.thumb { !1 } else { !3 };
+            cpu.r[15] = target;
+            return Ok(());
+        }
+        if ldr_pc {
+            let target = cpu.r[15] & if cpu.thumb { !1 } else { !3 };
+            cpu.r[15] = target;
+            if cpu.thumb == f.thumb && in_fn(target) {
+                // Jump-table dispatch (`ldr pc, [pc, rN, lsl #2]`); the lifter lowers the
+                // recovered table to local jumps.
+                host.block(target);
+                continue;
+            }
+            let rn = (w >> 16) & 0xF;
+            if rn == 13 || target == entry_lr {
+                return Ok(());
+            }
+            host.call(target, cpu, mem);
+            return Ok(());
+        }
+        if dp_pc {
+            let target = cpu.r[15] & !3;
+            cpu.r[15] = target;
+            let from_lr = op27_25 == 0b000 && w & 0x10 == 0 && w & 0xF == 14;
+            if data_pc_write(target, from_lr, f, cpu, mem, host, entry_lr) {
+                return Ok(());
+            }
+            continue;
+        }
+        return Err(format!("unexpected ARM PC write at 0x{pc:08X} (0x{w:08X})"));
+    }
+    Err(format!("function 0x{start:08X} ran {max_steps} instructions without returning"))
+}
+
+/// `(load, size)` of an `LDREX{B,H,D}` / `STREX{B,H,D}` (size 8 = doubleword).
+fn exclusive(w: u32) -> Option<(bool, u32)> {
+    let size = |op: u32| match op & 3 {
+        0 => 4,
+        1 => 8,
+        2 => 1,
+        _ => 2,
+    };
+    if w & 0x0F90_0FFF == 0x0190_0F9F {
+        return Some((true, size((w >> 21) & 3)));
+    }
+    if w & 0x0F90_0FF0 == 0x0180_0F90 {
+        return Some((false, size((w >> 21) & 3)));
+    }
+    None
+}
+
+/// Direct non-linking branch: a local jump, else a tail call. Returns true to return.
+fn branch<H: Host>(target: u32, thumb: bool, f: &Function, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, _entry_lr: u32) -> bool {
+    let end = f.start.wrapping_add(f.code.len() as u32);
+    if target >= f.start && target < end {
+        host.block(target);
+        cpu.r[15] = target;
+        return false;
+    }
+    cpu.thumb = thumb;
+    cpu.r[15] = target;
+    host.call(target, cpu, mem);
+    true
+}
+
+/// `BX Rm`: local jump (same ISA, inside), return (`LR`, or the caller's return address),
+/// else tail call. Returns true to return.
+#[allow(clippy::too_many_arguments)]
+fn indirect<H: Host>(raw: u32, fn_thumb: bool, via_lr: bool, f: &Function, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, entry_lr: u32) -> bool {
+    let _ = fn_thumb;
+    let end = f.start.wrapping_add(f.code.len() as u32);
+    cpu.thumb = raw & 1 != 0;
+    let target = raw & if cpu.thumb { !1 } else { !3 };
+    cpu.r[15] = target;
+    if cpu.thumb == f.thumb && target >= f.start && target < end {
+        host.block(target);
+        return false;
+    }
+    if !via_lr && target != entry_lr {
+        host.call(target, cpu, mem);
+    }
+    true
+}
+
+/// A data-processing write to PC (`mov pc, rN`, `add pc, ..`): local jump, return through
+/// `LR` or to the caller, else tail call. Returns true to return.
+#[allow(clippy::too_many_arguments)]
+fn data_pc_write<H: Host>(target: u32, from_lr: bool, f: &Function, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, entry_lr: u32) -> bool {
+    let end = f.start.wrapping_add(f.code.len() as u32);
+    if target >= f.start && target < end {
+        host.block(target);
+        return false;
+    }
+    if !from_lr && target != entry_lr {
+        host.call(target, cpu, mem);
+    }
+    true
+}
+
+/// `BL __ARM_common_switch8` with the byte table after the call (`ret` = return address
+/// without the Thumb bit): `r12 = table[-1]` (case count), index `r3` clamped to it,
+/// continue at `ret + 2 * table[index]` (Thumb). Same effects as `arm_ref`'s helper model.
+fn switch8(ret: u32, f: &Function, cpu: &mut CpuState) -> Result<(), String> {
+    let byte = |a: u32| -> Result<u32, String> {
+        f.code.get(a.wrapping_sub(f.start) as usize).map(|&b| u32::from(b)).ok_or_else(|| format!("switch8 table outside function at 0x{a:08X}"))
+    };
+    let lr = ret | 1;
+    cpu.r[12] = byte(lr.wrapping_sub(1))?;
+    // CMP r3, r12 (sets flags as the helper does)
+    let (res, borrow) = cpu.r[3].overflowing_sub(cpu.r[12]);
+    cpu.n = (res as i32) < 0;
+    cpu.z = res == 0;
+    cpu.c = !borrow;
+    cpu.v = ((cpu.r[3] ^ cpu.r[12]) & (cpu.r[3] ^ res)) >> 31 != 0;
+    let index = if cpu.c { cpu.r[12] } else { cpu.r[3] };
+    cpu.r[3] = byte(lr.wrapping_add(index))?;
+    cpu.r[12] = lr.wrapping_add(cpu.r[3] << 1);
+    cpu.thumb = cpu.r[12] & 1 != 0;
+    cpu.r[15] = cpu.r[12] & !1;
+    Ok(())
+}

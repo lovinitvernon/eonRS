@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 pub const WORK_DIR_ENV: &str = "EONRS_WORK_DIR";
 /// Env var overriding [`default_data_dir`].
 pub const DATA_DIR_ENV: &str = "EONRS_DATA_DIR";
+/// Env var overriding [`gen_dir`].
+pub const GEN_DIR_ENV: &str = "EONRS_GEN_DIR";
 /// Preferred work root on Windows.
 pub const PREFERRED_WORK_DIR: &str = r"E:\Temp\eonRS";
 
@@ -34,6 +36,13 @@ pub fn work_dir() -> PathBuf {
         return PathBuf::from(PREFERRED_WORK_DIR);
     }
     std::env::temp_dir().join("eonRS")
+}
+
+/// Where `eonrs-gen` writes the lifted game (`sNN.rs` shard sources, `meta.rs`,
+/// `functions.bin`): `$EONRS_GEN_DIR`, else `<work_dir>/gen`. The shard and `eonrs-game`
+/// build scripts resolve the same folder (they repeat this rule; they have no dependencies).
+pub fn gen_dir() -> PathBuf {
+    env_path(GEN_DIR_ENV).unwrap_or_else(|| work_dir().join("gen"))
 }
 
 /// Default prepared-data folder: `$EONRS_DATA_DIR`, else `<work_dir>/data` when the work
