@@ -100,6 +100,8 @@ pub struct ShaderUnit {
     pub input_config: u32,
     /// `ATTRIBUTES_PERMUTATION_LOW/HIGH`: input register for each attribute, 4 bits each.
     pub permutation: u64,
+    /// Debug probe: print float uniform uploads that decode to a non-finite value.
+    pub probe_uniforms: bool,
     float_index: usize,
     float_f32: bool,
     float_buf: [u32; 4],
@@ -120,6 +122,7 @@ impl Default for ShaderUnit {
             output_mask: 0,
             input_config: 0,
             permutation: 0,
+            probe_uniforms: false,
             float_index: 0,
             float_f32: false,
             float_buf: [0; 4],
@@ -142,6 +145,8 @@ struct Frame {
 struct Exec<'a> {
     unit: &'a ShaderUnit,
     emitter: Option<&'a mut Emitter>,
+    /// Debug: print each instruction and the registers it writes.
+    trace: bool,
     input: &'a [Vec4; 16],
     temp: [Vec4; 16],
     out: [Vec4; 16],
@@ -199,6 +204,9 @@ impl ShaderUnit {
                     } else {
                         unpack_vec4(&[self.float_buf[0], self.float_buf[1], self.float_buf[2]])
                     };
+                    if self.probe_uniforms && v.iter().any(|x| !x.is_finite()) {
+                        eprintln!("uniform c{} f32={} words {:08X?} -> {v:?}", self.float_index, self.float_f32, &self.float_buf[..need]);
+                    }
                     if let Some(slot) = self.floats.get_mut(self.float_index) {
                         *slot = v;
                     }
@@ -223,6 +231,15 @@ impl ShaderUnit {
         }
     }
 
+    /// Debug: run like [`ShaderUnit::run`], printing every instruction and register write
+    /// to stderr.
+    pub fn run_traced(&self, input: &[Vec4; 16]) -> [Vec4; 16] {
+        eprintln!("shader trace from 0x{:X}, inputs {input:?}", self.entry);
+        let mut e = Exec { unit: self, emitter: None, trace: true, input, temp: [[0.0; 4]; 16], out: [[0.0, 0.0, 0.0, 1.0]; 16], addr: [0; 2], lp: 0, cond: [false; 2] };
+        e.run(self.entry);
+        e.out
+    }
+
     /// The input register (v0-v15) attribute `attr` is loaded into.
     pub fn input_register(&self, attr: usize) -> usize {
         ((self.permutation >> (4 * (attr % 16))) & 0xF) as usize
@@ -241,7 +258,7 @@ impl ShaderUnit {
     /// Run as a geometry shader: EMIT/SETEMIT go to `emitter`. Without an emitter (a
     /// vertex shader) they do nothing.
     pub fn run_with(&self, input: &[Vec4; 16], emitter: Option<&mut Emitter>) -> [Vec4; 16] {
-        let mut e = Exec { unit: self, emitter, input, temp: [[0.0; 4]; 16], out: [[0.0, 0.0, 0.0, 1.0]; 16], addr: [0; 2], lp: 0, cond: [false; 2] };
+        let mut e = Exec { unit: self, emitter, trace: false, input, temp: [[0.0; 4]; 16], out: [[0.0, 0.0, 0.0, 1.0]; 16], addr: [0; 2], lp: 0, cond: [false; 2] };
         e.run(self.entry);
         e.out
     }
@@ -282,6 +299,9 @@ impl Exec<'_> {
     }
 
     fn write(&mut self, dest: u32, desc: u32, value: Vec4) {
+        if self.trace {
+            eprintln!("    -> {}{} = {value:?} (mask {:X})", if dest < 0x10 { "o" } else { "r" }, dest & 0xF, desc & 0xF);
+        }
         let target = match dest {
             0x00..=0x0F => &mut self.out[dest as usize],
             0x10..=0x1F => &mut self.temp[(dest - 0x10) as usize],
@@ -324,6 +344,9 @@ impl Exec<'_> {
                 }
             }
             let Some(&instr) = self.unit.program.get(pc as usize) else { return };
+            if self.trace {
+                eprintln!("  {pc:03X}: {instr:08X} op {:02X} desc {:08X} a0 {:?} aL {}", instr >> 26, self.unit.swizzles[(instr & 0x7F) as usize], self.addr, self.lp);
+            }
             let opcode = instr >> 26;
             let mut next = pc + 1;
             let num = instr & 0xFF;

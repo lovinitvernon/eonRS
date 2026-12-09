@@ -56,6 +56,12 @@ pub mod id {
     pub const ATTRIBBUFFER0_OFFSET: u32 = 0x203;
     pub const INDEXBUFFER_CONFIG: u32 = 0x227;
     pub const NUMVERTICES: u32 = 0x228;
+    /// Command buffer `n` (0/1): size at 0x238+n, address at 0x23A+n, both in bits 1-20/
+    /// 1-28 counting 16-byte units; a write to 0x23C+n jumps to it (GBATEK "Command Lists").
+    pub const CMDBUF_SIZE0: u32 = 0x238;
+    pub const CMDBUF_ADDR0: u32 = 0x23A;
+    pub const CMDBUF_JUMP0: u32 = 0x23C;
+    pub const CMDBUF_JUMP1: u32 = 0x23D;
     pub const GEOSTAGE_CONFIG: u32 = 0x229;
     pub const VERTEX_OFFSET: u32 = 0x22A;
     pub const DRAWARRAYS: u32 = 0x22E;

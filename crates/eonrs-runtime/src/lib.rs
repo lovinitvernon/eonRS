@@ -104,7 +104,8 @@ impl RuntimeCtx {
                 self.calls += 1;
                 self.last_entered = vaddr;
                 self.entered.insert(vaddr);
-                if self.trace_calls || (!self.trace_entries.is_empty() && self.trace_entries.contains(&vaddr)) {
+                let tracing = self.trace_calls && self.os.as_ref().is_some_and(|o| o.trace_window());
+                if tracing || (!self.trace_entries.is_empty() && self.trace_entries.contains(&vaddr)) {
                     eprintln!("{:>4} call 0x{vaddr:08X} r0-3 {:08X?} sp {:08X} lr {:08X}", self.call_stack.len(), &cpu.r[..4], cpu.r[13], cpu.r[14]);
                 }
                 if self.watch_mem {
@@ -120,7 +121,7 @@ impl RuntimeCtx {
                         p.watch_function = back;
                     }
                 }
-                if self.trace_calls {
+                if tracing {
                     eprintln!("{:>4} ret  0x{vaddr:08X} r0-1 {:08X?}", self.call_stack.len(), &cpu.r[..2]);
                 }
             } else {

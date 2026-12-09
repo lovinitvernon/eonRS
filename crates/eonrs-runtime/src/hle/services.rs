@@ -317,6 +317,7 @@ impl Os {
                 note = session.label();
             }
         }
+        let note = format!("h=0x{handle:X} {note}");
         self.record("ipc", name, args, status, result, caller, note);
         0
     }
@@ -836,6 +837,16 @@ impl Os {
                         }
                     }
                     0x0007_0001 => data[0] = 1, // stereo sound
+                    0x0005_0005 => {
+                        // Stereo camera settings: eight f32s, meaning undocumented. Values
+                        // are the console defaults Azahar ships (cfg_defaults.cpp,
+                        // DEFAULT_STEREO_CAMERA_SETTINGS). Zeros make the title's 3D
+                        // projection matrices NaN, so every model is clipped away.
+                        const STEREO_CAMERA: [f32; 8] = [62.0, 289.0, 76.8, 46.08, 10.0, 5.0, 55.58, 21.57];
+                        let bytes: Vec<u8> = STEREO_CAMERA.iter().flat_map(|f| f.to_le_bytes()).collect();
+                        let n = data.len().min(bytes.len());
+                        data[..n].copy_from_slice(&bytes[..n]);
+                    }
                     _ => status = CallStatus::Stubbed,
                 }
                 *note = format!("block 0x{block:08X} size 0x{size:X}");

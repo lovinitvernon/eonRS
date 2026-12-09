@@ -56,6 +56,8 @@ pub struct PicaStats {
     pub triangles: u64,
     pub fragments: u64,
     pub immediate_vertices: u64,
+    /// Jumps to another command buffer (`CMDBUF_JUMP0/1`).
+    pub cmdbuf_jumps: u64,
     /// Draws that ran the geometry shader, its invocations and the triangles it emitted.
     pub gs_draws: u64,
     pub gs_invocations: u64,
@@ -110,6 +112,9 @@ pub struct Pica {
     immediate_index: usize,
     assembler: PrimitiveAssembler,
     pub stats: PicaStats,
+    /// Debug probe (off by default): print the clip-space positions of this many
+    /// triangles that clipping removes entirely, with the draw's shader setup.
+    pub probe_clipped: u32,
 }
 
 impl Default for Pica {
@@ -126,9 +131,22 @@ impl Default for Pica {
             immediate_index: 0,
             assembler: PrimitiveAssembler::default(),
             stats: PicaStats::default(),
+            probe_clipped: 0,
         }
     }
 }
+
+/// What a register write asks of the command list loop.
+enum Flow {
+    Next,
+    /// `FINALIZE`: the list ends.
+    Finalize,
+    /// `CMDBUF_JUMPn`: continue in command buffer `n`.
+    Jump(u32),
+}
+
+/// Guard against command buffers that jump to each other forever.
+const MAX_JUMPS: u64 = 1 << 16;
 
 /// Work state that lives for one command list: cached render targets and decoded textures.
 pub(crate) struct Frame<'m> {
@@ -153,46 +171,81 @@ impl Pica {
         self.stats.command_lists += 1;
         let start = Instant::now();
         let mut frame = Frame { mem, targets: Targets::default(), textures: TextureCache::default() };
-        let mut i = 0;
-        while i + 1 < words.len() {
-            let mut param = words[i];
-            let header = words[i + 1];
-            let mut reg = header & 0xFFFF;
-            let mask = (header >> 16) & 0xF;
-            let extra = ((header >> 20) & 0xFF) as usize;
-            let consecutive = header >> 31 != 0;
-            let mut finalize = false;
-            for k in 0..=extra {
-                if k > 0 {
-                    let Some(&w) = words.get(i + 1 + k) else { break };
-                    param = w;
-                    if consecutive {
-                        reg += 1;
+        // A jump replaces the list being run (the Citra/Azahar convention; GBATEK says only
+        // that execution starts at the buffer's address); a buffer returns by jumping back.
+        let mut list: std::borrow::Cow<[u32]> = std::borrow::Cow::Borrowed(words);
+        let mut jumps = 0u64;
+        'lists: loop {
+            let mut i = 0;
+            let mut jump = None;
+            'commands: while i + 1 < list.len() {
+                let mut param = list[i];
+                let header = list[i + 1];
+                let mut reg = header & 0xFFFF;
+                let mask = (header >> 16) & 0xF;
+                let extra = ((header >> 20) & 0xFF) as usize;
+                let consecutive = header >> 31 != 0;
+                for k in 0..=extra {
+                    if k > 0 {
+                        let Some(&w) = list.get(i + 1 + k) else { break };
+                        param = w;
+                        if consecutive {
+                            reg += 1;
+                        }
+                    }
+                    match self.write_reg(reg, param, mask, &mut frame) {
+                        Flow::Next => {}
+                        Flow::Finalize => break 'lists,
+                        Flow::Jump(n) => {
+                            jump = Some(n);
+                            break 'commands;
+                        }
                     }
                 }
-                finalize |= self.write_reg(reg, param, mask, &mut frame);
+                // Parameter words after the header are padded to keep commands 8-byte aligned.
+                i += 2 + extra + (extra & 1);
             }
-            // Parameter words after the header are padded to keep commands 8-byte aligned.
-            i += 2 + extra + (extra & 1);
-            if finalize {
+            let Some(n) = jump else { break };
+            jumps += 1;
+            if jumps > MAX_JUMPS {
+                self.unsupported("command buffer jump loop");
                 break;
             }
+            match self.fetch_buffer(n, frame.mem) {
+                Some(words) => list = std::borrow::Cow::Owned(words),
+                None => {
+                    self.unsupported("unmapped command buffer");
+                    break;
+                }
+            }
         }
+        self.stats.cmdbuf_jumps += jumps;
         frame.targets.flush(frame.mem);
         let took = start.elapsed();
         self.stats.time.total += took;
         self.stats.time.max_list = self.stats.time.max_list.max(took);
     }
 
+    /// The words of command buffer `n` (`CMDBUF_ADDRn`, `CMDBUF_SIZEn`).
+    fn fetch_buffer(&self, n: u32, mem: &mut dyn GpuMem) -> Option<Vec<u32>> {
+        let addr = (self.regs[(id::CMDBUF_ADDR0 + n) as usize] & 0x1FFF_FFFE) * 8;
+        let size = ((self.regs[(id::CMDBUF_SIZE0 + n) as usize] & 0x1F_FFFE) * 8) as usize;
+        let mut bytes = vec![0u8; size];
+        if !mem.read(addr, &mut bytes) {
+            return None;
+        }
+        Some(bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
+    }
+
     /// Write one register with a byte-enable mask and run what the write triggers.
-    /// Returns true for the end-of-list register.
-    fn write_reg(&mut self, reg: u32, value: u32, mask: u32, frame: &mut Frame) -> bool {
-        let Some(slot) = self.regs.get_mut(reg as usize) else { return false };
+    fn write_reg(&mut self, reg: u32, value: u32, mask: u32, frame: &mut Frame) -> Flow {
+        let Some(slot) = self.regs.get_mut(reg as usize) else { return Flow::Next };
         let bytes: u32 = (0..4).filter(|b| mask >> b & 1 != 0).map(|b| 0xFFu32 << (8 * b)).sum();
         *slot = (*slot & !bytes) | (value & bytes);
         let value = *slot;
         match reg {
-            id::FINALIZE => return true,
+            id::FINALIZE => return Flow::Finalize,
+            id::CMDBUF_JUMP0 | id::CMDBUF_JUMP1 => return Flow::Jump(reg - id::CMDBUF_JUMP0),
             id::RENDERBUFFER_INVALIDATE | id::RENDERBUFFER_FLUSH => {
                 frame.targets.flush(frame.mem);
                 frame.textures.clear();
@@ -230,7 +283,7 @@ impl Pica {
             }
             _ => {}
         }
-        false
+        Flow::Next
     }
 
     /// The three `FIXEDATTRIB_DATA` words are in: set a default attribute, or feed one
@@ -352,6 +405,12 @@ impl Pica {
                     let inputs = loader.load(index, &self.regs, frame.mem);
                     let v = self.vs.run(&inputs);
                     self.stats.time.vertex += start.elapsed();
+                    if self.probe_clipped > 0 && v[0].iter().any(|x| x.is_nan()) {
+                        self.probe_clipped = 0;
+                        self.vs.run_traced(&inputs);
+                        let used: Vec<(usize, Vec4)> = self.vs.floats.iter().copied().enumerate().filter(|(_, f)| f.iter().any(|x| !x.is_finite())).collect();
+                        eprintln!("non-finite float uniforms: {used:?}");
+                    }
                     cache.insert(index, v);
                     v
                 }

@@ -143,6 +143,12 @@ pub struct BootConfig {
     pub trace_gx: bool,
     /// Print every HLE call as it is made (`eonrs-boot --trace-hle`).
     pub trace_hle: bool,
+    /// Software renderer probe: print this many fully clipped triangles (`--probe-clipped N`).
+    pub probe_clipped: u32,
+    /// With `trace_hle`/`trace_calls`: print only from this VBlank on
+    /// (`--trace-from-vblank`) and before `trace_until_vblank` (0 = no end).
+    pub trace_from_vblank: u64,
+    pub trace_until_vblank: u64,
     /// Scripted HID input (`eonrs-boot --input-script`, testing only). Empty = no buttons.
     pub input_script: Vec<hid::InputEvent>,
     /// Write presented frames as PNGs (`eonrs-boot --dump-frames`).
@@ -192,6 +198,10 @@ pub struct Os {
     pub gx_commands: [u64; 7],
     pub trace_gx: bool,
     pub trace_hle: bool,
+    pub trace_from_vblank: u64,
+    pub trace_until_vblank: u64,
+    /// `--probe-clipped N`: armed on the renderer at `trace_from_vblank`.
+    pub probe_clipped: u32,
     /// System tick of the next VBlank and the next DSP audio frame.
     pub next_vblank: u64,
     pub next_audio_frame: u64,
@@ -272,6 +282,8 @@ impl Os {
             gx_commands: [0; 7],
             trace_gx: cfg.trace_gx,
             trace_hle: cfg.trace_hle,
+            trace_from_vblank: cfg.trace_from_vblank,
+            trace_until_vblank: cfg.trace_until_vblank,
             next_vblank: TICKS_PER_VBLANK,
             next_audio_frame: TICKS_PER_AUDIO_FRAME,
             dsp: dsp::Dsp::default(),
@@ -285,7 +297,12 @@ impl Os {
             gpu_regs: BTreeMap::new(),
             unmaps: 0,
             #[cfg(feature = "pica-sw")]
-            pica: Box::default(),
+            pica: {
+                let mut pica = Box::<eonrs_pica::Pica>::default();
+                pica.vs.probe_uniforms = cfg.probe_clipped > 0;
+                pica
+            },
+            probe_clipped: cfg.probe_clipped,
         }
     }
 
@@ -305,11 +322,16 @@ impl Os {
         addr
     }
 
+    /// Inside the `--trace-from-vblank`/`--trace-until-vblank` window.
+    pub fn trace_window(&self) -> bool {
+        self.vblanks >= self.trace_from_vblank && (self.trace_until_vblank == 0 || self.vblanks < self.trace_until_vblank)
+    }
+
     pub fn record(&mut self, kind: &'static str, name: String, args: Vec<u32>, status: CallStatus, result: u32, caller: u32, note: String) {
         self.seq += 1;
         let call = HleCall { seq: self.seq, kind, name, args, status, result, caller, note };
-        if self.trace_hle {
-            eprintln!("hle #{} t{} {} [{:?}] -> 0x{:08X} caller 0x{:08X} args {:08X?} {}", call.seq, self.sched.current(), call.name, call.status, call.result, call.caller, call.args, call.note);
+        if self.trace_hle && self.trace_window() {
+            eprintln!("hle v{} #{} t{} {} [{:?}] -> 0x{:08X} caller 0x{:08X} args {:08X?} {}", self.vblanks, call.seq, self.sched.current(), call.name, call.status, call.result, call.caller, call.args, call.note);
         }
         if status == CallStatus::Unimplemented {
             *self.unimplemented_counts.entry(call.name.clone()).or_default() += 1;
@@ -365,6 +387,10 @@ impl Os {
             while self.tick >= self.next_vblank {
                 if self.gsp.is_some() {
                     self.vblanks += 1;
+                    #[cfg(feature = "pica-sw")]
+                    if self.vblanks == self.trace_from_vblank.max(1) {
+                        self.pica.probe_clipped = self.probe_clipped;
+                    }
                     self.gsp_interrupt(mem, gsp::irq::PDC0);
                     self.gsp_interrupt(mem, gsp::irq::PDC1);
                     self.hid_update(mem);

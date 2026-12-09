@@ -737,6 +737,53 @@ The opening after Language Select submits no draws at all for ~19 s (until an A 
 and the intro draws only its text boxes; the depth test never rejects a fragment. The
 missing scenes are not drawn by the game, not lost in the renderer.
 
+That finding was wrong; see Step 11c: the scenes were drawn through command buffer jumps,
+which the renderer did not follow.
+
+### Command buffer jumps and the stereo camera block (Step 11c)
+
+**Measurement.** `--trace-hle --trace-from-vblank 264` over the black opening showed no
+blocked wait: the main thread loads assets through one short-lived worker thread per
+`file::Read` (all full length, done by VBlank 358), then runs its frame loop (an address
+arbiter woken ~1.3 times per VBlank, a command list per frame). The scene module in
+`--trace-calls` was DllFieldDemo, driven by DllSequence. Its command lists were
+0x20-0x6E0 bytes with no draw register: a probe counting writes to
+`CMDBUF_JUMP0/1` (0x23C/0x23D) found 400 by VBlank 560, all ignored.
+
+**Fix 1: jumps** (`eonrs-pica/src/lib.rs`). `CMDBUF_SIZEn` (0x238/0x239) and
+`CMDBUF_ADDRn` (0x23A/0x23B) hold size and physical address in bits 1-20/1-28 counting
+16-byte units (GBATEK "Command Lists"); a write to `CMDBUF_JUMPn` (0x23C/0x23D) continues
+execution in that buffer. A jump replaces the list being run (the Citra/Azahar
+convention; GBATEK does not describe a return): the rest of the current list is not
+run, and buffers return by jumping back. A `FINALIZE` in any buffer ends the list; more
+than 65536 jumps in one list are counted as a loop. With jumps: 1.5M jumps, 168k draws
+and 23.7M triangles in 82 s instead of 47k and 0.3M.
+
+**Measurement 2.** Almost every 3D triangle was then clipped away. `--probe-clipped N`
+(prints fully clipped triangles from `--trace-from-vblank`, re-runs one NaN vertex with an
+instruction trace, and logs float uniform uploads that decode to non-finite values)
+showed NaN positions from `DP4` against c90-c92, which the title uploads as float32 NaN
+words (0x7FC00000), along with c3-c5 and c87: its matrices were computed as NaN.
+
+**Fix 2: CFG block 0x00050005** (`hle/services.rs`). The title reads the stereo camera
+settings block (0x20 bytes) once; the HLE answered zeros, which the title's stereo
+projection turns into NaN. The block now holds the console defaults
+[62.0, 289.0, 76.8, 46.08, 10.0, 5.0, 55.58, 21.57] (f32), as Azahar ships them
+(`src/core/hle/service/cfg/cfg_defaults.cpp`, `DEFAULT_STEREO_CAMERA_SETTINGS`, noted
+there as fixing NaN uniforms; the meaning of each value is undocumented). 3dbrew's
+Config Savegame page could not be fetched to cross-check.
+
+**Result.** The title shows the POKéMON logo and Primal Kyogre's model; the intro shows
+Birch on his stage, Azurill and the forest scene. Lifted frames match `--interp` byte for
+byte. Remaining: fragment lighting (counted on 4.5M triangles; lit models such as the
+Pokémon in the forest render black), the opening before the title still presents black
+frames although it now draws (8M triangles, 339M fragments), and the intro's stage renders
+as an inset rectangle with a patterned area beside it.
+
+New debug flags (off by default, observe only): `--trace-from-vblank N` and
+`--trace-until-vblank N` bound `--trace-hle`/`--trace-calls` (HLE lines now carry the
+VBlank and IPC lines the session handle); `--probe-clipped N`.
+
 
 **`diff_vfp_50` cases pinned.** The test failed after oras-decomp commit `1df16fd`
 ("Match 20 medium loop/switch functions in DllBattle"). That commit matched

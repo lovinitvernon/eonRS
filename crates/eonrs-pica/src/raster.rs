@@ -199,6 +199,19 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
     }
     let poly = clip(tri);
     if poly.len() < 3 {
+        if pica.probe_clipped > 0 {
+            pica.probe_clipped -= 1;
+            let p: Vec<Vec4> = tri.iter().map(|v| v.pos()).collect();
+            eprintln!(
+                "pica clipped: pos {p:?} vs entry 0x{:X} outmask 0x{:X} outmap {:08X?} attrs fmt {:08X} {:08X} perm {:08X}",
+                pica.vs.entry,
+                pica.regs[id::VSH_OUTMAP_MASK as usize],
+                &pica.regs[id::SH_OUTMAP_O0 as usize..id::SH_OUTMAP_O0 as usize + 7],
+                pica.regs[id::ATTRIBBUFFERS_FORMAT_LOW as usize],
+                pica.regs[id::ATTRIBBUFFERS_FORMAT_HIGH as usize],
+                pica.regs[id::VSH_ATTRIBUTES_PERMUTATION_LOW as usize],
+            );
+        }
         pica.stats.dropped.clipped_triangles += 1;
         return 0;
     }

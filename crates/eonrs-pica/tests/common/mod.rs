@@ -101,6 +101,23 @@ impl List {
             self.write(0x233, w);
         }
     }
+    /// Pad with a harmless write (an unused register) to a 16-byte multiple, as command
+    /// buffer sizes require.
+    pub fn pad16(&mut self) {
+        while self.0.len() % 4 != 0 {
+            self.write(0x2FF, 0);
+        }
+    }
+    /// Little-endian bytes of the list, to place in guest RAM.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+    /// Point command buffer `n` at `addr` (16-byte aligned) holding `len` bytes, then jump.
+    pub fn jump(&mut self, n: u32, addr: u32, len: usize) {
+        self.write(0x238 + n, len as u32 / 8);
+        self.write(0x23A + n, addr / 8);
+        self.write(0x23C + n, 1);
+    }
     pub fn finish(&mut self) {
         self.write(0x010, 0x1234_5678);
     }

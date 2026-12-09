@@ -68,3 +68,46 @@ fn immediate_triangle_fills_its_pixels() {
     assert_eq!(px(14, 14), [0, 0, 0, 0]);
     assert!(pica.stats.fragments > 100 && pica.stats.fragments < 156, "{}", pica.stats.fragments);
 }
+
+#[test]
+fn command_buffer_jumps_run_the_target_and_leave_the_caller() {
+    const FB: u32 = 0x1000;
+    const SUB: u32 = 0x1800;
+    const TAIL: u32 = 0x1C00;
+    let mut ram = Ram(vec![0u8; 0x2000]);
+    // Tail: mark a register, finalize.
+    let mut tail = List::new();
+    tail.write(0x1C0, 0xABCD);
+    tail.finish();
+    tail.pad16();
+    // Sub-buffer: the immediate triangle, then jump to the tail through buffer 1.
+    let mut sub = List::new();
+    sub.write(0x25E, 0);
+    sub.write(0x232, 0xF);
+    for p in [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0]] {
+        sub.immediate([p[0], p[1], -0.5, 1.0]);
+        sub.immediate([1.0, 0.5, 0.0, 1.0]);
+    }
+    sub.jump(1, TAIL, tail.0.len() * 4);
+    sub.pad16();
+    let mut main = List::new();
+    main.shader(0x2B0, &[common::mov(0, 0), common::mov(1, 1), common::END]);
+    main.write(0x2BD, 0b11);
+    main.pos_color_outmap();
+    main.write(0x2BB, 0x10);
+    main.write(0x242, 1);
+    main.target(FB);
+    main.jump(0, SUB, sub.0.len() * 4);
+    main.write(0x1C1, 0x1234); // after the jump: never runs
+    main.finish();
+    ram.0[SUB as usize..SUB as usize + sub.0.len() * 4].copy_from_slice(&sub.bytes());
+    ram.0[TAIL as usize..TAIL as usize + tail.0.len() * 4].copy_from_slice(&tail.bytes());
+
+    let mut pica = Pica::new();
+    pica.run_command_list(&main.0, &mut ram);
+    assert!(pica.stats.unsupported.is_empty(), "{:?}", pica.stats.unsupported);
+    assert_eq!((pica.stats.cmdbuf_jumps, pica.stats.triangles), (2, 1));
+    assert_eq!(pica.regs[0x1C0], 0xABCD);
+    assert_eq!(pica.regs[0x1C1], 0);
+    assert_eq!(common::pixel(&ram, FB, 1, 1), [255, 128, 0, 255]);
+}

@@ -48,6 +48,12 @@ pub struct DebugOptions {
     pub trace_gx: bool,
     /// Print each SVC / IPC call as it is made.
     pub trace_hle: bool,
+    /// With `trace_hle`, start printing at this VBlank (`--trace-from-vblank N`).
+    pub trace_from_vblank: u64,
+    /// With a trace, stop printing at this VBlank (`--trace-until-vblank N`, 0 = never).
+    pub trace_until_vblank: u64,
+    /// Print the first N fully clipped triangles (`--probe-clipped N`, `pica-sw` only).
+    pub probe_clipped: u32,
     /// Print every dispatched guest call (very verbose).
     pub trace_calls: bool,
     /// Print entries to these guest functions.
@@ -432,6 +438,9 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         kernel_version: read_kernel_version(&load),
         trace_gx: opts.debug.trace_gx,
         trace_hle: opts.debug.trace_hle,
+        trace_from_vblank: opts.debug.trace_from_vblank,
+        trace_until_vblank: opts.debug.trace_until_vblank,
+        probe_clipped: opts.debug.probe_clipped,
         input_script: opts.debug.input_script.clone(),
         frame_dump: opts.debug.dump_frames.as_ref().map(|(dir, n, every)| eonrs_runtime::hle::display::FrameDump::new(dir.clone(), *n, *every)),
     };
@@ -805,9 +814,10 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
     let per_vblank = if os.vblanks == 0 { 0.0 } else { ms(t.total) / os.vblanks as f64 };
     format!(
-        "{} command lists, {} draws, {} triangles, {} fragments, {} immediate vertices; geometry shader: {} draws, {} invocations, {} triangles; not implemented: {}
+        "{} command lists ({} buffer jumps), {} draws, {} triangles, {} fragments, {} immediate vertices; geometry shader: {} draws, {} invocations, {} triangles; not implemented: {}
 - Renderer time: {:.1} s total ({:.2} ms per VBlank, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.1} s, GS {:.1} s, triangle setup + fragments {:.1} s\n- Dropped: {:?}",
         st.command_lists,
+        st.cmdbuf_jumps,
         st.draws,
         st.triangles,
         st.fragments,
