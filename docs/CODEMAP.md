@@ -7,7 +7,8 @@ when ownership moves. Design detail lives in [translator.md](translator.md).
 
 Dependency direction, lowest first:
 `eonrs-cpu` ← `eonrs-game-sNN` ← `eonrs-game`; `eonrs-cpu` ← `eonrs-runtime` ← `eonrs-boot`.
-The shards never depend on `eonrs-runtime`.
+The shards never depend on `eonrs-runtime`. `eonrs-pica` has no dependencies; the runtime
+uses it only with feature `pica-sw`.
 
 | Crate | Owns |
 |---|---|
@@ -18,7 +19,8 @@ The shards never depend on `eonrs-runtime`.
 | `eonrs-gen` | `cargo lift`: plans the whole-game lift, lifts dirty shards, writes `sNN.rs`/`sNN.key`/`meta.rs`/`functions.bin` to the gen dir. `build_support.rs` is shared by the shard and `eonrs-game` build scripts. |
 | `eonrs-game` | The lifted game: includes the generated `meta.rs`, links the 16 shards (feature `lifted`), exposes module tables, `functions()`, gaps, failed records and `lift_is_stale()`. |
 | `eonrs-game/shards/sNN` | 16 shard crates that `include!` the generated `sNN.rs`. Hand-written part is only the build script stub. |
-| `eonrs-runtime` | `RuntimeCtx` (call dispatch, block budget, `impl Rt`), the `ldr:ro` CRO loader (`ro.rs`), and the HLE kernel and services (`hle/`: `mod.rs` kernel/SVCs, `services.rs` IPC services, `sched.rs` threads, `gsp.rs` GSP/GX, `display.rs` scan-out buffers and frame dumps, `hid.rs` HID shared memory and input scripts, `dsp.rs` DSP, `romfs.rs`), and a dependency-free PNG writer (`png.rs`). |
+| `eonrs-runtime` | `RuntimeCtx` (call dispatch, block budget, `impl Rt`), the `ldr:ro` CRO loader (`ro.rs`), and the HLE kernel and services (`hle/`: `mod.rs` kernel/SVCs, `services.rs` IPC services, `sched.rs` threads, `gsp.rs` GSP/GX, `gpu.rs` command lists to `eonrs-pica` (feature `pica-sw`), `display.rs` scan-out buffers and frame dumps, `hid.rs` HID shared memory and input scripts, `dsp.rs` DSP, `romfs.rs`), and a dependency-free PNG writer (`png.rs`). |
+| `eonrs-pica` | Software PICA200 renderer: command lists and registers (`lib.rs`, `regs.rs`), float24, the vertex shader unit and interpreter (`shader.rs`), attribute loaders (`vertex.rs`), primitive assembly/clipping/rasterization (`raster.rs`), texture formats, Morton tiling and ETC1 (`texture.rs`), TEV (`tev.rs`), per-fragment operations and render targets (`fragment.rs`). Reaches guest memory through the `GpuMem` trait. |
 | `eonrs-diff` | Differential verification: lifted vs decomp C++ shims vs the `arm_ref` reference interpreter. `interp.rs` runs whole guest functions for `eonrs-boot --interp`/`--compare`. Its heavy build script sits behind the default `harness` feature. |
 | `eonrs-boot` | First-boot runner and report. `exec.rs` owns the lifted / interpreted / compare execution modes; `main.rs` owns the CLI flags (all probes are opt-in flags). |
 | `eonrs-cli` | Loader/atlas/coverage CLI and the JSON-lines bridge the launcher talks to; mod operations. |

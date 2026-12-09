@@ -1,0 +1,345 @@
+//! From shader outputs to fragments: output semantics, primitive assembly, clipping,
+//! the viewport transform, face culling, scissoring and triangle rasterization with
+//! perspective-correct interpolation.
+//!
+//! Clip space: a vertex is inside when -w <= x, y <= w, -w <= z <= 0 and w > 0. Window
+//! coordinates are `(ndc + 1) * half_size + corner`; depth is `z / w * DEPTHMAP_SCALE +
+//! DEPTHMAP_OFFSET`. Pixels are sampled at their centres with a top-left fill rule.
+
+use crate::fragment::write_fragment;
+use crate::regs::{f24, id, s10, FramebufferConfig, PrimitiveMode};
+use crate::shader::Vec4;
+use crate::tev::{self, Inputs};
+use crate::texture::{self, Unit};
+use crate::{Frame, Pica};
+
+/// Output attribute semantics (`SH_OUTMAP_Oi` component values).
+pub mod sem {
+    pub const POS: usize = 0x00;
+    pub const COLOR: usize = 0x08;
+    pub const TC0: usize = 0x0C;
+    pub const TC1: usize = 0x0E;
+    pub const TC0_W: usize = 0x10;
+    pub const TC2: usize = 0x16;
+    pub const COUNT: usize = 0x18;
+}
+
+/// A shaded vertex: every output semantic, indexed by its semantic value.
+#[derive(Debug, Clone, Copy)]
+pub struct OutputVertex {
+    pub attr: [f32; sem::COUNT],
+}
+
+impl Default for OutputVertex {
+    fn default() -> Self {
+        let mut attr = [0.0; sem::COUNT];
+        attr[sem::POS + 3] = 1.0;
+        attr[sem::COLOR..sem::COLOR + 4].copy_from_slice(&[1.0; 4]);
+        Self { attr }
+    }
+}
+
+impl OutputVertex {
+    fn pos(&self) -> Vec4 {
+        [self.attr[0], self.attr[1], self.attr[2], self.attr[3]]
+    }
+    fn lerp(&self, other: &Self, t: f32) -> Self {
+        Self { attr: std::array::from_fn(|i| self.attr[i] + (other.attr[i] - self.attr[i]) * t) }
+    }
+}
+
+/// Map shader output registers to semantics. `SH_OUTMAP_Oi` describes the i-th output
+/// register enabled in `VSH_OUTMAP_MASK`, one semantic per component.
+pub fn map_outputs(regs: &[u32], out: &[Vec4; 16]) -> OutputVertex {
+    let mut v = OutputVertex::default();
+    let total = (regs[id::SH_OUTMAP_TOTAL as usize] & 7) as usize;
+    let mask = regs[0x2BD] & 0xFFFF;
+    let enabled: Vec<usize> = (0..16).filter(|r| mask >> r & 1 != 0).collect();
+    for (i, &reg) in enabled.iter().enumerate().take(total) {
+        let map = regs[(id::SH_OUTMAP_O0 as usize) + i];
+        for (c, value) in out[reg].iter().enumerate() {
+            let s = ((map >> (8 * c)) & 0x1F) as usize;
+            if s < sem::COUNT {
+                v.attr[s] = *value;
+            }
+        }
+    }
+    v
+}
+
+/// Triangle list, strip and fan assembly.
+#[derive(Default)]
+pub struct PrimitiveAssembler {
+    buf: [OutputVertex; 2],
+    count: usize,
+    flip: bool,
+}
+
+impl PrimitiveAssembler {
+    pub fn restart(&mut self) {
+        self.count = 0;
+        self.flip = false;
+    }
+
+    pub fn push(&mut self, v: OutputVertex, mode: PrimitiveMode) -> Option<[OutputVertex; 3]> {
+        match mode {
+            PrimitiveMode::Triangles | PrimitiveMode::Geometry => {
+                if self.count < 2 {
+                    self.buf[self.count] = v;
+                    self.count += 1;
+                    None
+                } else {
+                    self.count = 0;
+                    Some([self.buf[0], self.buf[1], v])
+                }
+            }
+            PrimitiveMode::Strip => {
+                if self.count < 2 {
+                    self.buf[self.count] = v;
+                    self.count += 1;
+                    return None;
+                }
+                let tri = if self.flip { [self.buf[1], self.buf[0], v] } else { [self.buf[0], self.buf[1], v] };
+                self.buf = [self.buf[1], v];
+                self.flip = !self.flip;
+                Some(tri)
+            }
+            PrimitiveMode::Fan => {
+                if self.count < 2 {
+                    self.buf[self.count] = v;
+                    self.count += 1;
+                    return None;
+                }
+                let tri = [self.buf[0], self.buf[1], v];
+                self.buf[1] = v;
+                Some(tri)
+            }
+        }
+    }
+}
+
+const EPSILON: f32 = 1e-5;
+
+/// Sutherland-Hodgman against the PICA clip volume.
+fn clip(tri: &[OutputVertex; 3]) -> Vec<OutputVertex> {
+    let planes: [fn(&Vec4) -> f32; 7] = [
+        |p| p[3] - p[0],
+        |p| p[3] + p[0],
+        |p| p[3] - p[1],
+        |p| p[3] + p[1],
+        |p| -p[2],
+        |p| p[3] + p[2],
+        |p| p[3] - EPSILON,
+    ];
+    let mut poly: Vec<OutputVertex> = tri.to_vec();
+    for plane in planes {
+        if poly.is_empty() {
+            break;
+        }
+        if poly.iter().all(|v| plane(&v.pos()) >= 0.0) {
+            continue;
+        }
+        let mut next = Vec::with_capacity(poly.len() + 2);
+        for i in 0..poly.len() {
+            let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
+            let (da, db) = (plane(&a.pos()), plane(&b.pos()));
+            if da >= 0.0 {
+                next.push(*a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                next.push(a.lerp(b, da / (da - db)));
+            }
+        }
+        poly = next;
+    }
+    poly
+}
+
+/// A vertex in window space with attributes pre-divided by w.
+struct Screen {
+    x: f32,
+    y: f32,
+    z: f32,
+    inv_w: f32,
+    attr: [f32; sem::COUNT],
+}
+
+fn edge(a: &Screen, b: &Screen, x: f32, y: f32) -> f32 {
+    (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+}
+
+/// Rasterize one triangle. Returns the number of fragments written.
+pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mut Frame) -> u64 {
+    let regs = pica.regs;
+    let fb = FramebufferConfig::from_regs(&regs);
+    if fb.width == 0 || fb.height == 0 || fb.width > 1024 || fb.height > 1024 {
+        return 0;
+    }
+    if fb.block32 {
+        pica.unsupported("32x32 block render target");
+    }
+    let (has_color, _) = frame.targets.bind(&fb, frame.mem);
+    if !has_color {
+        pica.unsupported("unmapped colour buffer");
+        return 0;
+    }
+    let poly = clip(tri);
+    if poly.len() < 3 {
+        return 0;
+    }
+    let (sx, sy) = (f24(&regs, id::VIEWPORT_WIDTH), f24(&regs, id::VIEWPORT_HEIGHT));
+    let xy = regs[id::VIEWPORT_XY as usize];
+    let (cx, cy) = (s10(xy) as f32, s10(xy >> 16) as f32);
+    let (dscale, doffset) = (f24(&regs, id::DEPTHMAP_SCALE), f24(&regs, id::DEPTHMAP_OFFSET));
+    let screen: Vec<Screen> = poly
+        .iter()
+        .map(|v| {
+            let p = v.pos();
+            let inv_w = 1.0 / p[3];
+            Screen {
+                x: (p[0] * inv_w + 1.0) * sx + cx,
+                y: (p[1] * inv_w + 1.0) * sy + cy,
+                z: p[2] * inv_w * dscale + doffset,
+                inv_w,
+                attr: v.attr.map(|a| a * inv_w),
+            }
+        })
+        .collect();
+
+    // Face culling on the original triangle's winding (clipping keeps it).
+    let area = edge(&screen[0], &screen[1], screen[2].x, screen[2].y);
+    let cull = regs[id::FACECULLING_CONFIG as usize] & 3;
+    if (cull == 1 && area > 0.0) || (cull == 2 && area < 0.0) || area == 0.0 {
+        return 0;
+    }
+
+    // Texture units.
+    let tex_config = regs[id::TEXUNIT_CONFIG as usize];
+    if tex_config >> 10 & 1 != 0 {
+        pica.unsupported("procedural texture (unit 3)");
+    }
+    if regs[id::LIGHTING_ENABLE as usize] & 1 != 0 {
+        pica.unsupported("fragment lighting");
+    }
+    if regs[id::TEXENV_UPDATE_BUFFER as usize] & 7 != 0 {
+        pica.unsupported("fog/gas");
+    }
+    let tex0_type = (regs[0x083] >> 28) & 7;
+    if tex_config & 1 != 0 && !matches!(tex0_type, 0 | 3) {
+        pica.unsupported("cube/shadow texture");
+    }
+    let units: [Option<(Unit, std::rc::Rc<texture::Texture>)>; 3] = std::array::from_fn(|n| {
+        if tex_config >> n & 1 == 0 {
+            return None;
+        }
+        let u = Unit::from_regs(&regs, n);
+        frame.textures.get(frame.mem, u.addr, u.width, u.height, u.format).map(|t| (u, t))
+    });
+    let tex2_coords = if tex_config >> 13 & 1 != 0 { sem::TC1 } else { sem::TC2 };
+
+    // Scissor (inclusive corners; mode 3 keeps the inside, mode 1 the outside).
+    let scissor_mode = regs[id::SCISSORTEST_MODE as usize] & 3;
+    let (p1, p2) = (regs[id::SCISSORTEST_POS1 as usize], regs[id::SCISSORTEST_POS2 as usize]);
+    let (sx0, sy0, sx1, sy1) = (p1 & 0x3FF, (p1 >> 16) & 0x3FF, p2 & 0x3FF, (p2 >> 16) & 0x3FF);
+    let scissored = |x: u32, y: u32| {
+        let inside = x >= sx0 && x <= sx1 && y >= sy0 && y <= sy1;
+        match scissor_mode {
+            3 => !inside,
+            1 => inside,
+            _ => false,
+        }
+    };
+
+    let mut written = 0;
+    for k in 1..screen.len() - 1 {
+        let (mut a, mut b, c) = (&screen[0], &screen[k], &screen[k + 1]);
+        let mut area = edge(a, b, c.x, c.y);
+        if area == 0.0 {
+            continue;
+        }
+        if area < 0.0 {
+            std::mem::swap(&mut a, &mut b);
+            area = -area;
+        }
+        let min_x = a.x.min(b.x).min(c.x).floor().max(0.0) as u32;
+        let max_x = (a.x.max(b.x).max(c.x).ceil() as i64).clamp(0, i64::from(fb.width)) as u32;
+        let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as u32;
+        let max_y = (a.y.max(b.y).max(c.y).ceil() as i64).clamp(0, i64::from(fb.height)) as u32;
+        // Top-left rule: an edge owns the pixels exactly on it only if it is a top or left
+        // edge (in this counter-clockwise orientation).
+        let owns = |p: &Screen, q: &Screen| (q.y < p.y) || (q.y == p.y && q.x > p.x);
+        let (own_bc, own_ca, own_ab) = (owns(b, c), owns(c, a), owns(a, b));
+        for y in min_y..max_y {
+            for x in min_x..max_x {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let w0 = edge(b, c, px, py);
+                let w1 = edge(c, a, px, py);
+                let w2 = edge(a, b, px, py);
+                let inside = |w: f32, own: bool| w > 0.0 || (w == 0.0 && own);
+                if !(inside(w0, own_bc) && inside(w1, own_ca) && inside(w2, own_ab)) || scissored(x, y) {
+                    continue;
+                }
+                let (l0, l1, l2) = (w0 / area, w1 / area, w2 / area);
+                let inv_w = l0 * a.inv_w + l1 * b.inv_w + l2 * c.inv_w;
+                let attr = |i: usize| (l0 * a.attr[i] + l1 * b.attr[i] + l2 * c.attr[i]) / inv_w;
+                let depth = l0 * a.z + l1 * b.z + l2 * c.z;
+                let to8 = |v: f32| (v.abs().min(1.0) * 255.0 + 0.5) as u8;
+                let primary = [to8(attr(sem::COLOR)), to8(attr(sem::COLOR + 1)), to8(attr(sem::COLOR + 2)), to8(attr(sem::COLOR + 3))];
+                let coords = [sem::TC0, sem::TC1, tex2_coords];
+                let mut textures = [[0u8; 4]; 4];
+                for (n, unit) in units.iter().enumerate() {
+                    if let Some((u, t)) = unit {
+                        let (mut s, mut tt) = (attr(coords[n]), attr(coords[n] + 1));
+                        if n == 0 && tex0_type == 3 {
+                            let q = attr(sem::TC0_W);
+                            if q != 0.0 {
+                                s /= q;
+                                tt /= q;
+                            }
+                        }
+                        textures[n] = texture::sample(u, t, s, tt);
+                    }
+                }
+                let color = tev::run(&regs, &Inputs { primary, frag_primary: [0; 4], frag_secondary: [0; 4], textures });
+                if write_fragment(&regs, &fb, &mut frame.targets, x, y, depth, color) {
+                    written += 1;
+                }
+            }
+        }
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vtx(x: f32, y: f32) -> OutputVertex {
+        let mut v = OutputVertex::default();
+        v.attr[0] = x;
+        v.attr[1] = y;
+        v.attr[2] = -0.5;
+        v
+    }
+
+    #[test]
+    fn clip_keeps_inside_triangle_and_cuts_outside_one() {
+        let inside = clip(&[vtx(0.0, 0.0), vtx(0.5, 0.0), vtx(0.0, 0.5)]);
+        assert_eq!(inside.len(), 3);
+        let crossing = clip(&[vtx(0.0, 0.0), vtx(2.0, 0.0), vtx(0.0, 0.5)]);
+        assert_eq!(crossing.len(), 4);
+        assert!(crossing.iter().all(|v| v.attr[0] <= 1.0 + 1e-6));
+    }
+
+    #[test]
+    fn strip_alternates_winding() {
+        let mut asm = PrimitiveAssembler::default();
+        let vs: Vec<_> = (0..4).map(|i| vtx(i as f32, 0.0)).collect();
+        assert!(asm.push(vs[0], PrimitiveMode::Strip).is_none());
+        assert!(asm.push(vs[1], PrimitiveMode::Strip).is_none());
+        let t0 = asm.push(vs[2], PrimitiveMode::Strip).unwrap();
+        let t1 = asm.push(vs[3], PrimitiveMode::Strip).unwrap();
+        assert_eq!([t0[0].attr[0], t0[1].attr[0], t0[2].attr[0]], [0.0, 1.0, 2.0]);
+        assert_eq!([t1[0].attr[0], t1[1].attr[0], t1[2].attr[0]], [2.0, 1.0, 3.0]);
+    }
+}

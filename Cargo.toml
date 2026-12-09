@@ -12,6 +12,7 @@ members = [
     "crates/eonrs-gen",
     "crates/eonrs-game",
     "crates/eonrs-boot",
+    "crates/eonrs-pica",
     "crates/eonrs-game/shards/*",
 ]
 

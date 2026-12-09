@@ -1,0 +1,311 @@
+//! Render targets and the per-fragment operations: alpha test, stencil and depth tests,
+//! blending or logic op, and the colour/depth write masks.
+//!
+//! Colour and depth buffers are 8x8-tiled like textures (32x32 blocks are not handled),
+//! and like textures their first stored row is the top one (window y = height - 1). A draw loads the buffers it touches from
+//! guest memory once per command list; they are written back at a flush, at the end of
+//! the list, or when the target changes. Colour formats (`COLORBUFFER_FORMAT` 16-18):
+//! 0 RGBA8, 1 RGB8, 2 RGB5A1, 3 RGB565, 4 RGBA4. Depth formats: 0 D16, 2 D24, 3 D24S8.
+
+use crate::regs::{id, FramebufferConfig};
+use crate::texture::morton;
+use crate::GpuMem;
+
+pub type Rgba = [u8; 4];
+
+struct Buffer {
+    addr: u32,
+    bytes: Vec<u8>,
+    dirty: bool,
+}
+
+/// The colour and depth buffers loaded for the current command list.
+#[derive(Default)]
+pub struct Targets {
+    color: Option<Buffer>,
+    depth: Option<Buffer>,
+}
+
+fn color_bpp(format: u32) -> u32 {
+    match format {
+        0 => 4,
+        1 => 3,
+        _ => 2,
+    }
+}
+
+fn depth_bpp(format: u32) -> u32 {
+    match format {
+        0 => 2,
+        2 => 3,
+        _ => 4,
+    }
+}
+
+fn load(slot: &mut Option<Buffer>, mem: &mut dyn GpuMem, addr: u32, size: usize) -> bool {
+    if slot.as_ref().is_some_and(|b| b.addr == addr && b.bytes.len() == size) {
+        return true;
+    }
+    if let Some(old) = slot.take() {
+        if old.dirty {
+            mem.write(old.addr, &old.bytes);
+        }
+    }
+    let mut bytes = vec![0u8; size];
+    if addr == 0 || !mem.read(addr, &mut bytes) {
+        return false;
+    }
+    *slot = Some(Buffer { addr, bytes, dirty: false });
+    true
+}
+
+impl Targets {
+    /// Write dirty buffers back and forget them.
+    pub fn flush(&mut self, mem: &mut dyn GpuMem) {
+        for b in [self.color.take(), self.depth.take()].into_iter().flatten() {
+            if b.dirty {
+                mem.write(b.addr, &b.bytes);
+            }
+        }
+    }
+
+    /// Make sure the buffers `fb` names are loaded. Returns (colour, depth) availability.
+    pub fn bind(&mut self, fb: &FramebufferConfig, mem: &mut dyn GpuMem) -> (bool, bool) {
+        let pixels = (fb.width * fb.height) as usize;
+        let c = load(&mut self.color, mem, fb.color_addr, pixels * color_bpp(fb.color_format) as usize);
+        let d = load(&mut self.depth, mem, fb.depth_addr, pixels * depth_bpp(fb.depth_format) as usize);
+        (c, d)
+    }
+}
+
+/// Byte offset of window pixel (x, y). Window y grows upwards, but like textures the
+/// buffer is stored from the top row down, so the stored row is `height - 1 - y`.
+fn pixel_offset(fb: &FramebufferConfig, x: u32, y: u32, bpp: u32) -> usize {
+    let y = fb.height - 1 - y;
+    (((y & !7) * fb.width + (x & !7) * 8 + morton(x & 7, y & 7)) * bpp) as usize
+}
+
+fn decode_color(format: u32, b: &[u8]) -> Rgba {
+    let x5 = |v: u16| ((v << 3) | (v >> 2)) as u8;
+    let x6 = |v: u16| ((v << 2) | (v >> 4)) as u8;
+    let h = u16::from_le_bytes([b[0], b[1]]);
+    match format {
+        0 => [b[3], b[2], b[1], b[0]],
+        1 => [b[2], b[1], b[0], 0xFF],
+        2 => [x5(h >> 11), x5((h >> 6) & 0x1F), x5((h >> 1) & 0x1F), if h & 1 != 0 { 0xFF } else { 0 }],
+        3 => [x5(h >> 11), x6((h >> 5) & 0x3F), x5(h & 0x1F), 0xFF],
+        _ => {
+            let n = |s: u16| (((h >> s) & 0xF) as u8) * 0x11;
+            [n(12), n(8), n(4), n(0)]
+        }
+    }
+}
+
+fn encode_color(format: u32, p: Rgba, out: &mut [u8]) {
+    let [r, g, b, a] = p.map(u16::from);
+    match format {
+        0 => out[..4].copy_from_slice(&[a as u8, b as u8, g as u8, r as u8]),
+        1 => out[..3].copy_from_slice(&[b as u8, g as u8, r as u8]),
+        2 => out[..2].copy_from_slice(&(((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7)).to_le_bytes()),
+        3 => out[..2].copy_from_slice(&(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)).to_le_bytes()),
+        _ => out[..2].copy_from_slice(&(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4)).to_le_bytes()),
+    }
+}
+
+fn test(func: u32, value: u32, reference: u32) -> bool {
+    match func {
+        0 => false,
+        1 => true,
+        2 => value == reference,
+        3 => value != reference,
+        4 => value < reference,
+        5 => value <= reference,
+        6 => value > reference,
+        _ => value >= reference,
+    }
+}
+
+fn stencil_op(op: u32, old: u8, reference: u8) -> u8 {
+    match op {
+        0 => old,
+        1 => 0,
+        2 => reference,
+        3 => old.saturating_add(1),
+        4 => old.saturating_sub(1),
+        5 => !old,
+        6 => old.wrapping_add(1),
+        _ => old.wrapping_sub(1),
+    }
+}
+
+fn blend_factor(f: u32, src: Rgba, dst: Rgba, constant: Rgba, c: usize) -> u32 {
+    let v = match f {
+        0 => 0,
+        1 => 255,
+        2 => src[c],
+        3 => 255 - src[c],
+        4 => dst[c],
+        5 => 255 - dst[c],
+        6 => src[3],
+        7 => 255 - src[3],
+        8 => dst[3],
+        9 => 255 - dst[3],
+        10 => constant[c],
+        11 => 255 - constant[c],
+        12 => constant[3],
+        13 => 255 - constant[3],
+        14 => {
+            if c == 3 {
+                255
+            } else {
+                src[3].min(255 - dst[3])
+            }
+        }
+        _ => 255,
+    };
+    u32::from(v)
+}
+
+fn blend(regs: &[u32], src: Rgba, dst: Rgba) -> Rgba {
+    let f = regs[id::BLEND_FUNC as usize];
+    let constant = regs[id::BLEND_COLOR as usize].to_le_bytes();
+    std::array::from_fn(|c| {
+        let (eq, sf, df) = if c == 3 { ((f >> 8) & 7, (f >> 24) & 0xF, (f >> 28) & 0xF) } else { (f & 7, (f >> 16) & 0xF, (f >> 20) & 0xF) };
+        let s = u32::from(src[c]) * blend_factor(sf, src, dst, constant, c);
+        let d = u32::from(dst[c]) * blend_factor(df, src, dst, constant, c);
+        let v = match eq {
+            1 => s.saturating_sub(d),
+            2 => d.saturating_sub(s),
+            3 => return src[c].min(dst[c]),
+            4 => return src[c].max(dst[c]),
+            _ => s + d,
+        };
+        (v / 255).min(255) as u8
+    })
+}
+
+fn logic_op(op: u32, s: u8, d: u8) -> u8 {
+    match op {
+        0 => 0,
+        1 => s & d,
+        2 => s & !d,
+        3 => s,
+        4 => 0xFF,
+        5 => !s,
+        6 => d,
+        7 => !d,
+        8 => !(s & d),
+        9 => s | d,
+        0xA => !(s | d),
+        0xB => s ^ d,
+        0xC => !(s ^ d),
+        0xD => !s & d,
+        0xE => s | !d,
+        _ => !s | d,
+    }
+}
+
+/// Run the fragment tests and write one fragment. `depth` is in [0, 1]. Returns whether
+/// the colour was written.
+pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Targets, x: u32, y: u32, depth: f32, color: Rgba) -> bool {
+    let alpha = regs[id::ALPHA_TEST as usize];
+    if alpha & 1 != 0 && !test((alpha >> 4) & 7, u32::from(color[3]), (alpha >> 8) & 0xFF) {
+        return false;
+    }
+    let dcm = regs[id::DEPTH_COLOR_MASK as usize];
+    let depth_read = regs[id::DEPTHBUFFER_READ as usize] & 2 != 0;
+    let depth_write = regs[id::DEPTHBUFFER_WRITE as usize] & 2 != 0 && dcm >> 12 & 1 != 0;
+    let stencil_cfg = regs[id::STENCIL_TEST as usize];
+    let stencil_on = stencil_cfg & 1 != 0 && fb.depth_format == 3;
+    if let Some(db) = targets.depth.as_mut() {
+        let bpp = depth_bpp(fb.depth_format);
+        let off = pixel_offset(fb, x, y, bpp);
+        let Some(px) = db.bytes.get_mut(off..off + bpp as usize) else { return false };
+        let max = if fb.depth_format == 0 { 0xFFFF } else { 0xFF_FFFF };
+        let z = (depth.clamp(0.0, 1.0) * max as f32) as u32;
+        let mut raw = [0u8; 4];
+        raw[..bpp as usize].copy_from_slice(px);
+        let word = u32::from_le_bytes(raw);
+        let old_z = word & max;
+        let old_s = (word >> 24) as u8;
+        let mut new_s = old_s;
+        let mut pass = true;
+        if stencil_on {
+            let func = (stencil_cfg >> 4) & 7;
+            let reference = ((stencil_cfg >> 16) & 0xFF) as u8;
+            let mask = ((stencil_cfg >> 24) & 0xFF) as u8;
+            let write_mask = ((stencil_cfg >> 8) & 0xFF) as u8;
+            let ops = regs[id::STENCIL_OP as usize];
+            let apply = |op: u32| (stencil_op(op, old_s, reference) & write_mask) | (old_s & !write_mask);
+            if !test(func, u32::from(old_s & mask), u32::from(reference & mask)) {
+                new_s = apply(ops & 7);
+                pass = false;
+            } else if dcm & 1 != 0 && depth_read && !test((dcm >> 4) & 7, z, old_z) {
+                new_s = apply((ops >> 4) & 7);
+                pass = false;
+            } else {
+                new_s = apply((ops >> 8) & 7);
+            }
+        } else if dcm & 1 != 0 && depth_read && !test((dcm >> 4) & 7, z, old_z) {
+            pass = false;
+        }
+        let new_z = if pass && depth_write { z } else { old_z };
+        if new_z != old_z || new_s != old_s {
+            let word = if fb.depth_format == 3 { new_z | (u32::from(new_s) << 24) } else { new_z };
+            px.copy_from_slice(&word.to_le_bytes()[..bpp as usize]);
+            db.dirty = true;
+        }
+        if !pass {
+            return false;
+        }
+    } else if dcm & 1 != 0 && (dcm >> 4) & 7 == 0 {
+        return false;
+    }
+    let write_mask = (dcm >> 8) & 0xF;
+    if regs[id::COLORBUFFER_WRITE as usize] & 0xF == 0 || write_mask == 0 {
+        return false;
+    }
+    let Some(cb) = targets.color.as_mut() else { return false };
+    let bpp = color_bpp(fb.color_format);
+    let off = pixel_offset(fb, x, y, bpp);
+    let Some(px) = cb.bytes.get_mut(off..off + bpp as usize) else { return false };
+    let dst = decode_color(fb.color_format, px);
+    let mut out = if regs[id::COLOR_OPERATION as usize] >> 8 & 1 != 0 {
+        blend(regs, color, dst)
+    } else {
+        let op = regs[id::LOGIC_OP as usize] & 0xF;
+        std::array::from_fn(|c| logic_op(op, color[c], dst[c]))
+    };
+    for (c, v) in out.iter_mut().enumerate() {
+        if write_mask >> c & 1 == 0 {
+            *v = dst[c];
+        }
+    }
+    encode_color(fb.color_format, out, px);
+    cb.dirty = true;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_formats_round_trip() {
+        for f in 0..5 {
+            let mut b = [0u8; 4];
+            encode_color(f, [0xF8, 0xF8, 0x08, 0xFF], &mut b);
+            let back = decode_color(f, &b);
+            assert!(back[0] >= 0xF0 && back[2] <= 0x11, "format {f}: {back:?}");
+        }
+    }
+
+    #[test]
+    fn alpha_blend_over() {
+        let mut regs = vec![0u32; crate::regs::COUNT];
+        // add, src alpha / one minus src alpha for both rgb and alpha
+        regs[id::BLEND_FUNC as usize] = (6 << 16) | (7 << 20) | (6 << 24) | (7 << 28);
+        let out = blend(&regs, [255, 0, 0, 128], [0, 0, 255, 255]);
+        assert!(out[0] > 120 && out[0] < 135 && out[2] > 120 && out[2] < 135, "{out:?}");
+    }
+}

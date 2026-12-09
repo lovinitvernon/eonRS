@@ -11,6 +11,9 @@ default = ["lifted"]
 # Link the lifted shards. `cargo run -p eonrs-boot --no-default-features -- --interp` boots
 # through the interpreter alone and never compiles or links lifted code.
 lifted = ["eonrs-game/lifted"]
+# Render GPU command lists in software (see crates/eonrs-pica), so `--dump-frames` shows
+# what the title draws. Off by default.
+pica-sw = ["eonrs-runtime/pica-sw"]
 
 [dependencies]
 eonrs-cpu = { path = "../eonrs-cpu" }

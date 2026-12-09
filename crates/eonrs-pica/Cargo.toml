@@ -1,0 +1,8 @@
+[package]
+name = "eonrs-pica"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Software PICA200 renderer: command lists, vertex loading, the vertex shader unit, rasterization, textures, TEV and per-fragment operations."
+
+[dependencies]

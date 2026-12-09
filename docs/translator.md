@@ -646,3 +646,82 @@ unimplemented call. Without input (or with a single press) the run stays in
 Language Select until the budget runs out (43 s emulated). A new eonrs-boot flag,
 `--dump-mem 0xADDR:LEN`, writes `mem_ADDR.bin` to the output directory after the stop;
 unmapped pages read as zero.
+
+### Software PICA200 renderer (Step 11)
+
+**Crate and feature.** `crates/eonrs-pica` is a dependency-free software renderer for the
+PICA200. `eonrs-runtime` uses it only with feature `pica-sw` (`eonrs-boot` forwards the
+feature: `cargo build -p eonrs-boot --features pica-sw`). With the feature, GX command 1
+(`ProcessCommandList`) reads the list from guest memory and runs it before the P3D
+interrupt (`hle/gpu.rs`); without it lists are acknowledged as before. The renderer
+addresses memory physically, as the GPU registers do; `hle/gpu.rs` maps FCRAM, VRAM and
+DSP RAM back to the title's virtual addresses (`phys_to_virt`). The boot report gains a
+"GPU (software)" line: command lists, draws, triangles, fragments, immediate-mode vertices
+and the features draws needed that are not implemented.
+
+**Pipeline.** Command words write registers with byte masks (consecutive and repeated
+forms); writes trigger shader code/descriptor/uniform uploads (float24 and float32),
+default and immediate-mode attributes (`FIXEDATTRIB_*`), and `DRAWARRAYS`/`DRAWELEMENTS`.
+A draw loads attributes through the twelve loaders (s8/u8/s16/f32, padding entries,
+per-element alignment, fixed attributes), applies the input permutation, runs the vertex
+shader interpreter (all format-1/1i/1u/1c/2/3/5 opcodes, CALL/IF/LOOP/BREAK frames,
+address registers, `0 * x = 0`), maps outputs by `SH_OUTMAP_Oi` over the enabled output
+registers, assembles lists/strips/fans, clips against `-w <= x, y <= w, -w <= z <= 0,
+w > 0`, applies the viewport and depth map, culls, scissors and rasterizes with a top-left
+rule and perspective-correct attributes. Fragments get texture units 0-2 (all 14 formats,
+8x8 Morton tiles, ETC1/ETC1A4, wrap modes, nearest/bilinear, projective unit 0), the six
+TEV stages with the combiner buffer, alpha test, stencil, depth (D16/D24/D24S8), blending
+or logic op and the write masks. Render targets are loaded once per command list and
+written back at a flush, at a target change and at the end of the list.
+
+**Orientation, measured.** Render targets and textures store their top row first (window
+y = height - 1 is the first stored row). Evidence: the title clears a 256x512 colour buffer
+at VRAM `0x1F070800` but display-transfers from `0x1F08C800` (top screen) and `0x1F0A0800`
+(bottom), exactly 112 = 512 - 400 and 192 = 512 - 320 rows in, so the visible rows are the
+last ones the viewport (corner 0, 240x400) covers. With textures stored bottom row first,
+the Language Select text had every glyph upside down while its line order was right.
+
+**Not implemented** (counted in the report when a draw needs them): geometry shaders,
+fragment lighting, fog/gas, procedural textures, cube and shadow textures, mipmaps,
+32x32 block render targets. None of them was needed up to the title logo.
+
+Sources: GBATEK's 3DS GPU chapters (register fields, formats, shader encoding), 3dbrew
+(GPU, LCD layout), and the Citra/Azahar software renderer's documented conventions for
+what those leave open (float24 word packing, TEV buffer delay, vertex loader alignment).
+Nothing was copied from them.
+
+**`diff_vfp_50` cases pinned.** The test failed after oras-decomp commit `1df16fd`
+("Match 20 medium loop/switch functions in DllBattle"). That commit matched
+`DllBattle:0x0008C024`, so the harness picked it up as a matched VFP case. With random
+inputs (trial 19) the function overwrites its saved return address, and the reference
+interpreter then reported "PC outside code range" while the lifted code returned to the
+same address. Two changes:
+- The cases are now read from `crates/eonrs-diff/cases/vfp50.csv`, generated from
+  oras-decomp `8ba557b` and committed. Decomp work no longer changes the test.
+  Regenerate on purpose with `EONRS_REGEN_VFP_CASES=1 cargo test -p eonrs-diff --test diff_vfp_50`.
+- A trial where both sides leave the function at the same non-sentinel PC counts as
+  agreement ("clobbered return addresses" in the summary). Inputs are seeded per case,
+  so adding or removing a case does not change the others.
+
+**Lifter: whole ARM instructions.** Since `546a019` (`derive_entries`), atlas records
+whose size is not a multiple of 4 were lifted with their last ARM instruction cut off;
+the lifted boot then stopped at an unregistered `main:0x003730F0`. `align_arm_size` in
+`lift_all.rs` rounds ARM record sizes up to whole instructions.
+
+**`--compare` across a CRO unmap.** A lifted call that unloads a CRO cannot be replayed
+on the reference, which would run into the unmapped module. `Os::unmaps` counts unmaps
+and the recorder skips calls during which it changed; the report counts them
+as "with an unmap".
+`UnloadCRO` now also clears the module's base in `module_bases`. Before, once
+`DllSequence` was loaded where `DllLangSelect` had been, `--compare` looked up
+`0x006F3E4C` as the unloaded `DllLangSelect:0x0E4C` and ran that module's lifted body on
+`DllSequence`'s bytes, which showed up as a divergence at 4.50 s. Plain lifted runs
+were not affected: their dispatch table is keyed by address and the later load
+overwrote it.
+
+**Frontier at the end of Step 11** (release, `pica-sw`, A once a second from VBlank 180). `--compare` to 20M blocks agrees with the lifted run to 5.37 s (1,757,736 calls compared).
+`--interp` to 100M blocks reaches 53.9 s (3234 VBlanks) in the opening sequence
+(`DllSangoIntro`). Frames show Language Select, then the "ALPHA SAPPHIRE" subtitle at
+VBlank 486 with the rest of the title screen missing, then the intro dialogue box on a
+black top screen. 801 draws in geometry primitive mode and 112 geometry-shader draws were
+skipped. The lifted build reaches 5.37 s at 20M blocks with no unregistered entry.

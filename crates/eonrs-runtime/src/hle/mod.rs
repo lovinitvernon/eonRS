@@ -10,6 +10,8 @@
 
 pub mod display;
 pub mod dsp;
+#[cfg(feature = "pica-sw")]
+pub mod gpu;
 pub mod gsp;
 pub mod hid;
 pub mod romfs;
@@ -209,6 +211,26 @@ pub struct Os {
     pub display: display::Display,
     /// GPU registers written through `GSP::WriteHWRegs(WithMask)` (offset from 0x1EB00000).
     pub gpu_regs: BTreeMap<u32, u32>,
+    /// Guest memory unmaps done by the HLE (free, failed CRO load, CRO unload). `--compare`
+    /// skips calls during which this changes: its write journal cannot undo an unmap.
+    pub unmaps: u64,
+    /// The software PICA200 renderer (feature `pica-sw`).
+    #[cfg(feature = "pica-sw")]
+    pub pica: Box<eonrs_pica::Pica>,
+}
+
+/// Physical address to the title's virtual address, given its linear heap base.
+pub fn phys_to_virt(linear_base: u32, paddr: u32) -> Option<u32> {
+    if (FCRAM_PADDR..FCRAM_PADDR + FCRAM_SIZE).contains(&paddr) {
+        return Some(paddr - FCRAM_PADDR + linear_base);
+    }
+    if (VRAM_PADDR..VRAM_PADDR + VRAM_SIZE).contains(&paddr) {
+        return Some(paddr - VRAM_PADDR + VRAM_VADDR);
+    }
+    if (DSP_RAM_ADDR..DSP_RAM_ADDR + DSP_RAM_SIZE).contains(&paddr) {
+        return Some(paddr);
+    }
+    None
 }
 
 impl Os {
@@ -261,6 +283,9 @@ impl Os {
             hid: hid::Hid::new(cfg.input_script.clone()),
             display: display::Display { dump: cfg.frame_dump.clone(), ..Default::default() },
             gpu_regs: BTreeMap::new(),
+            unmaps: 0,
+            #[cfg(feature = "pica-sw")]
+            pica: Box::default(),
         }
     }
 
@@ -322,16 +347,7 @@ impl Os {
 
     /// Inverse of [`Os::vaddr_to_paddr`].
     pub fn paddr_to_vaddr(&self, paddr: u32) -> Option<u32> {
-        if (FCRAM_PADDR..FCRAM_PADDR + FCRAM_SIZE).contains(&paddr) {
-            return Some(paddr - FCRAM_PADDR + self.linear_base);
-        }
-        if (VRAM_PADDR..VRAM_PADDR + VRAM_SIZE).contains(&paddr) {
-            return Some(paddr - VRAM_PADDR + VRAM_VADDR);
-        }
-        if (DSP_RAM_ADDR..DSP_RAM_ADDR + DSP_RAM_SIZE).contains(&paddr) {
-            return Some(paddr);
-        }
-        None
+        phys_to_virt(self.linear_base, paddr)
     }
 
     // ---- hardware time -----------------------------------------------------------------
@@ -550,6 +566,7 @@ impl Os {
                     }
                     1 => {
                         mem.pages().unmap(addr0, size);
+                        self.unmaps += 1;
                         note = format!("free 0x{addr0:08X}+0x{size:X}");
                         r[0] = 0;
                         r[1] = addr0;

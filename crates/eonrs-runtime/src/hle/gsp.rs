@@ -2,8 +2,9 @@
 //! GSP shared memory block. GX commands carry process virtual addresses (the GSP converts
 //! them to physical ones for the hardware). Memory operations are carried out: DMA, memory
 //! fills, display transfers (tiled <-> linear, pixel format conversion, flip and
-//! downscale) and texture copies. PICA200 command lists are acknowledged with their
-//! completion interrupt but not rendered (there is no GPU renderer yet). VBlank (PDC0/PDC1)
+//! downscale) and texture copies. PICA200 command lists are rendered by the software
+//! renderer with feature `pica-sw` (`gpu.rs`); without it they are only acknowledged with
+//! their completion interrupt. VBlank (PDC0/PDC1)
 //! comes from emulated time ([`Os::run_hardware`]), never from command submission.
 //!
 //! Shared memory layout (per thread index; this HLE gives the title index 0):
@@ -269,8 +270,12 @@ impl Os {
                     format!("DMA 0x{src:08X}->0x{dst:08X} 0x{size:X}{}", if ok { "" } else { " (unmapped)" })
                 }
                 1 => {
+                    #[cfg(feature = "pica-sw")]
+                    let note = self.gsp_render_command_list(mem, p[0], p[1]);
+                    #[cfg(not(feature = "pica-sw"))]
+                    let note = String::from("(not rendered)");
                     self.gsp_interrupt(mem, irq::P3D);
-                    format!("CmdList 0x{:08X}+0x{:X} (not rendered)", p[0], p[1])
+                    format!("CmdList 0x{:08X}+0x{:X} {note}", p[0], p[1])
                 }
                 2 => {
                     // MemoryFill: (start, value, end) x2, then the two 16-bit controls

@@ -1,0 +1,444 @@
+//! The vertex shader unit: program and uniform upload through registers, and an
+//! interpreter for the PICA200 shader instruction set.
+//!
+//! Instruction and operand-descriptor layouts follow GBATEK's "3DS GPU Shader Instruction
+//! Set" pages; the flow-control stack (CALL/IF/LOOP frames that end at a final address)
+//! follows the model 3dbrew describes. Arithmetic is done in f32, except that a product
+//! with a zero factor is zero even against infinity, as on the PICA.
+
+use crate::float24::unpack_vec4;
+use crate::regs::id;
+
+pub type Vec4 = [f32; 4];
+
+const PROGRAM_WORDS: usize = 4096;
+/// Guard against shaders that never reach END.
+const MAX_STEPS: usize = 1 << 16;
+
+pub struct ShaderUnit {
+    pub program: Vec<u32>,
+    pub swizzles: Vec<u32>,
+    pub floats: [Vec4; 96],
+    pub bools: u16,
+    pub ints: [[u8; 4]; 4],
+    pub entry: u32,
+    pub output_mask: u16,
+    float_index: usize,
+    float_f32: bool,
+    float_buf: [u32; 4],
+    float_count: usize,
+    code_index: usize,
+    desc_index: usize,
+}
+
+impl Default for ShaderUnit {
+    fn default() -> Self {
+        Self {
+            program: vec![0; PROGRAM_WORDS],
+            swizzles: vec![0; PROGRAM_WORDS],
+            floats: [[0.0; 4]; 96],
+            bools: 0,
+            ints: [[0; 4]; 4],
+            entry: 0,
+            output_mask: 0,
+            float_index: 0,
+            float_f32: false,
+            float_buf: [0; 4],
+            float_count: 0,
+            code_index: 0,
+            desc_index: 0,
+        }
+    }
+}
+
+struct Frame {
+    final_addr: u32,
+    return_addr: u32,
+    repeat: u32,
+    increment: i32,
+    loop_addr: u32,
+    is_loop: bool,
+}
+
+struct Exec<'a> {
+    unit: &'a ShaderUnit,
+    input: &'a [Vec4; 16],
+    temp: [Vec4; 16],
+    out: [Vec4; 16],
+    addr: [i32; 2],
+    lp: i32,
+    cond: [bool; 2],
+}
+
+fn mul(a: f32, b: f32) -> f32 {
+    if a == 0.0 || b == 0.0 {
+        0.0
+    } else {
+        a * b
+    }
+}
+
+fn compare(op: u32, a: f32, b: f32) -> bool {
+    match op {
+        0 => a == b,
+        1 => a != b,
+        2 => a < b,
+        3 => a <= b,
+        4 => a > b,
+        5 => a >= b,
+        _ => true,
+    }
+}
+
+impl ShaderUnit {
+    /// A write to one of the vertex shader registers (0x2B0-0x2DD).
+    pub fn write_reg(&mut self, reg: u32, value: u32) {
+        match reg {
+            id::VSH_BOOLUNIFORM => self.bools = value as u16,
+            id::VSH_INTUNIFORM_I0..=id::VSH_INTUNIFORM_I3 => self.ints[(reg - id::VSH_INTUNIFORM_I0) as usize] = value.to_le_bytes(),
+            id::VSH_ENTRYPOINT => self.entry = value & 0xFFFF,
+            id::VSH_OUTMAP_MASK => self.output_mask = value as u16,
+            id::VSH_FLOATUNIFORM_INDEX => {
+                self.float_index = (value & 0xFF) as usize;
+                self.float_f32 = value >> 31 != 0;
+                self.float_count = 0;
+            }
+            id::VSH_FLOATUNIFORM_DATA0..=id::VSH_FLOATUNIFORM_DATA7 => {
+                self.float_buf[self.float_count] = value;
+                self.float_count += 1;
+                let need = if self.float_f32 { 4 } else { 3 };
+                if self.float_count == need {
+                    self.float_count = 0;
+                    let v = if self.float_f32 {
+                        // W first, X last.
+                        let b = self.float_buf;
+                        [f32::from_bits(b[3]), f32::from_bits(b[2]), f32::from_bits(b[1]), f32::from_bits(b[0])]
+                    } else {
+                        unpack_vec4(&[self.float_buf[0], self.float_buf[1], self.float_buf[2]])
+                    };
+                    if let Some(slot) = self.floats.get_mut(self.float_index) {
+                        *slot = v;
+                    }
+                    self.float_index += 1;
+                }
+            }
+            id::VSH_CODETRANSFER_INDEX => self.code_index = (value & 0xFFF) as usize,
+            id::VSH_CODETRANSFER_DATA0..=id::VSH_CODETRANSFER_DATA7 => {
+                if let Some(slot) = self.program.get_mut(self.code_index) {
+                    *slot = value;
+                }
+                self.code_index += 1;
+            }
+            id::VSH_OPDESCS_INDEX => self.desc_index = (value & 0xFFF) as usize,
+            id::VSH_OPDESCS_DATA0..=id::VSH_OPDESCS_DATA7 => {
+                if let Some(slot) = self.swizzles.get_mut(self.desc_index) {
+                    *slot = value;
+                }
+                self.desc_index += 1;
+            }
+            _ => {}
+        }
+    }
+
+    /// Run the program from the entry point; returns the output registers o0-o15.
+    pub fn run(&self, input: &[Vec4; 16]) -> [Vec4; 16] {
+        let mut e = Exec { unit: self, input, temp: [[0.0; 4]; 16], out: [[0.0, 0.0, 0.0, 1.0]; 16], addr: [0; 2], lp: 0, cond: [false; 2] };
+        e.run(self.entry);
+        e.out
+    }
+}
+
+impl Exec<'_> {
+    fn src(&self, reg: u32, index: u32) -> Vec4 {
+        match reg {
+            0x00..=0x0F => self.input[reg as usize],
+            0x10..=0x1F => self.temp[(reg - 0x10) as usize],
+            _ => {
+                let offset = match index {
+                    1 => self.addr[0],
+                    2 => self.addr[1],
+                    3 => self.lp,
+                    _ => 0,
+                };
+                let i = (reg as i32 - 0x20 + offset) & 0x7F;
+                self.unit.floats.get(i as usize).copied().unwrap_or([0.0; 4])
+            }
+        }
+    }
+
+    /// Source operand `n` (0-2) with the descriptor's swizzle and negation.
+    fn operand(&self, desc: u32, n: u32, reg: u32, index: u32) -> Vec4 {
+        let v = self.src(reg, index);
+        let (neg_bit, sel_shift) = [(4, 5), (13, 14), (22, 23)][n as usize];
+        let sel = (desc >> sel_shift) & 0xFF;
+        let neg = desc >> neg_bit & 1 != 0;
+        std::array::from_fn(|c| {
+            let x = v[((sel >> (6 - 2 * c)) & 3) as usize];
+            if neg {
+                -x
+            } else {
+                x
+            }
+        })
+    }
+
+    fn write(&mut self, dest: u32, desc: u32, value: Vec4) {
+        let target = match dest {
+            0x00..=0x0F => &mut self.out[dest as usize],
+            0x10..=0x1F => &mut self.temp[(dest - 0x10) as usize],
+            _ => return,
+        };
+        for (c, slot) in target.iter_mut().enumerate() {
+            if desc >> (3 - c) & 1 != 0 {
+                *slot = value[c];
+            }
+        }
+    }
+
+    fn condition(&self, instr: u32) -> bool {
+        let refy = instr >> 24 & 1 != 0;
+        let refx = instr >> 25 & 1 != 0;
+        let (x, y) = (self.cond[0] == refx, self.cond[1] == refy);
+        match (instr >> 22) & 3 {
+            0 => x || y,
+            1 => x && y,
+            2 => x,
+            _ => y,
+        }
+    }
+
+    fn run(&mut self, entry: u32) {
+        let mut stack: Vec<Frame> = Vec::new();
+        let mut pc = entry;
+        for _ in 0..MAX_STEPS {
+            if let Some(top) = stack.last_mut() {
+                if pc == top.final_addr {
+                    self.lp = self.lp.wrapping_add(top.increment);
+                    if top.repeat == 0 {
+                        pc = top.return_addr;
+                        stack.pop();
+                    } else {
+                        top.repeat -= 1;
+                        pc = top.loop_addr;
+                    }
+                    continue;
+                }
+            }
+            let Some(&instr) = self.unit.program.get(pc as usize) else { return };
+            let opcode = instr >> 26;
+            let mut next = pc + 1;
+            let num = instr & 0xFF;
+            let dst = (instr >> 10) & 0xFFF;
+            let call = |stack: &mut Vec<Frame>, offset: u32, count: u32, ret: u32| {
+                if stack.len() < 16 {
+                    stack.push(Frame { final_addr: offset + count, return_addr: ret, repeat: 0, increment: 0, loop_addr: offset, is_loop: false });
+                }
+            };
+            match opcode {
+                0x00..=0x13 => self.arith(instr, opcode, false),
+                0x18..=0x1B => self.arith(instr, opcode, true),
+                0x20 => {
+                    // BREAK: leave the innermost loop.
+                    while let Some(f) = stack.pop() {
+                        if f.is_loop {
+                            next = f.return_addr;
+                            break;
+                        }
+                    }
+                }
+                0x21 => {}
+                0x22 => return,
+                0x23 => {
+                    if self.condition(instr) {
+                        while let Some(f) = stack.pop() {
+                            if f.is_loop {
+                                next = f.return_addr;
+                                break;
+                            }
+                        }
+                    }
+                }
+                0x24 => {
+                    call(&mut stack, dst, num, pc + 1);
+                    next = dst;
+                }
+                0x25 => {
+                    if self.condition(instr) {
+                        call(&mut stack, dst, num, pc + 1);
+                        next = dst;
+                    }
+                }
+                0x26 => {
+                    if self.unit.bools >> ((instr >> 22) & 0xF) & 1 != 0 {
+                        call(&mut stack, dst, num, pc + 1);
+                        next = dst;
+                    }
+                }
+                0x27 | 0x28 => {
+                    let taken = if opcode == 0x27 { self.unit.bools >> ((instr >> 22) & 0xF) & 1 != 0 } else { self.condition(instr) };
+                    if taken {
+                        call(&mut stack, pc + 1, dst.wrapping_sub(pc + 1), dst + num);
+                    } else {
+                        call(&mut stack, dst, num, dst + num);
+                        next = dst;
+                    }
+                }
+                0x29 => {
+                    let i = self.unit.ints[((instr >> 22) & 3) as usize];
+                    self.lp = i32::from(i[1]);
+                    if stack.len() < 16 {
+                        stack.push(Frame {
+                            final_addr: dst + 1,
+                            return_addr: dst + 1,
+                            repeat: u32::from(i[0]),
+                            increment: i32::from(i[2] as i8),
+                            loop_addr: pc + 1,
+                            is_loop: true,
+                        });
+                    }
+                }
+                0x2A | 0x2B => {} // EMIT / SETEMIT: geometry shaders only.
+                0x2C => {
+                    if self.condition(instr) {
+                        next = dst;
+                    }
+                }
+                0x2D => {
+                    let b = self.unit.bools >> ((instr >> 22) & 0xF) & 1 != 0;
+                    if b == (num & 1 == 0) {
+                        next = dst;
+                    }
+                }
+                0x2E | 0x2F => {
+                    let desc = self.unit.swizzles[(instr & 0x7F) as usize];
+                    let a = self.operand(desc, 0, (instr >> 12) & 0x7F, (instr >> 19) & 3);
+                    let b = self.operand(desc, 1, (instr >> 7) & 0x1F, 0);
+                    self.cond = [compare((instr >> 24) & 7, a[0], b[0]), compare((instr >> 21) & 7, a[1], b[1])];
+                }
+                0x30..=0x3F => self.mad(instr, opcode < 0x38),
+                _ => {}
+            }
+            pc = next;
+        }
+    }
+
+    fn arith(&mut self, instr: u32, opcode: u32, inverted: bool) {
+        let desc = self.unit.swizzles[(instr & 0x7F) as usize];
+        let index = (instr >> 19) & 3;
+        let (a, b) = if inverted {
+            (self.operand(desc, 0, (instr >> 14) & 0x1F, 0), self.operand(desc, 1, (instr >> 7) & 0x7F, index))
+        } else {
+            (self.operand(desc, 0, (instr >> 12) & 0x7F, index), self.operand(desc, 1, (instr >> 7) & 0x1F, 0))
+        };
+        let dest = (instr >> 21) & 0x1F;
+        let dot = |n: usize, a: Vec4, b: Vec4| (0..n).fold(0.0f32, |s, i| s + mul(a[i], b[i]));
+        let r: Vec4 = match opcode {
+            0x00 => std::array::from_fn(|i| a[i] + b[i]),
+            0x01 => [dot(3, a, b); 4],
+            0x02 => [dot(4, a, b); 4],
+            0x03 | 0x18 => [dot(3, a, b) + b[3]; 4],
+            0x04 | 0x19 => [1.0, mul(a[1], b[1]), a[2], b[3]],
+            0x05 => [a[0].exp2(); 4],
+            0x06 => [a[0].log2(); 4],
+            0x07 => {
+                // LITP: clamp to the lighting ranges.
+                let y = a[1].clamp(-127.996_09, 127.996_09);
+                [a[0].max(0.0), y, 0.0, a[3].max(0.0)]
+            }
+            0x08 => std::array::from_fn(|i| mul(a[i], b[i])),
+            0x09 | 0x1A => std::array::from_fn(|i| if a[i] >= b[i] { 1.0 } else { 0.0 }),
+            0x0A | 0x1B => std::array::from_fn(|i| if a[i] < b[i] { 1.0 } else { 0.0 }),
+            0x0B => std::array::from_fn(|i| a[i].floor()),
+            0x0C => std::array::from_fn(|i| if a[i] > b[i] { a[i] } else { b[i] }),
+            0x0D => std::array::from_fn(|i| if a[i] < b[i] { a[i] } else { b[i] }),
+            0x0E => [1.0 / a[0]; 4],
+            0x0F => [1.0 / a[0].sqrt(); 4],
+            0x12 => {
+                if desc >> 3 & 1 != 0 {
+                    self.addr[0] = a[0] as i32;
+                }
+                if desc >> 2 & 1 != 0 {
+                    self.addr[1] = a[1] as i32;
+                }
+                return;
+            }
+            0x13 => a,
+            _ => return,
+        };
+        self.write(dest, desc, r);
+    }
+
+    fn mad(&mut self, instr: u32, inverted: bool) {
+        let desc = self.unit.swizzles[(instr & 0x1F) as usize];
+        let index = (instr >> 22) & 3;
+        let a = self.operand(desc, 0, (instr >> 17) & 0x1F, 0);
+        let (b, c) = if inverted {
+            (self.operand(desc, 1, (instr >> 12) & 0x1F, 0), self.operand(desc, 2, (instr >> 5) & 0x7F, index))
+        } else {
+            (self.operand(desc, 1, (instr >> 10) & 0x7F, index), self.operand(desc, 2, (instr >> 5) & 0x1F, 0))
+        };
+        let r = std::array::from_fn(|i| mul(a[i], b[i]) + c[i]);
+        self.write((instr >> 24) & 0x1F, desc, r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Format-1 instruction word.
+    fn op1(opcode: u32, dest: u32, src1: u32, src2: u32, desc: u32) -> u32 {
+        (opcode << 26) | (dest << 21) | (src1 << 12) | (src2 << 7) | desc
+    }
+    /// Descriptor: write mask xyzw, identity swizzles.
+    const IDENT: u32 = 0xF | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
+
+    #[test]
+    fn mov_dp4_and_mad() {
+        let mut u = ShaderUnit::default();
+        u.swizzles[0] = IDENT;
+        u.floats[0] = [1.0, 2.0, 3.0, 4.0];
+        u.floats[1] = [0.5; 4];
+        // o0 = v0; o1.xyzw = dp4(c0, v1); r0 = v1 * c1 + v0 (MAD); o2 = r0; end
+        u.program[0] = op1(0x13, 0x00, 0x00, 0, 0);
+        u.program[1] = op1(0x02, 0x01, 0x20, 0x01, 0);
+        u.program[2] = (0x38 << 26) | (0x10 << 24) | (0x01 << 17) | (0x21 << 10) | (0x00 << 5);
+        u.program[3] = op1(0x13, 0x02, 0x10, 0, 0);
+        u.program[4] = 0x22 << 26;
+        let mut input = [[0.0; 4]; 16];
+        input[0] = [9.0, 8.0, 7.0, 6.0];
+        input[1] = [1.0, 1.0, 1.0, 1.0];
+        let out = u.run(&input);
+        assert_eq!(out[0], [9.0, 8.0, 7.0, 6.0]);
+        assert_eq!(out[1], [10.0; 4]);
+        assert_eq!(out[2], [9.5, 8.5, 7.5, 6.5]);
+    }
+
+    #[test]
+    fn loop_counts_and_steps_al() {
+        let mut u = ShaderUnit::default();
+        u.swizzles[0] = IDENT;
+        u.floats[0] = [1.0; 4];
+        u.ints[0] = [2, 0, 1, 0]; // 3 iterations
+        // r0 = 0 (mov from v0 = 0); loop i0 { r0 = r0 + c0 }; o0 = r0
+        u.program[0] = op1(0x13, 0x10, 0x00, 0, 0);
+        u.program[1] = (0x29 << 26) | (2 << 10);
+        u.program[2] = op1(0x00, 0x10, 0x20, 0x10, 0);
+        u.program[3] = op1(0x13, 0x00, 0x10, 0, 0);
+        u.program[4] = 0x22 << 26;
+        let out = u.run(&[[0.0; 4]; 16]);
+        assert_eq!(out[0], [3.0; 4]);
+    }
+
+    #[test]
+    fn float24_uniform_upload() {
+        let mut u = ShaderUnit::default();
+        u.write_reg(id::VSH_FLOATUNIFORM_INDEX, 5);
+        // (1, 1, 1, 1) in float24 is 0x3F0000 per component.
+        let one = 0x3F_0000u32;
+        u.write_reg(id::VSH_FLOATUNIFORM_DATA0, (one << 8) | (one >> 16));
+        u.write_reg(id::VSH_FLOATUNIFORM_DATA0, ((one & 0xFFFF) << 16) | (one >> 8));
+        u.write_reg(id::VSH_FLOATUNIFORM_DATA0, ((one & 0xFF) << 24) | one);
+        assert_eq!(u.floats[5], [1.0; 4]);
+    }
+}

@@ -1,0 +1,262 @@
+//! A software PICA200 (the 3DS GPU) renderer.
+//!
+//! The GSP hands [`Pica::run_command_list`] the words of a command list. Each command
+//! writes internal registers (`regs`), and some writes trigger work: uploading shader
+//! code and uniforms, fixed and immediate-mode vertex attributes, and draws. A draw loads
+//! vertices (`vertex`), runs the vertex shader (`shader`), assembles, clips and rasterizes
+//! triangles (`raster`), and shades each fragment with textures (`texture`), the texture
+//! combiners (`tev`) and the per-fragment operations (`fragment`) into the colour and depth
+//! buffers in guest memory, which the DisplayTransfer then copies to the screen.
+//!
+//! The crate has no dependencies: guest memory is reached through [`GpuMem`] with the
+//! physical addresses the GPU registers hold.
+//!
+//! Sources for register layouts and formats: GBATEK's 3DS GPU chapters
+//! (<http://problemkaputt.de/gbatek-3ds-gpu-internal-register-list-summary.htm>) and
+//! 3dbrew (<https://www.3dbrew.org/wiki/GPU/Internal_Registers>); where they are silent,
+//! behaviour follows the Citra/Azahar software renderer's documented conventions
+//! (<https://github.com/azahar-emu/azahar/tree/master/src/video_core>), re-implemented
+//! here, not copied. Not implemented yet: geometry shaders, fragment lighting, fog/gas,
+//! procedural textures, shadow and cube textures, mipmaps.
+
+pub mod float24;
+pub mod fragment;
+pub mod raster;
+pub mod regs;
+pub mod shader;
+pub mod tev;
+pub mod texture;
+pub mod vertex;
+
+use std::collections::BTreeMap;
+
+use fragment::Targets;
+use raster::{OutputVertex, PrimitiveAssembler};
+use regs::id;
+use shader::ShaderUnit;
+use texture::TextureCache;
+
+/// Guest memory as the GPU sees it, by physical address.
+pub trait GpuMem {
+    /// Fill `out` from `paddr`; `false` if any byte is not backed by memory.
+    fn read(&mut self, paddr: u32, out: &mut [u8]) -> bool;
+    /// Write `data` at `paddr`; `false` if any byte is not backed by memory.
+    fn write(&mut self, paddr: u32, data: &[u8]) -> bool;
+}
+
+/// Counters for the boot report.
+#[derive(Debug, Default, Clone)]
+pub struct PicaStats {
+    pub command_lists: u64,
+    pub draws: u64,
+    pub triangles: u64,
+    pub fragments: u64,
+    pub immediate_vertices: u64,
+    /// Features a draw used that this renderer does not implement, with use counts.
+    pub unsupported: BTreeMap<&'static str, u64>,
+}
+
+/// The PICA200 state that persists between command lists.
+pub struct Pica {
+    pub regs: [u32; regs::COUNT],
+    pub vs: ShaderUnit,
+    /// Default (fixed) attribute values set through `FIXEDATTRIB_INDEX`/`DATA`.
+    pub default_attrs: [[f32; 4]; 16],
+    fixed_buf: [u32; 3],
+    fixed_count: usize,
+    immediate_input: [[f32; 4]; 16],
+    immediate_index: usize,
+    assembler: PrimitiveAssembler,
+    pub stats: PicaStats,
+}
+
+impl Default for Pica {
+    fn default() -> Self {
+        Self {
+            regs: [0; regs::COUNT],
+            vs: ShaderUnit::default(),
+            default_attrs: [[0.0, 0.0, 0.0, 1.0]; 16],
+            fixed_buf: [0; 3],
+            fixed_count: 0,
+            immediate_input: [[0.0, 0.0, 0.0, 1.0]; 16],
+            immediate_index: 0,
+            assembler: PrimitiveAssembler::default(),
+            stats: PicaStats::default(),
+        }
+    }
+}
+
+/// Work state that lives for one command list: cached render targets and decoded textures.
+pub(crate) struct Frame<'m> {
+    pub(crate) mem: &'m mut dyn GpuMem,
+    pub(crate) targets: Targets,
+    pub(crate) textures: TextureCache,
+}
+
+impl Pica {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Note a feature a draw needs but this renderer lacks.
+    pub(crate) fn unsupported(&mut self, what: &'static str) {
+        *self.stats.unsupported.entry(what).or_default() += 1;
+    }
+
+    /// Run a command list (its words, as read from guest memory). Rendering lands in
+    /// guest memory by the time this returns.
+    pub fn run_command_list(&mut self, words: &[u32], mem: &mut dyn GpuMem) {
+        self.stats.command_lists += 1;
+        let mut frame = Frame { mem, targets: Targets::default(), textures: TextureCache::default() };
+        let mut i = 0;
+        while i + 1 < words.len() {
+            let mut param = words[i];
+            let header = words[i + 1];
+            let mut reg = header & 0xFFFF;
+            let mask = (header >> 16) & 0xF;
+            let extra = ((header >> 20) & 0xFF) as usize;
+            let consecutive = header >> 31 != 0;
+            let mut finalize = false;
+            for k in 0..=extra {
+                if k > 0 {
+                    let Some(&w) = words.get(i + 1 + k) else { break };
+                    param = w;
+                    if consecutive {
+                        reg += 1;
+                    }
+                }
+                finalize |= self.write_reg(reg, param, mask, &mut frame);
+            }
+            // Parameter words after the header are padded to keep commands 8-byte aligned.
+            i += 2 + extra + (extra & 1);
+            if finalize {
+                break;
+            }
+        }
+        frame.targets.flush(frame.mem);
+    }
+
+    /// Write one register with a byte-enable mask and run what the write triggers.
+    /// Returns true for the end-of-list register.
+    fn write_reg(&mut self, reg: u32, value: u32, mask: u32, frame: &mut Frame) -> bool {
+        let Some(slot) = self.regs.get_mut(reg as usize) else { return false };
+        let bytes: u32 = (0..4).filter(|b| mask >> b & 1 != 0).map(|b| 0xFFu32 << (8 * b)).sum();
+        *slot = (*slot & !bytes) | (value & bytes);
+        let value = *slot;
+        match reg {
+            id::FINALIZE => return true,
+            id::RENDERBUFFER_INVALIDATE | id::RENDERBUFFER_FLUSH => {
+                frame.targets.flush(frame.mem);
+                frame.textures.clear();
+            }
+            id::DRAWARRAYS => self.draw(false, frame),
+            id::DRAWELEMENTS => self.draw(true, frame),
+            id::FIXEDATTRIB_INDEX => {
+                self.fixed_count = 0;
+                self.immediate_index = 0;
+            }
+            id::FIXEDATTRIB_DATA0..=id::FIXEDATTRIB_DATA2 => {
+                self.fixed_buf[self.fixed_count] = value;
+                self.fixed_count += 1;
+                if self.fixed_count == 3 {
+                    self.fixed_count = 0;
+                    self.fixed_attribute(frame);
+                }
+            }
+            id::PRIMITIVE_CONFIG | id::RESTART_PRIMITIVE => self.assembler.restart(),
+            id::VSH_BOOLUNIFORM..=id::VSH_OPDESCS_DATA7 => self.vs.write_reg(reg, value),
+            _ => {}
+        }
+        false
+    }
+
+    /// The three `FIXEDATTRIB_DATA` words are in: set a default attribute, or feed one
+    /// attribute of an immediate-mode vertex.
+    fn fixed_attribute(&mut self, frame: &mut Frame) {
+        let v = float24::unpack_vec4(&self.fixed_buf);
+        let index = (self.regs[id::FIXEDATTRIB_INDEX as usize] & 0xF) as usize;
+        if index < 15 {
+            self.default_attrs[index] = v;
+            let next = (self.regs[id::FIXEDATTRIB_INDEX as usize] & !0xF) | (index as u32 + 1);
+            self.regs[id::FIXEDATTRIB_INDEX as usize] = next;
+            return;
+        }
+        // Immediate mode: attributes arrive in order; the last one completes a vertex.
+        self.immediate_input[self.immediate_index] = v;
+        let last = (self.regs[id::VSH_NUM_ATTR as usize] & 0xF) as usize;
+        if self.immediate_index < last {
+            self.immediate_index += 1;
+            return;
+        }
+        self.immediate_index = 0;
+        self.stats.immediate_vertices += 1;
+        let mut inputs = [[0.0, 0.0, 0.0, 1.0]; 16];
+        for (attr, value) in self.immediate_input.iter().enumerate().take(last + 1) {
+            inputs[regs::input_register(&self.regs, attr)] = *value;
+        }
+        let out = self.run_vertex_shader(&inputs);
+        let mode = regs::primitive_mode(&self.regs);
+        if let Some(tri) = self.assembler.push(out, mode) {
+            self.draw_triangle(&tri, frame);
+        }
+    }
+
+    /// Run the vertex shader on one vertex's input registers and map its outputs.
+    fn run_vertex_shader(&mut self, inputs: &[[f32; 4]; 16]) -> OutputVertex {
+        let outputs = self.vs.run(inputs);
+        raster::map_outputs(&self.regs, &outputs)
+    }
+
+    /// `DRAWARRAYS` / `DRAWELEMENTS`.
+    fn draw(&mut self, indexed: bool, frame: &mut Frame) {
+        self.stats.draws += 1;
+        if regs::geometry_shader_enabled(&self.regs) {
+            self.unsupported("geometry shader");
+            return;
+        }
+        let mode = regs::primitive_mode(&self.regs);
+        if mode == regs::PrimitiveMode::Geometry {
+            self.unsupported("geometry primitive mode");
+            return;
+        }
+        let loader = vertex::Loader::new(&self.regs, &self.default_attrs);
+        let count = self.regs[id::NUMVERTICES as usize];
+        let first = self.regs[id::VERTEX_OFFSET as usize];
+        let index_cfg = self.regs[id::INDEXBUFFER_CONFIG as usize];
+        let index_addr = loader.base.wrapping_add(index_cfg & 0x0FFF_FFFF);
+        let wide = index_cfg >> 31 != 0;
+        let mut assembler = PrimitiveAssembler::default();
+        let mut cache: std::collections::HashMap<u32, OutputVertex> = std::collections::HashMap::new();
+        for n in 0..count.min(0x10_0000) {
+            let index = if indexed {
+                let mut b = [0u8; 2];
+                let size = if wide { 2 } else { 1 };
+                if !frame.mem.read(index_addr + n * size, &mut b[..size as usize]) {
+                    self.unsupported("unmapped index buffer");
+                    return;
+                }
+                u32::from(u16::from_le_bytes(b))
+            } else {
+                first.wrapping_add(n)
+            };
+            let out = match cache.get(&index) {
+                Some(v) => *v,
+                None => {
+                    let inputs = loader.load(index, &self.regs, frame.mem);
+                    let v = self.run_vertex_shader(&inputs);
+                    cache.insert(index, v);
+                    v
+                }
+            };
+            if let Some(tri) = assembler.push(out, mode) {
+                self.draw_triangle(&tri, frame);
+            }
+        }
+    }
+
+    fn draw_triangle(&mut self, tri: &[OutputVertex; 3], frame: &mut Frame) {
+        self.stats.triangles += 1;
+        let fragments = raster::draw_triangle(self, tri, frame);
+        self.stats.fragments += fragments;
+    }
+}

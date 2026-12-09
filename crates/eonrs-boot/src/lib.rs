@@ -168,6 +168,8 @@ pub struct BootReport {
     /// PNGs written by `--dump-frames`, and their directory.
     pub frames_dir: Option<String>,
     pub frames_dumped: Vec<String>,
+    /// Software renderer summary (feature `pica-sw`), empty without it.
+    pub gpu: String,
     /// `--watch-mem` hits (writes that changed a watched range).
     pub watch_hits: Vec<String>,
     pub threads_created: Vec<String>,
@@ -581,9 +583,10 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         ExecMode::Lifted => "lifted".to_string(),
         ExecMode::Interp => format!("interp ({} interpreted calls)", st.interpreted_calls.load(Ordering::Relaxed)),
         ExecMode::Compare => format!(
-            "compare ({} calls compared; not compared: {} with a thread switch, {} past the {}-entry journal limit, {} without interpretable code)",
+            "compare ({} calls compared; not compared: {} with a thread switch, {} with an unmap, {} past the {}-entry journal limit, {} without interpretable code)",
             st.compared_calls.load(Ordering::Relaxed),
             st.skipped_thread_switch.load(Ordering::Relaxed),
+            st.skipped_unmap.load(Ordering::Relaxed),
             st.skipped_journal_limit.load(Ordering::Relaxed),
             exec::JOURNAL_LIMIT,
             st.lifted_only_calls.load(Ordering::Relaxed)
@@ -617,6 +620,7 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         dsp,
         gx_commands: os.gx_commands,
         hid_updates: os.hid.updates,
+        gpu: gpu_summary(&os),
         framebuffer_swaps: os.display.swaps,
         framebuffers: os
             .display
@@ -695,6 +699,9 @@ pub fn markdown(r: &BootReport) -> String {
         r.dsp
     ));
     s.push_str(&format!("- Display: {} framebuffer changes; {}; HID updates: {}\n", r.framebuffer_swaps, r.framebuffers.join(", "), r.hid_updates));
+    if !r.gpu.is_empty() {
+        s.push_str(&format!("- GPU (software): {}\n", r.gpu));
+    }
     if let Some(dir) = &r.frames_dir {
         s.push_str(&format!("- Frames dumped to `{dir}`: {}{}\n", r.frames_dumped.len(), r.frames_dumped.last().map(|f| format!(" (last {f})")).unwrap_or_default()));
     }
@@ -788,4 +795,24 @@ mod tests {
             vec![(0x1FF5_0000, 0x8000), (0x1FF7_0000, 0x8000), (0x1F00_0000, 0x60_0000)]
         );
     }
+}
+
+#[cfg(feature = "pica-sw")]
+fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
+    let st = &os.pica.stats;
+    let missing: Vec<String> = st.unsupported.iter().map(|(k, v)| format!("{k} x{v}")).collect();
+    format!(
+        "{} command lists, {} draws, {} triangles, {} fragments, {} immediate vertices; not implemented: {}",
+        st.command_lists,
+        st.draws,
+        st.triangles,
+        st.fragments,
+        st.immediate_vertices,
+        if missing.is_empty() { "none".into() } else { missing.join(", ") }
+    )
+}
+
+#[cfg(not(feature = "pica-sw"))]
+fn gpu_summary(_os: &eonrs_runtime::hle::Os) -> String {
+    String::new()
 }

@@ -311,11 +311,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "eonrs-pica"
+version = "0.1.0"
+
+[[package]]
 name = "eonrs-runtime"
 version = "0.1.0"
 dependencies = [
  "eonrs-cpu",
  "eonrs-loader",
+ "eonrs-pica",
 ]
 
 [[package]]

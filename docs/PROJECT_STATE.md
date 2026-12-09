@@ -4,41 +4,49 @@ Current milestone, boot frontier and open problems. Keep it current and short; t
 history of each change belongs in [translator.md](translator.md) and in commit messages.
 For who owns what, see [CODEMAP.md](CODEMAP.md).
 
-_Last updated: 2026-12-08._
+_Last updated: 2026-12-09._
 
 ## Milestone
 
-Step 10b: the boot passes Language Select and reaches the title scene. The real blocker
-was a kernel bug: thread handles were never signalled on exit. Extdata, CRO unload and
-two lifter-range fixes followed. See "Language Select to the title screen (Step 10b)"
-in [translator.md](translator.md). Step 10 (HID input, framebuffer dumps, frd/boss
-stubs) is described in the section before it.
+Step 11: a software PICA200 renderer (`crates/eonrs-pica`, feature `pica-sw`). With it
+the boot renders Language Select, the title logo and the opening dialogue. See "Software
+PICA200 renderer (Step 11)" in [translator.md](translator.md). Step 11 also pins the
+`diff_vfp_50` cases, fixes misaligned ARM lift records and makes `--compare` skip calls
+that span a CRO unmap.
 
 Debug flags in `eonrs-boot`: `--dump-frames N [--dump-every K] [--frames-dir DIR]`,
-`--input-script FILE` (testing only), `--dump-mem 0xADDR:LEN`.
+`--input-script FILE` (testing only), `--dump-mem 0xADDR:LEN`, `--compare`.
+Build with `--features pica-sw` to render.
 
 ## Boot frontier
 
-Measured on 2026-12-08 with `eonrs-boot --interp --max-blocks 20000000` (release),
-with A pressed once a second from VBlank 180 (no input, or a single press, stays in
-Language Select):
+Measured on 2026-12-09, release build with `pica-sw`, A pressed once a second from
+VBlank 180:
 
-- **Stop:** block budget at 6.7 s emulated (402 VBlanks), in the title scene.
-- **CROs:** `DllLangSelect` loaded, then unloaded after the second A press; then `DllSequence`, `DllBackGround`,
-  `DllFieldDemo` and `DllTitle`. 114 threads created.
-- **Unimplemented calls:** none reached.
-- **Frames:** still black. PICA200 command lists are acknowledged, not rendered.
-- The lifted (non-interp) build has not been re-measured since the lifter changes.
+- **`--interp`, 100M blocks:** block budget at 53.9 s emulated (3234 VBlanks), next block
+  `0x0037D098`. 20834 command lists, 41093 draws, 268k triangles.
+- **Frames:** Language Select draws correctly on both screens. VBlank 486 shows the
+  "ALPHA SAPPHIRE" subtitle on a black top screen; the rest of the title screen is
+  missing. The A presses then skip into the opening (`DllTitle` unloaded,
+  `DllSequence` and `DllSangoIntro` loaded). From VBlank 1260 the top screen shows the
+  intro's dialogue box with its text ("Hi", ...) on black; the bottom screen is black.
+- **Not rendered:** 801 draws in geometry primitive mode and 112 that need the geometry
+  shader. They are skipped and are the likely cause of the missing title art and the
+  empty intro scene.
+- **Lifted, 20M blocks:** block budget at 5.37 s (322 VBlanks), during the fade after
+  Language Select; no unregistered entry. Frames match the interpreter up to there.
+- **`--compare`, 20M blocks:** same stop as the lifted run (5.37 s), no divergence: 1,757,736 calls compared; skipped 6321 that spanned a thread switch, 4 that spanned a CRO unmap and 8 past the journal limit.
 
 ## Open problems
 
 | Area | State | Next step |
 |---|---|---|
-| Title scene | Runs to the block budget, no failing call. Far fewer VBlanks per block than Language Select. | Raise the budget or profile hot functions; find what the title scene waits on before input matters. |
-| Rendering | Command lists acknowledged, not rendered; frames dump black. | A PICA200 renderer, or at least enough of one to see the layout. Needed to read any screen. |
+| Geometry shader | Draws with geometry primitive mode or the GS enabled are skipped (counted in the report). | Run the second shader unit as a GS (shared code memory mode, EMIT/SETEMIT); look at the title screen again. |
+| Other GPU features | Fragment lighting, fog/gas, procedural textures, cube/shadow textures, mipmaps and 32x32 block targets are not implemented; none counted yet. | Implement when the report counts one. |
+| Renderer speed | ~250M fragments in 54 s emulated; single-threaded. | Profile once the title screen is complete; Vulkan path later. |
 | `UnloadCRO` | Unlists and unmaps only; imports others took from the module are not unlinked, and the buffer is not un-rebased. | Implement when a reload of the same CRO or a stale import shows up. |
-| `diff_vfp_50` | Fails with and without this step's changes: a reference-interpreter case (`DllBattle:0x0008C024`, trial 19) leaves its code range. The candidate set comes from `../oras-decomp`, which changed on 2026-12-08. | Find which new match added the case and whether the harness or the case is wrong. |
-| Lift gaps | Untranslated sites and failed records are listed in the boot report. | Fix when a run reaches one. |
+| `--compare` and unmaps | A lifted call that spans a CRO unmap is skipped (the reference would fault in the unmapped module); counted as "with an unmap". `UnloadCRO` clears the module base so a CRO loaded at the same address resolves correctly. | Fine as long as the count stays small. |
+| Lift gaps | Untranslated sites and failed records are listed in the boot report. Odd-size ARM records from the atlas are now rounded to whole instructions. | Fix when a run reaches one. |
 | `--interp` block budget | Counts taken local branches, not lifted basic blocks, so budgets differ between modes. | Only matters when comparing stop points between modes. |
 | HID rate | One update per VBlank (real HID ~234 Hz); no accelerometer/gyro data. | Only if a title needs it. |
 
