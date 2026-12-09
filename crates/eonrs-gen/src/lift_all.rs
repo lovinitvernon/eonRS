@@ -186,7 +186,7 @@ pub fn plan(inputs: &Inputs) -> Plan {
         extend_fallthrough(&image, j);
         extend_to_switch_targets(&image, j, jump_tables.get(&j.module).map_or(&[][..], |v| &v[..]));
     }
-    let mut derived = derive_entries(&image, &jobs);
+    let mut derived = derive_entries(&image, &jobs, &jump_tables);
     for j in derived.iter_mut().filter(|j| !j.thumb) {
         align_arm_size(&image, j);
     }
@@ -329,19 +329,33 @@ fn extend_to_switch_targets(image: &GameImage, j: &mut Job, tables: &[JumpTable]
         .max();
     let Some(furthest) = furthest else { return };
     let word = |a: u32| fn_bytes(image, &j.module, a, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let mut extend_to = |last: u32| {
+        let new_size = last + 4 - j.addr;
+        j.extended += new_size - j.size;
+        j.size = new_size;
+    };
     let mut reach = furthest;
+    // First terminator at or after the furthest case: the fallback end when forward
+    // branches (or literal words that decode as branches) keep pushing `reach` past the
+    // cap. Branches beyond it leave the slice as tail calls.
+    let mut after_cases = None;
     let mut a = end & !3;
     while a < end + 0x4000 {
-        let Some(w) = word(a) else { return };
+        let Some(w) = word(a) else { break };
         let insn = eonrs_lift::decode_arm(a, w);
         reach = reach.max(forward_target(a, insn));
-        if is_arm_terminator(insn) && a >= reach {
-            let new_size = a + 4 - j.addr;
-            j.extended += new_size - j.size;
-            j.size = new_size;
-            return;
+        if is_arm_terminator(insn) {
+            if a >= reach {
+                return extend_to(a);
+            }
+            if a >= furthest && after_cases.is_none() {
+                after_cases = Some(a);
+            }
         }
         a += 4;
+    }
+    if let Some(last) = after_cases {
+        extend_to(last);
     }
 }
 
@@ -424,7 +438,7 @@ fn extend_fallthrough_thumb(image: &GameImage, j: &mut Job) {
 /// Direct `BL`/`BLX`/`B` targets that land strictly inside an atlas record of the
 /// become extra entry points (the atlas sometimes merges a function into
 /// its predecessor). Each is lifted from the target to the end of the containing record.
-fn derive_entries(image: &GameImage, jobs: &[Job]) -> Vec<Job> {
+fn derive_entries(image: &GameImage, jobs: &[Job], jump_tables: &BTreeMap<String, Vec<JumpTable>>) -> Vec<Job> {
     use eonrs_lift::{decode_arm, decode_thumb, ArmInsn};
     let mut by_module: BTreeMap<&str, Vec<&Job>> = BTreeMap::new();
     for j in jobs {
@@ -478,6 +492,12 @@ fn derive_entries(image: &GameImage, jobs: &[Job]) -> Vec<Job> {
                     _ => {}
                 }
             }
+        }
+        // Switch cases outside the dispatching slice are tail calls, so each needs an
+        // entry (e.g. a second switch the slice took in when it was extended).
+        let end = j.addr + j.size;
+        for t in jump_tables.get(&j.module).into_iter().flatten().filter(|t| t.dispatch_address >= j.addr && t.dispatch_address < end) {
+            targets.extend(t.targets.iter().filter(|&&x| (x & !1) < j.addr || (x & !1) >= end).map(|&x| (x & !1, x & 1 != 0)));
         }
         add_targets(&mut found, &by_module, &starts, &j.module, targets);
     }

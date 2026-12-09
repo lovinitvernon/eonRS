@@ -137,3 +137,28 @@ fn import_veneers_dispatch_and_patched_literals_are_read_at_run_time() {
     assert!(!live.rust_source.contains("0x0050DFA8"), "{}", live.rust_source);
     assert!(live.rust_source.contains("mem.read_u32("), "{}", live.rust_source);
 }
+
+#[test]
+fn switch_cases_outside_the_function_are_tail_calls() {
+    // cmp r0, #1 ; ldrls pc, [pc, r0, lsl #2] ; bx lr. The atlas record ends here, but
+    // the table sends case 1 past the end (DllStrInput 0xEF8: case bodies split off).
+    let words = [0xE350_0001u32, 0x979F_F100, 0xE12F_FF1E];
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let jt = eonrs_atlas::schema::JumpTable {
+        module: "DllTest".into(),
+        function_address: 0x1000,
+        dispatch_address: 0x1004,
+        table_address: 0x100C,
+        entry_count: 2,
+        encoding: eonrs_atlas::schema::JumpTableEncoding::ArmAbs32,
+        targets: vec![0x1008, 0x15A4],
+        verified: true,
+        source: "test".into(),
+    };
+    let tables = [jt];
+    let input = LiftInput { module: "DllTest", symbol: "t", entry_addr: 0x1000, bytes: &bytes, jump_tables: &tables };
+    let f = lift_with_options(&input, &LiftOptions { base_slot: Some(2), boot: true, ..Default::default() }).unwrap();
+    let src = &f.rust_source;
+    assert!(src.contains("0 => { pc = 0x00001008; continue; }"), "{src}");
+    assert!(src.contains("1 => { cpu.thumb = false; rt.call_vaddr(base.wrapping_add(0x000015A4), cpu, mem); return; }"), "{src}");
+}

@@ -820,3 +820,85 @@ overwrote it.
 VBlank 486 with the rest of the title screen missing, then the intro dialogue box on a
 black top screen. 801 draws in geometry primitive mode and 112 geometry-shader draws were
 skipped. The lifted build reaches 5.37 s at 20M blocks with no unregistered entry.
+
+### Fragment lighting, render target coherency, switch case extension (Step 11d)
+
+**Fragment lighting** (`eonrs-pica/src/lighting.rs`, registers 0x140-0x1D9, enabled by
+0x08F bit 0). Register layouts from GBATEK "3DS GPU Internal Registers - Fragment
+Lighting Registers": light colours (blue 0-7, green 10-17, red 20-27), position as
+float1.5.10, spot direction as negated fixed1.1.11, distance attenuation bias/scale as
+float1.7.12, CONFIG0 (fresnel selector 2-3, environment 4-7, bump unit 22-23, clamp
+highlights 27, bump mode 28-29, no-renormalize 30), CONFIG1 (per-light shadow/spot/
+distance-attenuation disables, per-LUT disables 16-22), LUT index (entry 0-7, table 8-12:
+D0 0, D1 1, FR 3, RB 4, RG 5, RR 6, SP 8-15, DA 16-23) and data (value 0-11, difference
+12-23), LUT input abs/select/scale and the light permutation. The environment table
+(which LUTs exist per configuration) is GBATEK's. GBATEK gives no equation; the shading
+model follows Citra/Azahar's software rasterizer conventions, re-derived (module doc
+comment): normal from the interpolated quaternion (semantics 4-7, flipped to the
+shorter arc per triangle), view vector (0x12-0x14), positional vs directional lights,
+LUT lookup with linear interpolation by the difference field, distance attenuation and
+spot LUTs, geometric factor, reflection RR/RG/RB, Fresnel to primary/secondary alpha,
+bump and tangent maps. Shadow attenuation (needs shadow textures) is counted as
+unsupported. Result: the boot report counts no unsupported feature over 82 s; lit models
+(e.g. the truck in the intro forest) render shaded instead of black.
+
+**Target/texture coherency** (`fragment.rs`, `texture.rs`, `raster.rs`). Colour and
+depth targets are cached host-side and written back on flush or target change. A draw
+whose texture overlaps a dirty target now writes the target back first, and every write
+back evicts overlapping decoded textures. Test: `a_texture_read_sees_what_an_earlier_
+draw_rendered_into_it`. No frame of the 82 s boot changed: the title already flushes
+before sampling its offscreen targets and depth buffer.
+
+**Intro "inset".** `--trace-draws` (with `--trace-from-vblank/--trace-until-vblank`)
+prints each draw's colour/depth target, viewport, scissor, texture 0 and lighting/GS/cull
+state. Over VBlanks 2280-2292 the intro renders a 2D layout into an offscreen 256x512
+target (0x18256A00), then a lit 3D scene into the top buffer whose screen quad samples
+that target, then three full-screen passes sampling 0x180FD000 and the bound depth buffer
+(0x18419800) as RGBA8. Later frames (VBlank 3030) show the camera pulled back from an
+in-world handheld whose screen carries the stage, so the inset framing is the scene,
+not a viewport bug. Whether the screen's content (pattern left, black right) is complete
+needs a reference capture. No draw targets the bottom buffer during the intro.
+
+**Lifted fault `f88_00000EF8`** (DllStrInput 0xEF8, a 24-case switch). The atlas record
+is 192 bytes; case bodies run to 0x1624. `extend_to_switch_targets` (`eonrs-gen`) walks
+from the record end for an unconditional terminator past every forward branch, but a
+forward branch beyond the cases kept raising that bound past its 16 KiB cap, so it gave
+up and left the cases unlifted. It now falls back to the first terminator at or after
+the furthest case. Separately, the lifter emitted every case as `pc = target; continue`
+even when the target is not a block of the function (panic "unexpected pc"); cases
+outside the function are now tail calls through `call_vaddr`, like other branches out
+(test `switch_cases_outside_the_function_are_tail_calls`). With only the codegen change
+the run stopped at "unregistered call target DllStrInput:0x1358" (VBlank 6260); with the
+extension the case bodies are lifted (1836 bytes). The extended slice then contained a
+second switch (dispatched from the 0x1600 record) whose case 16 lands at 0x1BB0, inside
+another record: the run stopped at "unregistered call target DllStrInput:0x1BB0"
+(VBlank 6980). `derive_entries` now also registers every switch target outside the
+dispatching slice as a derived entry, as it does for direct branches into a record.
+Lifted boot after both: no lift fault up to VBlank 23030, where it was stopped on the
+naming keyboard (the input script only presses A).
+
+**`diff_arm_200` case set pinned.** The 200 matched ARM functions (plus 5 `code.bin`
+jump-table functions) were chosen at build time from the live `oras-decomp`
+`matched.csv`, which the build script did not declare as an input: a decomp merge
+(commit `8933132`, 2026-12-09) changed the set on the next unrelated rebuild and brought
+in 5 failing cases. The selection is now `crates/eonrs-diff/cases/arm200.csv`, read on
+every build and regenerated only with `EONRS_REGEN_ARM200_CASES=1 cargo test -p
+eonrs-diff --test diff_arm_200` (header records the decomp commit), like `vfp50.csv`.
+The build script declares `<decomp>/config/*/matched.csv`, the case file and
+`.cache/jump_tables.json` as rerun triggers.
+
+The 5 failures (DllBattleMatch 0xBFC0, DllBattleVideoPlayer 0xDE6C/0xE614, DllField
+0xEC08C, DllGts 0xC050: one 60-byte recursive list walk) were harness artifacts, not lift
+bugs: the reference interpreter ran an ARM `BL` into the function's own range inline
+(real recursion over random memory, which need not terminate) while the lifted code
+calls it, and the harness mocks callees. `arm_ref` now treats every ARM `BL` as a call
+(Thumb in-range `BL` stays the long-branch idiom the lifter jumps through). Running those
+cases to completion shifted the shared RNG and exposed two more artifacts: the lifted
+block budget (512) was smaller than the reference's 4096 steps, and a random pointer
+store can overwrite the saved return address, so both engines `pop {pc}` to garbage,
+which the reference reported as an error. `diff_arm_200` now runs the reference with
+`run_arm_ref_to_exit` (an indirect branch out of the code ends the run, and r15 must then
+match the lifted run's), gives the lifted run 4096 blocks, and skips a trial that hits
+either budget (the units differ). Result: 200/200 and 5/5 agree; 135 trials skipped for
+budget (76 before, when only double timeouts were skipped).
+

@@ -379,7 +379,7 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
         .unwrap();
         writeln!(out, "        match pc {{").unwrap();
 
-        let leader_vec: Vec<u32> = leaders.into_iter().collect();
+        let leader_vec: Vec<u32> = leaders.iter().copied().collect();
         for (idx, &blk_start) in leader_vec.iter().enumerate() {
             let blk_end = leader_vec.get(idx + 1).copied().unwrap_or(end);
             writeln!(out, "            0x{blk_start:08X} => {{").unwrap();
@@ -400,7 +400,7 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
                         writeln!(out, "                cpu.r[12] = {} | 1; cpu.thumb = true; pc = target; continue;", if cx.reloc { "base.wrapping_add(target)" } else { "target" }).unwrap();
                         terminated = true;
                     } else if let Some(jt) = jt_by_dispatch.get(&cur) {
-                        emit_jump_table(&mut out, "                ", jt, w);
+                        emit_jump_table(&mut out, "                ", jt, w, &leaders, thumb, &cx);
                     } else {
                         terminated = emit_insn(
                             &mut out,
@@ -488,7 +488,10 @@ fn emit_fall_off(out: &mut String, indent: &str, end: u32, thumb: bool, cx: &Cx)
     writeln!(out, "{indent}return;").unwrap();
 }
 
-fn emit_jump_table(out: &mut String, indent: &str, jt: &JumpTable, word: u32) {
+/// A switch dispatch. A case that lands on a block of this function continues there; a
+/// case outside it (the atlas split the function before its case bodies) is a tail call,
+/// like a branch that leaves the function.
+fn emit_jump_table(out: &mut String, indent: &str, jt: &JumpTable, word: u32, blocks: &BTreeSet<u32>, thumb: bool, cx: &Cx) {
     let cond = (word >> 28) as u8;
     let rm = (word & 0xF) as u8;
     if cond != 0xE {
@@ -501,7 +504,13 @@ fn emit_jump_table(out: &mut String, indent: &str, jt: &JumpTable, word: u32) {
     };
     writeln!(out, "{inner}match cpu.r[{rm}] {{").unwrap();
     for (idx, &tgt) in jt.targets.iter().enumerate() {
-        writeln!(out, "{inner}    {idx} => {{ pc = 0x{:08X}; continue; }}", tgt & !1).unwrap();
+        let t = tgt & !1;
+        if blocks.contains(&t) {
+            writeln!(out, "{inner}    {idx} => {{ pc = 0x{t:08X}; continue; }}").unwrap();
+        } else {
+            let to_thumb = thumb || tgt & 1 != 0;
+            writeln!(out, "{inner}    {idx} => {{ cpu.thumb = {to_thumb}; rt.call_vaddr({}, cpu, mem); return; }}", cx.abs(t)).unwrap();
+        }
     }
     writeln!(
         out,
