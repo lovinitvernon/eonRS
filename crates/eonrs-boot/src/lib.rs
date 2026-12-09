@@ -54,6 +54,9 @@ pub struct DebugOptions {
     pub trace_entries: Vec<u32>,
     /// Guest words to print after the run stops (`--peek`).
     pub peek: Vec<u32>,
+    /// `--dump-mem 0xADDR:LEN`: guest bytes written to a file after the run stops
+    /// (unmapped pages read as zero).
+    pub dump_mem: Vec<(u32, u32, PathBuf)>,
     /// `--dump-frames N [--dump-every K]`: (directory, most PNGs, fewest VBlanks between two).
     pub dump_frames: Option<(PathBuf, u32, u64)>,
     /// `--input-script FILE` (testing only): buttons/touch per VBlank for the HID rings.
@@ -202,7 +205,8 @@ impl Mapper {
         if vaddr >= self.text.0 && vaddr < self.text.1 {
             return ("main".into(), vaddr);
         }
-        for (name, base, size) in &self.modules {
+        // Latest first: a module loaded where an unloaded one was takes precedence.
+        for (name, base, size) in self.modules.iter().rev() {
             if vaddr >= *base && vaddr < base + size {
                 return (name.clone(), vaddr - base);
             }
@@ -464,6 +468,18 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         let v = if mem.pages().is_range_mapped(a, 4) { format!("0x{:08X}", mem.read_u32(a)) } else { "unmapped".into() };
         eprintln!("peek 0x{a:08X} = {v}");
     }
+    for (a, len, path) in &opts.debug.dump_mem {
+        let mut bytes = vec![0u8; *len as usize];
+        for (i, b) in bytes.iter_mut().enumerate() {
+            let at = a.wrapping_add(i as u32);
+            if mem.pages().is_mapped(at & !0xFFF) {
+                *b = mem.read_u8(at);
+            }
+        }
+        if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(path, &bytes)) {
+            eprintln!("--dump-mem {}: {e}", path.display());
+        }
+    }
     let os = rt.os.take().expect("os");
     let stop_thread = os.sched.take_stop().map_or(eonrs_runtime::hle::sched::MAIN_THREAD, |s| s.thread);
     let sched_threads = os.sched.threads();
@@ -594,7 +610,7 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         modules_loaded: os
             .loaded_modules
             .iter()
-            .map(|m| ModuleRec { name: m.name.clone(), address: format!("0x{:08X}", m.address), size: format!("0x{:X}", m.size), lifted_functions: m.functions })
+            .map(|m| ModuleRec { name: if m.unloaded { format!("{} (unloaded)", m.name) } else { m.name.clone() }, address: format!("0x{:08X}", m.address), size: format!("0x{:X}", m.size), lifted_functions: m.functions })
             .collect(),
         system_ticks: os.tick,
         vblanks: os.vblanks,

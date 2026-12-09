@@ -385,8 +385,10 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
             writeln!(out, "            0x{blk_start:08X} => {{").unwrap();
             let mut cur = blk_start;
             let mut terminated = false;
+            let mut decoded_end = blk_start;
             while cur < blk_end {
                 if let Some(&(w, insn)) = decoded.get(&cur) {
+                    decoded_end = cur.saturating_add(widths[&cur]);
                     if let Some(targets) = switches.get(&cur) {
                         let count = targets.len() - 1;
                         writeln!(out, "                cpu.r[14] = {} | 1;", cx.abs(cur + 4)).unwrap();
@@ -422,6 +424,8 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
             if !terminated {
                 if blk_end < end && decoded.contains_key(&blk_end) {
                     writeln!(out, "                pc = 0x{blk_end:08X};").unwrap();
+                } else if opts.boot && decoded_end == end {
+                    emit_fall_off(&mut out, "                ", end, thumb, &cx);
                 } else {
                     writeln!(out, "                return;").unwrap();
                 }
@@ -438,8 +442,11 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
         writeln!(out, "        }}").unwrap();
         writeln!(out, "    }}").unwrap();
     } else {
+        let mut terminated = false;
+        let mut decoded_end = entry;
         for (&addr, &(w, insn)) in &decoded {
-            let terminated = emit_insn(
+            decoded_end = addr.saturating_add(widths[&addr]);
+            terminated = emit_insn(
                 &mut out,
                 "    ",
                 input.module,
@@ -455,6 +462,9 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
                 break;
             }
         }
+        if !terminated && opts.boot && decoded_end == end {
+            emit_fall_off(&mut out, "    ", end, thumb, &cx);
+        }
     }
 
     writeln!(out, "}}").unwrap();
@@ -467,6 +477,15 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
         insn_count: decoded.len(),
         gaps,
     })
+}
+
+/// The last instruction of the slice falls through to `end`: the code continues into
+/// whatever starts there (a compiler tail-merge into the next function, or a record the
+/// atlas split too early), so it is a tail call, not a return.
+fn emit_fall_off(out: &mut String, indent: &str, end: u32, thumb: bool, cx: &Cx) {
+    writeln!(out, "{indent}cpu.thumb = {thumb};").unwrap();
+    writeln!(out, "{indent}rt.call_vaddr({}, cpu, mem);", cx.abs(end)).unwrap();
+    writeln!(out, "{indent}return;").unwrap();
 }
 
 fn emit_jump_table(out: &mut String, indent: &str, jt: &JumpTable, word: u32) {

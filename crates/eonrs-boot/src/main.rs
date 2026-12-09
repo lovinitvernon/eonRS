@@ -32,6 +32,7 @@ fn main() -> ExitCode {
     let mut shared_font = None;
     let mut debug = eonrs_boot::DebugOptions::default();
     let mut exec = eonrs_boot::ExecMode::default();
+    let mut dump_mem: Vec<(u32, u32)> = Vec::new();
     let (mut dump_frames, mut dump_every, mut frames_dir) = (None, 1u64, None);
     let mut i = 0;
     while i < args.len() {
@@ -67,6 +68,16 @@ fn main() -> ExitCode {
                     Some((a, _)) => debug.trace_entries.push(a),
                     None => {
                         eprintln!("--trace-entry 0xADDR");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
+            "--dump-mem" => {
+                match args.get(i + 1).and_then(|a| eonrs_boot::parse_watch(a)) {
+                    Some((a, len)) => dump_mem.push((a, len)),
+                    None => {
+                        eprintln!("--dump-mem 0xADDR:LEN  (up to 1 MiB, written to <out>/mem_ADDR.bin after the stop)");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -127,7 +138,7 @@ fn main() -> ExitCode {
             "--compare" => exec = eonrs_boot::ExecMode::Compare,
             "-h" | "--help" => {
                 eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N] [--font <system font file>]");
-                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-entry 0xADDR]... [--peek 0xADDR]...");
+                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-entry 0xADDR]... [--peek 0xADDR]... [--dump-mem 0xADDR:LEN]...");
                 eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
                 eprintln!("       testing only: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y]` fed to the HID rings");
                 eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");
@@ -140,6 +151,7 @@ fn main() -> ExitCode {
         }
         i += 1;
     }
+    debug.dump_mem = dump_mem.iter().map(|&(a, len)| (a, len, out.join(format!("mem_{a:08X}.bin")))).collect();
     if let Some(n) = dump_frames {
         let dir = frames_dir.unwrap_or_else(|| eonrs_loader::paths::work_dir().join("frames"));
         debug.dump_frames = Some((dir, n, dump_every));

@@ -600,3 +600,49 @@ input, and the same holds for D-pad, START, B, X and bottom-screen taps. The sce
 not branch on input in its current state. The frames are black: the only writes to the
 VRAM colour buffers are the two clear fills (value 0), because PICA200 command lists are
 acknowledged but not rendered.
+
+### Language Select to the title screen (Step 10b)
+
+The Language Select "ignores input" result above was wrong about the cause. The scene
+was not waiting for input: it was waiting on a **thread handle**. `DllLangSelect` runs
+its setup in a job thread and waits on that thread's handle; a kernel thread object is
+signalled once the thread exits (and stays signalled; waiting does not consume it), but
+the HLE never treated `KObj::Thread` as ready. `Os::try_acquire`/`is_ready` now ask
+the scheduler (`Scheduler::has_exited`). With that fixed, the scene's save and extdata
+setup runs to the end. The scene still needs input after that: one A press (VBlank 180)
+does not leave it; pressing A once a second does, with the unload about 260 frames in,
+after the second press.
+
+The next blockers, in order:
+
+- **Extra data.** After formatting the save (`FormatSaveData`; geometry kept for
+  `GetFormatInfo`) and writing `/main`, the game opens archive 6 (ExtSaveData), expects
+  `NOT_FOUND`, creates it (`CreateExtSaveData` 0x0851), then queries it
+  (`GetFormatInfo` 0x0845, now archive-aware) and makes its directories. Extdata files live
+  in the same in-memory store as save data under an `ext:` key prefix.
+  `DeleteExtSaveData` (0x0852) clears them. Directory session commands 0x0801/0x0802 are
+  now named (Read/Close).
+- **Lifted ranges.** An atlas record that mislabelled Thumb code as ARM hid a Thumb tail
+  branch target (`0x100C5C`). `derive_entries` now derives entries from Thumb
+  unconditional branches that leave their record, not just from `BL`s.
+- **Falling off a slice.** Deriving more entries split `0x18EC70`, which ends `pop
+  {r4-r6, lr}; mov r0, r0` and runs straight into the function at `0x18EC9C`: a
+  compiler tail-merge. In boot mode the lifter now emits a tail call
+  (`rt.call_vaddr(end)`) when the last decoded instruction falls through to the slice
+  end, rather than an implicit return. `eonrs-diff`'s `run_function` does the same
+  when the PC reaches `end`.
+- **Scene change.** Leaving Language Select calls `ldr:ro::UnloadCRO`. It is now
+  handled: the module leaves the CRS list it was in (`CroHelper::unregister`, the inverse
+  of `register`) and its mapping is removed; the report marks it `(unloaded)`. Azahar
+  also unlinks the imports other modules took from it and un-rebases the buffer.
+  Neither is done here yet; no run has needed them so far.
+
+Measured on 2026-12-08: `--interp --max-blocks 20000000` with A pressed once a second
+(release build). `DllLangSelect` loads, then unloads after the second press (about
+4.4 s). Then `DllSequence`,
+`DllBackGround`, `DllFieldDemo` and `DllTitle` load at the same base, and the run ends
+on the block budget at 6.7 s emulated (402 VBlanks, 114 threads created) with no
+unimplemented call. Without input (or with a single press) the run stays in
+Language Select until the budget runs out (43 s emulated). A new eonrs-boot flag,
+`--dump-mem 0xADDR:LEN`, writes `mem_ADDR.bin` to the output directory after the stop;
+unmapped pages read as zero.

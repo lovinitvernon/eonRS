@@ -581,3 +581,14 @@ fn frd_boss_offline_stubs_and_lcd_framebuffer_registers() {
     assert_eq!((top.addr, top.format), (os.linear_base + 0x1000, 1));
     assert!(os.display.screens[1].is_none());
 }
+
+#[test]
+fn waiting_on_a_live_thread_handle_times_out() {
+    // A thread object is signalled only once its thread ends: polling a running thread
+    // with timeout 0 (how titles check whether a worker has finished) times out.
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    let h = rt.os.as_mut().unwrap().new_handle(eonrs_runtime::hle::KObj::Thread { id: 1, entry: 0, arg: 0, stack_top: 0, priority: 0x30 });
+    cpu.r = [h, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    rt.hle_svc(0x24, &mut cpu, &mut mem);
+    assert_eq!(cpu.r[0], eonrs_runtime::hle::RESULT_TIMEOUT);
+}

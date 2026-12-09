@@ -14,7 +14,8 @@
 //! - a branch or PC write that lands inside the function (same ISA) is a jump;
 //! - `BX LR`, `MOV PC, LR`, `POP {..PC}` / `LDM ..{PC}` and `LDR PC, [SP], #4` return;
 //! - any other PC write is a return when it targets the caller's return address and
-//!   otherwise a tail call (host call, then return).
+//!   otherwise a tail call (host call, then return);
+//! - running sequentially off the end of the function is a tail call to the next address.
 //!
 //! Code is read from `code`, a copy of guest memory over the function's lifted extent.
 
@@ -64,6 +65,13 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
     cpu.r[15] = start;
     for _ in 0..max_steps {
         let pc = cpu.r[15];
+        if pc == end {
+            // Fell off the end of the slice: execution continues into whatever starts
+            // there (a tail-merge into the next function), so it is a tail call, as the
+            // lifter emits it.
+            host.call(end, cpu, mem);
+            return Ok(());
+        }
         if cpu.thumb {
             let h = half(pc).ok_or_else(|| format!("Thumb PC 0x{pc:08X} outside function 0x{start:08X}..0x{end:08X}"))?;
             // SVC #imm8

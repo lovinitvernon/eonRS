@@ -667,6 +667,47 @@ impl CroHelper {
         Ok(())
     }
 
+    /// Remove from whichever CRS list holds the module (inverse of [`CroHelper::register`]):
+    /// each list is `head -> .. -> tail` through `NextCRO` (tail's is 0), and the head's
+    /// `PreviousCRO` points at the tail. Returns false if the module is in neither list.
+    pub fn unregister(&self, mem: &mut GuestMemory, crs: CroHelper) -> bool {
+        let me = self.module_address;
+        for head_field in [NEXT_CRO, PREVIOUS_CRO] {
+            let head = crs.get(mem, head_field);
+            // Find the module in this list (bounded walk: a corrupt list must not hang).
+            let mut cur = head;
+            let mut steps = 0;
+            while cur != 0 && cur != me && steps < 4096 {
+                cur = CroHelper::new(cur).get(mem, NEXT_CRO);
+                steps += 1;
+            }
+            if cur != me {
+                continue;
+            }
+            let prev = self.get(mem, PREVIOUS_CRO);
+            let next = self.get(mem, NEXT_CRO);
+            if me == head {
+                if next != 0 {
+                    // The new head inherits the pointer to the tail.
+                    CroHelper::new(next).set(mem, PREVIOUS_CRO, prev);
+                }
+                crs.set(mem, head_field, next);
+            } else {
+                CroHelper::new(prev).set(mem, NEXT_CRO, next);
+                if next != 0 {
+                    CroHelper::new(next).set(mem, PREVIOUS_CRO, prev);
+                } else {
+                    // Removing the tail: the head's tail pointer moves back.
+                    CroHelper::new(head).set(mem, PREVIOUS_CRO, prev);
+                }
+            }
+            self.set(mem, NEXT_CRO, 0);
+            self.set(mem, PREVIOUS_CRO, 0);
+            return true;
+        }
+        false
+    }
+
     /// Optionally discard link tables (`fix_level` 1..3); returns the fixed size.
     pub fn fix(&self, mem: &mut GuestMemory, level: u32) -> u32 {
         let level = level.min(3);
@@ -837,5 +878,31 @@ mod tests {
         let list: Vec<u32> = auto_link_list(&mem, crs).iter().map(|m| m.module_address).collect();
         assert_eq!(list, vec![0x0010_0000, 0x0020_0000, 0x0030_0000]);
         assert_eq!(CroHelper::new(0x0030_0000).module_name(&mem), "A");
+    }
+
+    #[test]
+    fn unregister_keeps_the_list_consistent() {
+        let mut mem = GuestMemory::new_paged();
+        let mut d = RoDiagnostics::default();
+        build_module(&mut mem, 0x0010_0000, "static", false, None);
+        let crs = init_crs(&mut mem, &mut d, 0x0010_0000, 0x1000).unwrap();
+        for (i, n) in ["A", "B", "C"].iter().enumerate() {
+            let base = 0x0020_0000 + 0x10_0000 * i as u32;
+            build_module(&mut mem, base, n, false, None);
+            load_cro(&mut mem, &mut d, crs, base, 0x1000, 0, 0, 0, 0, true, 0, false).unwrap();
+        }
+        let list = |mem: &GuestMemory| auto_link_list(mem, crs).iter().map(|m| m.module_address).collect::<Vec<_>>();
+        // Middle, then tail, then head: the head's tail pointer must follow.
+        assert!(CroHelper::new(0x0030_0000).unregister(&mut mem, crs));
+        assert_eq!(list(&mem), vec![0x0010_0000, 0x0020_0000, 0x0040_0000]);
+        assert!(CroHelper::new(0x0040_0000).unregister(&mut mem, crs));
+        assert_eq!(CroHelper::new(crs.get(&mem, NEXT_CRO)).get(&mem, PREVIOUS_CRO), 0x0020_0000);
+        assert!(!CroHelper::new(0x0040_0000).unregister(&mut mem, crs), "already gone");
+        // A module loaded after removals links in at the tail again (fresh image: the
+        // old one was rebased in place).
+        mem.pages().unmap(0x0040_0000, 0x1000);
+        build_module(&mut mem, 0x0040_0000, "C", false, None);
+        load_cro(&mut mem, &mut d, crs, 0x0040_0000, 0x1000, 0, 0, 0, 0, true, 0, false).unwrap();
+        assert_eq!(list(&mem), vec![0x0010_0000, 0x0020_0000, 0x0040_0000]);
     }
 }

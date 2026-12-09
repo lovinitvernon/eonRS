@@ -127,6 +127,11 @@ impl Sched {
         st.threads.iter().any(|(&id, s)| id != st.current && !s.done)
     }
 
+    /// Whether guest thread `id` has ended (`svcExitThread` or its entry returned).
+    pub fn has_exited(&self, id: u32) -> bool {
+        self.lock().threads.get(&id).is_some_and(|s| s.done)
+    }
+
     pub fn switches(&self) -> u64 {
         self.lock().switches
     }
@@ -336,5 +341,25 @@ impl Sched {
             }
         }
         self.cv.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_threads_report_exited() {
+        let s = Sched::new();
+        {
+            let mut st = s.lock();
+            st.order.push(2);
+            st.threads.insert(2, Slot::default());
+        }
+        assert!(!s.has_exited(2));
+        s.finish(2);
+        assert!(s.has_exited(2));
+        assert!(!s.has_exited(MAIN_THREAD));
+        assert!(!s.has_exited(99), "unknown ids are not exited");
     }
 }

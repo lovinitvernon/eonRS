@@ -8,6 +8,8 @@ use crate::{CpuState, GuestMemory, RuntimeCtx};
 pub enum Archive {
     RomFs,
     SaveData,
+    /// Extra data (archive 6), once created with `CreateExtSaveData`.
+    ExtSaveData,
     Sdmc,
     Other(u32),
 }
@@ -32,6 +34,8 @@ impl Session {
 }
 
 const RESULT_NOT_FORMATTED: u32 = 0xC8A0_4554;
+/// Store-key prefix of extdata files (see [`Os::store_key`]).
+const EXT_PREFIX: &str = "ext:";
 
 struct Ipc {
     buf: u32,
@@ -117,6 +121,8 @@ fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
         ("fs", 0x0818) => "IsSdmcWritable",
         ("fs", 0x0845) => "GetFormatInfo",
         ("fs", 0x084C) => "FormatSaveData",
+        ("fs", 0x0851) => "CreateExtSaveData",
+        ("fs", 0x0852) => "DeleteExtSaveData",
         ("fs", 0x0862) => "SetPriority",
         ("fs", 0x0863) => "GetPriority",
         ("fs", 0x0868) => "InitializeWithSdkVersion",
@@ -277,7 +283,11 @@ impl Os {
         let (label, known) = match &session {
             Session::Service(n) => (n.clone(), cmd_name(n, cmd)),
             Session::File { .. } => ("file".to_string(), file_cmd_name(cmd)),
-            Session::Directory { .. } => ("dir".to_string(), None),
+            Session::Directory { .. } => ("dir".to_string(), match cmd {
+                0x0801 => Some("Read"),
+                0x0802 => Some("Close"),
+                _ => None,
+            }),
         };
         let mut note = String::new();
         let status = match &session {
@@ -321,10 +331,14 @@ impl Os {
                 }
                 Ok(self.new_handle(KObj::Session(Session::File { archive, path, base: 0 })))
             }
-            Archive::SaveData => {
-                if !self.save_formatted {
+            Archive::SaveData | Archive::ExtSaveData => {
+                if archive == Archive::SaveData && !self.save_formatted {
                     return Err(RESULT_NOT_FORMATTED);
                 }
+                if archive == Archive::ExtSaveData && !self.ext_save_created {
+                    return Err(RESULT_NOT_FOUND);
+                }
+                let path = Os::store_key(&archive, &path);
                 if !self.save.contains_key(&path) {
                     if flags & 4 == 0 {
                         return Err(RESULT_NOT_FOUND);
@@ -338,10 +352,20 @@ impl Os {
         }
     }
 
+    /// Key of a file in the in-memory save store: save data paths as-is, extdata paths
+    /// prefixed so formatting the save archive leaves them alone.
+    fn store_key(archive: &Archive, path: &str) -> String {
+        match archive {
+            Archive::ExtSaveData => format!("{EXT_PREFIX}{path}"),
+            _ => path.to_string(),
+        }
+    }
+
     fn archive_kind(id: u32) -> Archive {
         match id {
             3 => Archive::RomFs,
             4 => Archive::SaveData,
+            6 => Archive::ExtSaveData,
             9 => Archive::Sdmc,
             o => Archive::Other(o),
         }
@@ -385,7 +409,7 @@ impl Os {
                 let ptr = ipc.r(mem, 6);
                 let mut buf = vec![0u8; len as usize];
                 mem.read_bytes(ptr, &mut buf);
-                if archive == Archive::SaveData {
+                if matches!(archive, Archive::SaveData | Archive::ExtSaveData) {
                     let f = self.save.entry(path.to_string()).or_default();
                     if f.len() < off + buf.len() {
                         f.resize(off + buf.len(), 0);
@@ -488,7 +512,11 @@ impl Os {
                         ok(mem, &[]);
                         ipc.w(mem, 1, RESULT_NOT_FORMATTED);
                     }
-                    Archive::RomFs | Archive::SaveData | Archive::Sdmc => {
+                    Archive::ExtSaveData if !self.ext_save_created => {
+                        ok(mem, &[]);
+                        ipc.w(mem, 1, RESULT_NOT_FOUND);
+                    }
+                    Archive::RomFs | Archive::SaveData | Archive::ExtSaveData | Archive::Sdmc => {
                         // Archive handle = archive id in the low word.
                         ok(mem, &[id, 0x4152_4348]);
                     }
@@ -526,14 +554,14 @@ impl Os {
                 let path = read_path(mem, ipc.r(mem, 4), ipc.r(mem, 10), ipc.r(mem, 5));
                 let size = ipc.r(mem, 7) as usize;
                 *note = path.clone();
-                self.save.insert(path, vec![0; size]);
+                self.save.insert(Os::store_key(&Os::archive_kind(ipc.r(mem, 2)), &path), vec![0; size]);
                 ok(mem, &[]);
                 CallStatus::Handled
             }
             ("fs", 0x0804) => {
                 let path = read_path(mem, ipc.r(mem, 4), ipc.r(mem, 7), ipc.r(mem, 5));
                 *note = path.clone();
-                self.save.remove(&path);
+                self.save.remove(&Os::store_key(&Os::archive_kind(ipc.r(mem, 2)), &path));
                 ok(mem, &[]);
                 CallStatus::Handled
             }
@@ -548,18 +576,51 @@ impl Os {
                 ipc.reply(mem, cmd, &[0], &[move_handles(1), h]);
                 CallStatus::Handled
             }
+            ("fs", 0x0851) => {
+                // CreateExtSaveData(info: u8 media, pad, u64 save id, u32 unknown; directories,
+                // files, u64 size limit, icon size; icon buffer). One in-memory extdata per title.
+                let (media, id_lo, id_hi) = (ipc.r(mem, 1) & 0xFF, ipc.r(mem, 2), ipc.r(mem, 3));
+                let (dirs, files) = (ipc.r(mem, 5), ipc.r(mem, 6));
+                *note = format!("media {media} id 0x{id_hi:08X}{id_lo:08X} {dirs} directories {files} files");
+                self.ext_save_created = true;
+                self.ext_format = [0, dirs, files, 0];
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("fs", 0x0852) => {
+                // DeleteExtSaveData
+                self.ext_save_created = false;
+                self.save.retain(|k, _| !k.starts_with(EXT_PREFIX));
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
             ("fs", 0x0845) => {
-                if self.save_formatted {
-                    ok(mem, &[0, 0, 0, 0]);
-                } else {
-                    ok(mem, &[0, 0, 0, 0]);
-                    ipc.w(mem, 1, RESULT_NOT_FORMATTED);
+                // GetFormatInfo(archive id, path) -> total size, directories, files, duplicate
+                // data: what the archive was formatted / created with.
+                let id = ipc.r(mem, 1);
+                match Os::archive_kind(id) {
+                    Archive::ExtSaveData if self.ext_save_created => ok(mem, &self.ext_format),
+                    Archive::ExtSaveData => {
+                        ok(mem, &[0; 4]);
+                        ipc.w(mem, 1, RESULT_NOT_FOUND);
+                    }
+                    _ if self.save_formatted => ok(mem, &self.save_format),
+                    _ => {
+                        ok(mem, &[0; 4]);
+                        ipc.w(mem, 1, RESULT_NOT_FORMATTED);
+                    }
                 }
+                *note = format!("archive 0x{id:X}");
                 CallStatus::Handled
             }
             ("fs", 0x084C) => {
+                // FormatSaveData(archive, path, block size, directories, files, directory
+                // buckets, file buckets, duplicate data). Azahar reports a total size of
+                // block size x 512.
+                let (blocks, dirs, files, dup) = (ipc.r(mem, 4), ipc.r(mem, 5), ipc.r(mem, 6), ipc.r(mem, 9) & 0xFF);
+                self.save_format = [blocks.wrapping_mul(512), dirs, files, dup];
                 self.save_formatted = true;
-                self.save.clear();
+                self.save.retain(|k, _| k.starts_with(EXT_PREFIX));
                 ok(mem, &[]);
                 CallStatus::Handled
             }
@@ -935,7 +996,7 @@ impl Os {
                     match ro::init_crs(mem, &mut self.ro_diag, addr, size) {
                         Ok(crs) => {
                             self.crs = Some(crs);
-                            self.loaded_modules.push(super::LoadedModule { name: "static.crs".into(), address: addr, size, slot: None, functions: 0 });
+                            self.loaded_modules.push(super::LoadedModule { name: "static.crs".into(), address: addr, size, slot: None, functions: 0, unloaded: false });
                             0
                         }
                         Err(e) => e,
@@ -984,6 +1045,39 @@ impl Os {
                     }
                     Err(e) => ipc.reply(mem, cmd, &[e, 0], &[]),
                 }
+                CallStatus::Handled
+            }
+            0x5 => {
+                // UnloadCRO(mapped address, zero, original buffer): take the module out of
+                // the CRS lists and unmap it; the buffer (the title's own memory) stays.
+                // Not done (Azahar also does them): unlinking imports other modules took
+                // from this one, and un-rebasing the buffer contents.
+                let (addr, buf) = (ipc.r(mem, 1), ipc.r(mem, 3));
+                let res = match self.crs {
+                    None => 0xD961_2FF8,
+                    Some(_) if addr & 0xFFF != 0 => 0xD901_2FF1,
+                    Some(crs) => {
+                        let cro = CroHelper::new(addr);
+                        let name = cro.module_name(mem);
+                        let size = self.loaded_modules.iter().rev().find(|m| m.address == addr && !m.unloaded).map(|m| m.size);
+                        match size {
+                            Some(size) => {
+                                let listed = cro.unregister(mem, crs);
+                                mem.pages().unmap(addr, size);
+                                if let Some(m) = self.loaded_modules.iter_mut().rev().find(|m| m.address == addr && !m.unloaded) {
+                                    m.unloaded = true;
+                                }
+                                *note = format!("{name} at 0x{addr:08X} (+0x{size:X}), buffer 0x{buf:08X}{}", if listed { "" } else { "; was in no CRS list" });
+                                0
+                            }
+                            None => {
+                                *note = format!("0x{addr:08X}: no module loaded there");
+                                0xD9A1_2C0A
+                            }
+                        }
+                    }
+                };
+                ipc.reply(mem, cmd, &[res], &[]);
                 CallStatus::Handled
             }
             0x6 => {

@@ -446,7 +446,9 @@ fn derive_entries(image: &GameImage, jobs: &[Job]) -> Vec<Job> {
                 }
                 let (insn, width) = decode_thumb(pc, h, suffix);
                 match insn {
-                    ArmInsn::Branch { link: true, target, .. } => targets.push((target, true)),
+                    // Like ARM: calls, and plain branches that leave the record (tail
+                    // branches, e.g. into Thumb code the atlas labels ARM).
+                    ArmInsn::Branch { link, target, .. } if link || target < j.addr || target >= j.addr + j.size => targets.push((target, true)),
                     ArmInsn::BlxImm { target } => targets.push((target, false)),
                     _ => {}
                 }

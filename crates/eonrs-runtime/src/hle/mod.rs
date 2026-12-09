@@ -120,6 +120,8 @@ pub struct LoadedModule {
     pub size: u32,
     pub slot: Option<usize>,
     pub functions: usize,
+    /// Unloaded again with `ldr:ro::UnloadCRO`.
+    pub unloaded: bool,
 }
 
 /// Configuration for a boot run.
@@ -166,6 +168,13 @@ pub struct Os {
     pub shared_font_handle: Option<u32>,
     pub save: BTreeMap<String, Vec<u8>>,
     pub save_formatted: bool,
+    /// The title's extdata exists (`CreateExtSaveData`); its files live in `save` under
+    /// `ext:` keys.
+    pub ext_save_created: bool,
+    /// `GetFormatInfo` answers (total size, directories, files, duplicate data) for the
+    /// save data and the extdata, as formatted / created.
+    pub save_format: [u32; 4],
+    pub ext_format: [u32; 4],
     pub crs: Option<CroHelper>,
     pub ro_diag: RoDiagnostics,
     pub loaded_modules: Vec<LoadedModule>,
@@ -227,6 +236,9 @@ impl Os {
             shared_font_handle: None,
             save: BTreeMap::new(),
             save_formatted: false,
+            ext_save_created: false,
+            save_format: [0; 4],
+            ext_format: [0; 4],
             crs: None,
             ro_diag: RoDiagnostics::default(),
             loaded_modules: Vec::new(),
@@ -412,6 +424,9 @@ impl Os {
                 *locked = true;
                 true
             }
+            // A thread object is signalled once its thread has ended, and stays signalled
+            // (waiting never consumes it): this is how callers join a worker thread.
+            Some(KObj::Thread { id, .. }) => self.sched.has_exited(*id),
             Some(KObj::Timer { signaled, armed, oneshot }) => {
                 if *signaled || *armed {
                     *signaled = !*oneshot;
@@ -496,6 +511,7 @@ impl Os {
             Some(KObj::Semaphore { count, .. }) => *count > 0,
             Some(KObj::Mutex { .. }) => true,
             Some(KObj::Timer { signaled, armed, .. }) => *signaled || *armed,
+            Some(KObj::Thread { id, .. }) => self.sched.has_exited(*id),
             _ => false,
         }
     }
@@ -973,6 +989,6 @@ impl Os {
                 functions += 1;
             }
         }
-        self.loaded_modules.push(LoadedModule { name, address, size, slot, functions });
+        self.loaded_modules.push(LoadedModule { name, address, size, slot, functions, unloaded: false });
     }
 }
