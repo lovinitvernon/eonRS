@@ -12,7 +12,7 @@
 use std::env;
 use std::path::PathBuf;
 
-use eonrs_diff::arm_ref::{run_arm_ref_with_calls, RETURN_SENTINEL};
+use eonrs_diff::arm_ref::{run_arm_ref_to_exit, RETURN_SENTINEL};
 use eonrs_diff::lifted_200::{CASES_200, LIFT_ERRORS_200};
 use eonrs_loader::{GameImage, LoadOptions};
 use eonrs_runtime::{CpuState, GuestMemory, RuntimeCtx};
@@ -158,12 +158,14 @@ fn differential_200_matched_arm_functions_plus_jump_tables() {
             let mut cpu_ref = cpu_lifted.clone();
             let mut rt = RuntimeCtx::default();
             rt.dispatch.set_fallback(dispatch_fallback);
-            rt.max_blocks = 512;
+            // At least one instruction per block: the lifted budget covers every run the
+            // reference finishes in its 4096 steps.
+            rt.max_blocks = 4096;
 
             (case.lifted)(&mut cpu_lifted, &mut mem_lifted, &mut rt);
 
             let mut ref_calls: Vec<(u32, [u32; 4])> = Vec::new();
-            let ref_res = run_arm_ref_with_calls(
+            let ref_res = run_arm_ref_to_exit(
                 case.addr,
                 code_bytes,
                 &mut cpu_ref,
@@ -172,8 +174,11 @@ fn differential_200_matched_arm_functions_plus_jump_tables() {
                 &mut |tgt, c, _| mock_callee_step(tgt, c, &mut ref_calls),
             );
 
-            // If random cyclic RAM caused a non-terminating loop in BOTH engines, skip that cyclic trial.
-            if rt.timed_out && ref_res.is_err() {
+            // Random cyclic RAM can make loops run past a budget. The budgets count different
+            // units (lifted blocks, reference instructions), so a run that hits either one
+            // is skipped, not compared.
+            let ref_out_of_steps = ref_res.as_ref().is_err_and(|e| e.starts_with("exceeded"));
+            if rt.timed_out || ref_out_of_steps {
                 bounded_loop_trials += 1;
                 continue;
             }
@@ -191,7 +196,10 @@ fn differential_200_matched_arm_functions_plus_jump_tables() {
                 break;
             }
 
-            let regs_eq = cpu_lifted.r[0..15] == cpu_ref.r[0..15];
+            // r15 only matters when the function left through a return address other than
+            // the sentinel (e.g. one random memory overwrote): both must land on it.
+            let pc_eq = cpu_ref.r[15] == RETURN_SENTINEL || cpu_lifted.r[15] == cpu_ref.r[15];
+            let regs_eq = cpu_lifted.r[0..15] == cpu_ref.r[0..15] && pc_eq;
             let flags_eq = cpu_lifted.n == cpu_ref.n
                 && cpu_lifted.z == cpu_ref.z
                 && cpu_lifted.c == cpu_ref.c

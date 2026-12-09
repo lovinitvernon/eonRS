@@ -40,6 +40,34 @@ where
     run_arm_ref_with_switch8(entry_addr, code_bytes, cpu, mem, max_steps, &[], on_external_call)
 }
 
+/// As [`run_arm_ref_with_calls`], but an indirect branch out of the code (`pop {pc}`,
+/// `bx rN`, `ldr pc, ..`) to anything other than [`RETURN_SENTINEL`] also ends the run:
+/// it is the function's exit, wherever it lands (random test memory can overwrite the
+/// saved return address). The caller compares `r15` to the lifted run's.
+pub fn run_arm_ref_to_exit<F>(
+    entry_addr: u32,
+    code_bytes: &[u8],
+    cpu: &mut CpuState,
+    mem: &mut GuestMemory,
+    max_steps: usize,
+    on_external_call: &mut F,
+) -> Result<usize, String>
+where
+    F: FnMut(u32, &mut CpuState, &mut GuestMemory),
+{
+    let entry = entry_addr & !1;
+    let end = entry.wrapping_add(code_bytes.len() as u32);
+    cpu.r[15] = entry;
+    for step in 0..max_steps {
+        let pc = cpu.r[15];
+        if pc == RETURN_SENTINEL || pc < entry || pc >= end {
+            return Ok(step);
+        }
+        step_arm_ref(entry, code_bytes, cpu, mem, &[], on_external_call)?;
+    }
+    Err(format!("exceeded {max_steps} steps without returning"))
+}
+
 /// As above, with verified ARM common-switch8 helper entry addresses.
 /// The helper effects are interpreted independently from the lifter's table lowering.
 #[allow(clippy::too_many_arguments)]
@@ -193,9 +221,14 @@ where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
         };
         let target = ((pc_plus_8 as i64) + ((signed as i64) << 2)) as u32;
         if link {
+            // An ARM `BL` is a call even when it targets the function itself (recursion):
+            // the callee goes through `on_external_call`, as the lifter emits it.
+            // Following it inline would compare a real recursive body against a mocked
+            // callee, and recursion over random memory need not terminate.
             cpu.r[14] = next_pc;
-            if target >= entry_addr && target < code_end { cpu.r[15] = target; }
-            else { on_external_call(target, cpu, mem); cpu.thumb = false; cpu.r[15] = next_pc; }
+            on_external_call(target, cpu, mem);
+            cpu.thumb = false;
+            cpu.r[15] = next_pc;
         } else if target >= entry_addr && target < code_end {
             cpu.r[15] = target;
         } else {
