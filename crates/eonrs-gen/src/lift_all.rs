@@ -186,7 +186,10 @@ pub fn plan(inputs: &Inputs) -> Plan {
         extend_fallthrough(&image, j);
         extend_to_switch_targets(&image, j, jump_tables.get(&j.module).map_or(&[][..], |v| &v[..]));
     }
-    let derived = derive_entries(&image, &jobs);
+    let mut derived = derive_entries(&image, &jobs);
+    for j in derived.iter_mut().filter(|j| !j.thumb) {
+        align_arm_size(&image, j);
+    }
     jobs.extend(derived);
     jobs.sort_by(|a, b| {
         let ia = modules.iter().position(|m| *m == a.module);
@@ -238,6 +241,17 @@ fn is_arm_terminator(insn: eonrs_lift::ArmInsn) -> bool {
     }
 }
 
+/// Round an ARM job up to whole instructions. Some atlas records (and entries derived
+/// inside them) end two bytes into an ARM instruction, e.g. `main:0x003730F0` (1142 bytes),
+/// which the lifter would reject as a misaligned slice.
+fn align_arm_size(image: &GameImage, j: &mut Job) {
+    let size = j.size.div_ceil(4) * 4;
+    if size != j.size && fn_bytes(image, &j.module, j.addr, size).is_some() {
+        j.extended += size - j.size;
+        j.size = size;
+    }
+}
+
 /// Atlas records sometimes stop before the end of an ARM function (the tail was
 /// mislabelled as a separate, often Thumb, record). If the last instruction can fall
 /// through, extend the slice to the next unconditional terminator (at most 16 KiB).
@@ -245,6 +259,7 @@ fn extend_fallthrough(image: &GameImage, j: &mut Job) {
     if j.thumb {
         return extend_fallthrough_thumb(image, j);
     }
+    align_arm_size(image, j);
     if j.size < 4 {
         return;
     }

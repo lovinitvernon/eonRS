@@ -1033,6 +1033,7 @@ impl Os {
                     let r = ro::load_cro(mem, &mut self.ro_diag, crs, addr, size, data, data_size, bss, bss_size, auto_link, fix_level, cmd == 0x9);
                     if r.is_err() {
                         mem.pages().unmap(addr, size);
+                        self.unmaps += 1;
                     }
                     r
                 })();
@@ -1064,8 +1065,17 @@ impl Os {
                             Some(size) => {
                                 let listed = cro.unregister(mem, crs);
                                 mem.pages().unmap(addr, size);
+                                self.unmaps += 1;
                                 if let Some(m) = self.loaded_modules.iter_mut().rev().find(|m| m.address == addr && !m.unloaded) {
                                     m.unloaded = true;
+                                    // Forget the base, or address lookups by slot (`--compare`,
+                                    // backtraces) keep finding this module once another CRO
+                                    // is loaded at the same address.
+                                    if let Some(b) = m.slot.and_then(|s| rt.module_bases.get_mut(s)) {
+                                        if *b == addr {
+                                            *b = 0;
+                                        }
+                                    }
                                 }
                                 *note = format!("{name} at 0x{addr:08X} (+0x{size:X}), buffer 0x{buf:08X}{}", if listed { "" } else { "; was in no CRS list" });
                                 0

@@ -16,7 +16,9 @@
 //! A call during which the scheduler switched guest threads is not compared (other threads'
 //! writes are mixed into its journal); nor is a call whose journal grew past
 //! [`JOURNAL_LIMIT`] entries (long-running outer frames such as the main loop). The report
-//! counts both.
+//! counts both. Neither is a call during which the HLE unmapped guest memory (e.g.
+//! `UnloadCRO`): the journal undoes writes, not unmaps, so the interpreted run would read
+//! freed pages.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -67,6 +69,7 @@ pub struct ExecStats {
     pub compared_calls: AtomicU64,
     pub skipped_thread_switch: AtomicU64,
     pub skipped_journal_limit: AtomicU64,
+    pub skipped_unmap: AtomicU64,
     pub lifted_only_calls: AtomicU64,
 }
 
@@ -75,12 +78,16 @@ pub static STATS: ExecStats = ExecStats {
     compared_calls: AtomicU64::new(0),
     skipped_thread_switch: AtomicU64::new(0),
     skipped_journal_limit: AtomicU64::new(0),
+    skipped_unmap: AtomicU64::new(0),
     lifted_only_calls: AtomicU64::new(0),
 };
 
 /// Bumped whenever an SVC switched guest threads: compare frames older than the current
 /// epoch are not compared.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Bumped whenever an SVC unmapped guest memory: frames open across it are not compared.
+static UNMAP_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// The per-module handler tables `Os::new` and the code.bin registration use for `mode`.
 pub fn module_tables(mode: ExecMode) -> &'static [ModuleFns] {
@@ -225,14 +232,22 @@ impl Recorder<'_> {
         let before = cpu.clone();
         let j0 = mem.pages().journal_pos();
         let switches0 = thread_switches(self.inner);
+        let unmaps0 = unmaps(self.inner);
         run(self.inner, cpu, mem);
         if thread_switches(self.inner) != switches0 {
             EPOCH.fetch_add(1, Ordering::Relaxed);
+        }
+        if unmaps(self.inner) != unmaps0 {
+            UNMAP_EPOCH.fetch_add(1, Ordering::Relaxed);
         }
         let j1 = mem.pages().journal_pos();
         let rel = |p: usize| p.saturating_sub(self.frame_start);
         self.events.push(Event { what, before, after: cpu.clone(), writes: (rel(j0), rel(j1)) });
     }
+}
+
+fn unmaps(rt: &mut dyn Rt) -> u64 {
+    rt.as_any().downcast_mut::<eonrs_runtime::RuntimeCtx>().and_then(|r| r.os.as_ref().map(|o| o.unmaps)).unwrap_or(0)
 }
 
 fn thread_switches(rt: &mut dyn Rt) -> u64 {
@@ -374,6 +389,7 @@ fn compare_call(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt) {
     trim_journal(mem);
     let start = mem.pages().journal_pos();
     let epoch = EPOCH.load(Ordering::Relaxed);
+    let unmap_epoch = UNMAP_EPOCH.load(Ordering::Relaxed);
     FRAMES.with(|f| f.borrow_mut().push((start, epoch)));
     let cpu0 = cpu.clone();
 
@@ -384,6 +400,10 @@ fn compare_call(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt) {
 
     if EPOCH.load(Ordering::Relaxed) != epoch {
         STATS.skipped_thread_switch.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    if UNMAP_EPOCH.load(Ordering::Relaxed) != unmap_epoch {
+        STATS.skipped_unmap.fetch_add(1, Ordering::Relaxed);
         return;
     }
     let pages = mem.pages();
