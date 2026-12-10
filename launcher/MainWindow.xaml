@@ -232,8 +232,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Full-bleed Hoenn Dusk Sky, Bigger Latios/Latias Jets & Sea Horizon -->
-                <views:SoaringBackdrop Grid.RowSpan="2" IsDimmed="{Binding IsInnerPage}"
-                                       Visibility="{Binding ShowSoaringBackdrop, Converter={StaticResource BooleanVisibility}}" />
+                <views:SoaringBackdrop Grid.RowSpan="2" IsDimmed="{Binding IsInnerPage}" />
 
                 <!-- Minimal Top-Right Window Caption Controls (No Top Nav Bar) -->
                 <StackPanel Grid.Row="0" Orientation="Horizontal"
@@ -739,7 +738,6 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Resolution Scale" VerticalAlignment="Center" Margin="0,8" />
@@ -756,11 +754,6 @@
 
                                 <TextBlock Grid.Row="4" Grid.Column="0" Text="Experimental Widescreen" VerticalAlignment="Center" Margin="0,8" />
                                 <CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding ExperimentalWidescreen}" VerticalAlignment="Center" Margin="0,8" />
-
-                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Contest Theme" VerticalAlignment="Center" Margin="0,8" />
-                                <CheckBox Grid.Row="5" Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding UseContestSkin}"
-                                          HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,8"
-                                          ToolTip="Pixel-art contest surfaces over the Eon theme" />
                             </Grid>
                         </Border>
 

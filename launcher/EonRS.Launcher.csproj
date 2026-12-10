@@ -12,6 +12,5 @@
   <ItemGroup>
     <Resource Include="Assets\eon-icon.ico" />
     <Resource Include="Assets\eon-icon.png" />
-	<Resource Include="Assets\Contest\*.png" />
   </ItemGroup>
 </Project>

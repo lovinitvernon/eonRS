@@ -23,7 +23,6 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     private string _systemFontPath = SettingsStore.SystemFontPath;
     private string _systemFontStatus = "Checking system font…";
     private string _themeId = ThemePalette.Normalize(SettingsStore.ThemeId);
-    private bool _useContestSkin = SettingsStore.ContestSkin;
     private string _resolutionScale = SettingsStore.ResolutionScale;
     private string _screenLayout = SettingsStore.ScreenLayout;
     private string _windowMode = SettingsStore.WindowMode;
@@ -59,7 +58,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
 
     public MainViewModel()
     {
-        ApplyTheme();
+        ThemePalette.Apply(_themeId);
 
         SelectHomeCommand = new RelayCommand(() => SelectedPage = "home");
         SelectSetupCommand = new RelayCommand(() => SelectedPage = "setup");
@@ -183,8 +182,6 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
                 RaisePropertyChanged(nameof(IsAlphaSapphireSelected));
                 RaisePropertyChanged(nameof(IsOmegaRubySelected));
                 RaisePropertyChanged(nameof(EditionLabel));
-                if (_useContestSkin)
-                    ApplyTheme(); // the contest wallpaper follows the edition
                 _ = RefreshModsAsync(); // game-mismatch warnings depend on the edition
             }
         }
@@ -241,36 +238,12 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             if (SetProperty(ref _themeId, norm))
             {
                 SettingsStore.ThemeId = norm;
-                ApplyTheme();
+                ThemePalette.Apply(norm);
                 RaisePropertyChanged(nameof(CurrentThemeLabel));
             }
         }
     }
     public string CurrentThemeLabel => ThemePalette.GetOption(_themeId).Name;
-
-    /// <summary>Contest skin on top of the Eon palette (Settings toggle).</summary>
-    public bool UseContestSkin
-    {
-        get => _useContestSkin;
-        set
-        {
-            if (SetProperty(ref _useContestSkin, value))
-            {
-                SettingsStore.ContestSkin = value;
-                ApplyTheme();
-                RaisePropertyChanged(nameof(ShowSoaringBackdrop));
-            }
-        }
-    }
-    /// <summary>The sky backdrop would cover the contest wallpaper, so it hides with the skin on.</summary>
-    public bool ShowSoaringBackdrop => !_useContestSkin;
-
-    private void ApplyTheme()
-    {
-        ThemePalette.Apply(_themeId);
-        if (_useContestSkin)
-            ContestSkin.Apply(_selectedEdition);
-    }
 
     public string ResolutionScale
     {
