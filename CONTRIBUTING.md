@@ -28,8 +28,8 @@ cargo test --workspace
 Some tests need your dump and the decomp. Point them at your files with environment variables:
  
 ```
-set ORAS_ORIG_DIR=C:\path\to\extracted\as-v1.4
-set ORAS_DECOMP_DIR=C:\path\to\oras-decomp
+set ORAS_ORIG_DIR=<path-to-extracted>\as-v1.4
+set ORAS_DECOMP_DIR=<path-to>\oras-decomp
 ```
  
 Without these, the tests that need game data are skipped. They don't fail.

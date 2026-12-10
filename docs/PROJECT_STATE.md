@@ -39,7 +39,7 @@ Build with `--features pica-sw` to render.
 
 Measured on 2026-12-09, release builds with `pica-sw`, input script: A at VBlank 180 and
 240 (Language Select, then "Begin game"), nothing until VBlank 1400, then A once a
-second (`E:\Temp\eonRS\input-gs-title2.txt`).
+second (`<work>\input-gs-title2.txt`).
 
 - **`--interp`, 140M blocks:** block budget at 81.7 s emulated (4904 VBlanks). 35454
   command lists, 1.51M command buffer jumps, 167594 draws, 23.7M triangles, 1.41G
@@ -60,7 +60,7 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
   sets the pace: ~150 ms per VBlank (~460k fragments) in the truck.
 - **Past naming:** with touch taps the name is accepted (svcControlMemory MAP/UNMAP and an
   interworking-veneer entry fixed the two stops after naming). The player gets control in
-  the moving truck at VBlank ~9000 and walks out to the right (`E:\Temp\eonRS\rec-walk.txt`,
+  the moving truck at VBlank ~9000 and walks out to the right (`<work>\rec-walk.txt`,
   recorded live). **Littleroot reached (2026-12-09):** the white screen after the truck was
   audio. A dump of the DSP regions at VBlank ~9700 showed every voice enabled with buffers
   queued but its play position at 0 and its buffer id never changing, so the exit waited
@@ -97,7 +97,7 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
   bag, choose a starter, first battle.
 - **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
   lighting runs.
-- **`--compare`:** **pending.** A 150M-block run (`E:\Temp\eonRS\run-cfg-compare`, binary
+- **`--compare`:** **pending.** A 150M-block run (`<work>\run-cfg-compare`, binary
   `eonrs-boot-compare.exe`, built before lighting) was left running; at VBlank ~271 after
   1 h 15 min. Check its report next session.
 

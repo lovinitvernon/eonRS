@@ -8,7 +8,7 @@
 //!
 //! Inputs (first match wins):
 //!   dump:      $ORAS_ORIG_DIR, <data>/as-v1.4 (eonrs_loader::paths: $EONRS_DATA_DIR or
-//!              E:\Temp\eonRS\data), %LOCALAPPDATA%/eonRS/data/as-v1.4, ../oras-decomp/orig/as-v1.4
+//!              <work>/data), %LOCALAPPDATA%/eonRS/data/as-v1.4, ../oras-decomp/orig/as-v1.4
 //!   atlas:     $ORAS_DECOMP_DIR/config/as-v1.4/functions.csv (default ../oras-decomp)
 //!   switches:  <repo>/.cache/jump_tables.json (optional)
 //!   ISA fixes: <repo>/config/as-v1.4/thumb_atlas_corrections.csv
@@ -52,7 +52,7 @@ pub fn find_inputs() -> Option<Inputs> {
     if let Ok(d) = std::env::var("ORAS_ORIG_DIR") {
         candidates.push(PathBuf::from(d));
     }
-    // Same data folder the launcher/bridge prepare into (E:\Temp\eonRS\data by default),
+    // Same data folder the launcher/bridge prepare into (<work>/data by default),
     // then the pre-move %LOCALAPPDATA%\eonRS\data.
     candidates.push(eonrs_loader::paths::default_data_dir().join("as-v1.4"));
     if let Some(l) = eonrs_loader::paths::legacy_data_dir() {

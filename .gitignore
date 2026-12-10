@@ -22,6 +22,12 @@ exefs/
 *.bcstm
 *.bcmdl
 
+# Local-only launcher test project (kept on disk, not tracked)
+launcher-tests/
+
+# Machine-local config (work dirs, cargo target dir); see .cargo/config.local.toml.example
+.cargo/config.local.toml
+
 # Local caches and databases (derived or user-local)
 .cache/
 *.sqlite3
@@ -34,8 +40,6 @@ exefs/
 *.swp
 .DS_Store
 Thumbs.db
-launcher-tests/bin/
-launcher-tests/obj/
 
 # Python bytecode caches (scripts/)
 __pycache__/

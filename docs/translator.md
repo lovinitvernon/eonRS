@@ -307,7 +307,7 @@ the player's prepared files. The generator (`crates/eonrs-gen/src/lift_all.rs`) 
 the Step 6B-2 Thumb→ARM/data corrections (hash-checked), attaches recovered jump tables,
 and splits the functions into 16 shard crates (`crates/eonrs-game/shards/sNN`) so rustc
 compiles them in parallel. Inputs are
-`$ORAS_ORIG_DIR`, then `<data>s-v1.4` (`$EONRS_DATA_DIR`, default `E:\Temp\eonRS\data`), then `%LOCALAPPDATA%\eonRS\datas-v1.4`, then
+`$ORAS_ORIG_DIR`, then `<data>\as-v1.4` (`$EONRS_DATA_DIR`, default `<work>\data`), then `%LOCALAPPDATA%\eonRS\data\as-v1.4`, then
 `../oras-decomp/orig/as-v1.4`; without a dump (or with `EONRS_SKIP_LIFT=1`) the tables
 are empty and everything still builds. See "Build workflow" below for where the output
 goes and when shards recompile.
@@ -375,7 +375,7 @@ code.bin (`.text`/`.rodata`/`.data`/`.bss`), the main stack below `0x1000_0000` 
 from the ExHeader), config memory, the shared page and TLS, registers the code.bin
 functions, starts at the entry point and writes `boot_report.{md,json}`,
 `hle_calls.csv`, `lift_gaps.csv` and `lift_failed_functions.csv` (default
-`E:\Temp\eonRS\boot-report`).
+`<work>\boot-report`).
 
 ### Media, DSP and threads (Step 8)
 
@@ -438,7 +438,7 @@ bridge decompresses it, checks the CFNT header, the section chain (FINF/TGLP/CWD
 that every internal pointer agrees on one base and lands on the right section, and that
 the glyph sheets fit; it then writes the block NS would build (0x80-byte header:
 status 2 = loaded, region 1, font size; the font at 0x80 with file-relative offsets) to
-`E:\Temp\eonRS\data\system\shared_font.bin` (the data folder). Nothing is written to the repository.
+`<work>\data\system\shared_font.bin` (the data folder). Nothing is written to the repository.
 
 `APT:GetSharedFont` maps that block at `0x1800_0000` and, on the first call, rewrites
 the font's offsets into absolute addresses for the font at `0x1800_0080` (FINF
@@ -497,7 +497,7 @@ cargo build -p eonrs-boot
 ```
 
 **`cargo lift`** (an alias for `cargo run -p eonrs-gen --`) writes the generated Rust to
-the gen dir: `$EONRS_GEN_DIR`, else `<work>\gen` (default `E:\Temp\eonRS\gen`). Nothing
+the gen dir: `$EONRS_GEN_DIR`, else `<work>\gen` (`<work>` is `$EONRS_WORK_DIR`, else `%TEMP%\eonRS`). Nothing
 generated goes into the repository. Per shard it writes `sNN.rs` and `sNN.key`; the key is
 a hash of the shard's function list plus the lifter fingerprint (the sources of
 `eonrs-lift` and `eonrs-gen`). A shard whose key is unchanged is not lifted again, and a

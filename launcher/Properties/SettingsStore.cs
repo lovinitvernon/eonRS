@@ -105,7 +105,7 @@ public static class SettingsStore
     public static string EffectiveModsFolder =>
         string.IsNullOrWhiteSpace(_settings.ModsFolder) ? DefaultModsFolder : _settings.ModsFolder;
     /// <summary>Configured prepared-data folder (settings.json <c>DataFolder</c>); empty means
-    /// <see cref="EonRS.Launcher.Services.WorkPaths.DefaultDataDir"/> (E:\Temp\eonRS\data).</summary>
+    /// <see cref="EonRS.Launcher.Services.WorkPaths.DefaultDataDir"/> (&lt;work&gt;\data).</summary>
     public static string DataFolder
     {
         get => _settings.DataFolder;

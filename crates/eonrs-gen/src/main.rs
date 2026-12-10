@@ -6,7 +6,7 @@
 //! ```
 //!
 //! Output, in `eonrs_loader::paths::gen_dir()` (`$EONRS_GEN_DIR`, default
-//! `E:\Temp\eonRS\gen`):
+//! `<work>/gen`):
 //! - `s00.rs` .. `s15.rs`: one shard crate's lifted functions and tables;
 //! - `sNN.key`: hash of that shard's function list (slots, bounds, ISA, bytes, jump tables)
 //!   and of the lifter/generator sources ([`FINGERPRINT`]);

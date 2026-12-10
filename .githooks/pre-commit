@@ -1,0 +1,13 @@
+#!/bin/sh
+# Refuse commits whose staged files contain absolute machine paths (drive-letter paths,
+# user home folders). Same rule as crates/eonrs-loader/tests/no_abs_paths.rs.
+# Enable once per clone:  git config core.hooksPath .githooks
+# A line that really needs one can carry the marker abs-path-ok.
+pattern='(^|[^A-Za-z0-9])[A-Za-z]:(\\|/([^/]|$))|\\Users\\|/Users/|/home/' # abs-path-ok
+hits=$(git grep --cached -nIE "$pattern" -- . | grep -v 'abs-path-ok')
+if [ -n "$hits" ]; then
+    echo "pre-commit: absolute paths in staged files (use <repo>, <work>, %TEMP% or an env var):" >&2
+    echo "$hits" >&2
+    exit 1
+fi
+exit 0

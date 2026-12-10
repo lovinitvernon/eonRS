@@ -1,0 +1,12 @@
+# Copy to .cargo/config.local.toml (gitignored) and fill in paths for this machine.
+# Tracked files must not name drives or user folders; keep them here instead.
+
+[build]
+# Keep large builds off the system drive, e.g. under %TEMP%\eonRS\target.
+# target-dir = '<work-dir>\target'
+
+[env]
+# Seen by `cargo run`, `cargo test` and build scripts (eonrs_loader::paths, cargo lift).
+# EONRS_WORK_DIR = '<work-dir>'      # default: %TEMP%\eonRS
+# EONRS_DATA_DIR = '<work-dir>\data'
+# EONRS_GEN_DIR  = '<work-dir>\gen'

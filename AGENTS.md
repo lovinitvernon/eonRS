@@ -5,7 +5,7 @@ eonRS is a Rust static recompiler + HLE runtime for Pokémon Alpha Sapphire v1.4
 eonrs-boot, eonrs-diff, launcher. No third-party emulator runtime is used.
 
 ## Research briefs
-- Research briefs are in E:\Projects\docs\research (DSP, PICA200, CRO/RO, save data, input/applets, recomp techniques). 
+- Research briefs are in `../docs/research` next to the repo (DSP, PICA200, CRO/RO, save data, input/applets, recomp techniques). 
 - Before working on one of those areas, read the matching brief. 
 - Treat anything it marks as inferred as unverified and check it against the game's code or Azahar. 
 - Don't copy these files into the repo.
@@ -26,12 +26,17 @@ If two docs conflict, follow the more specific one and report the conflict.
 - Never copy GPL code into the repo; record a provenance link instead.
 
 ## Disk locations
-- Use E:\Temp for caches, builds and temp files, never C:.
-  - Cargo target dir: `E:\Temp\eonRS\target` (set in `.cargo/config.toml`).
-  - Prepared game data: `E:\Temp\eonRS\data` (`as-v1.4`, `system\shared_font.bin`);
-    override with `EONRS_DATA_DIR`. Boot reports: `E:\Temp\eonRS\boot-report`.
-  - Scratch/test dirs go under `%TEMP%` (= `E:\Temp`) or `E:\Temp\eonRS`.
-  - Generated lift (`cargo lift`): `E:\Temp\eonRS\gen`; override with `EONRS_GEN_DIR`.
+- `<work>` is the work root: `$EONRS_WORK_DIR`, else `%TEMP%\eonRS`. Keep caches, builds
+  and temp files off the system drive (point `%TEMP%` or `EONRS_WORK_DIR` elsewhere).
+  - Cargo target dir: `target-dir` in the gitignored `.cargo/config.local.toml` (copy
+    `.cargo/config.local.toml.example`), or `CARGO_TARGET_DIR`; else `<repo>\target`.
+  - Prepared game data: `<work>\data` (`as-v1.4`, `system\shared_font.bin`);
+    override with `EONRS_DATA_DIR`. Boot reports: `<work>\boot-report`.
+  - Scratch/test dirs go under `%TEMP%` or `<work>`.
+  - Generated lift (`cargo lift`): `<work>\gen`; override with `EONRS_GEN_DIR`.
+- Never write absolute drive or user paths into tracked files; use `<repo>`, `<work>`,
+  `%TEMP%` or relative paths. `cargo test -p eonrs-loader --test no_abs_paths` and the
+  `.githooks/pre-commit` hook check this.
 - Moving the dump changes `eonrs_game::ORIG_DIR` (in the generated `meta.rs`), so run
   `cargo lift` again; shards re-lift only if their code or the lifter changed. Don't
   move the dump, the gen dir or `target/` during a build.

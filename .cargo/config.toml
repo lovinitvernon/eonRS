@@ -1,6 +1,7 @@
-# Builds and caches live on E:\Temp, never C: (see AGENTS.md "Disk locations").
-[build]
-target-dir = 'E:\Temp\eonRS\target'
+# Machine-local settings (target dir, work-dir env vars) go in the gitignored
+# .cargo/config.local.toml; copy .cargo/config.local.toml.example to start one.
+# Without it, cargo builds into <repo>/target (see AGENTS.md "Disk locations").
+include = [{ path = "config.local.toml", optional = true }]
 
 # Link with LLVM's lld (`rust-lld`, shipped with the Rust toolchain) instead of link.exe:
 # the boot binary links ~650 MB of lifted shard code, where lld is several times faster.

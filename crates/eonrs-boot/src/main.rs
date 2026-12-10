@@ -11,7 +11,7 @@
 //! be replayed as a test.
 //!
 //! `--dump-frames N` writes up to N presented frames (top screen over bottom, 400x480 PNG)
-//! to `<work>\frames` (`E:\Temp\eonRS\frames` by default). `--input-script` is a testing
+//! to `<work>\frames` (`<work>` = `$EONRS_WORK_DIR`, else `%TEMP%\eonRS`). `--input-script` is a testing
 //! aid that feeds scripted buttons/touch to the HID shared memory, one state per VBlank.
 //!
 //! `--interp` runs every guest function through `eonrs-diff`'s `arm_ref` interpreter with
@@ -25,8 +25,8 @@
 //!
 //! Boots the lifted game from its entry point with the player's prepared files and writes
 //! `boot_report.{md,json}`, `hle_calls.csv`, `lift_gaps.csv` and
-//! `lift_failed_functions.csv` to the output directory (default `E:\Temp\eonRS\boot-report`,
-//! i.e. `eonrs_loader::paths::work_dir()/boot-report`; `$EONRS_WORK_DIR` overrides).
+//! `lift_failed_functions.csv` to the output directory (default
+//! `eonrs_loader::paths::work_dir()/boot-report`; `$EONRS_WORK_DIR` overrides).
 
 use std::path::PathBuf;
 use std::process::ExitCode;

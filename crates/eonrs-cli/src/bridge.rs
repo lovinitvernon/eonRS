@@ -387,7 +387,7 @@ struct DumpSummary {
     has_static_crs: bool,
 }
 
-/// `$EONRS_DATA_DIR`, else `E:\Temp\eonRS\data` (see `eonrs_loader::paths`).
+/// `$EONRS_DATA_DIR`, else `<work>/data` (see `eonrs_loader::paths`).
 fn default_user_data_dir() -> PathBuf {
     eonrs_loader::paths::default_data_dir()
 }

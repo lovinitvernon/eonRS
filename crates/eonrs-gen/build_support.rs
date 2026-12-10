@@ -6,8 +6,7 @@
 use std::path::{Path, PathBuf};
 
 /// `eonrs_loader::paths::gen_dir()`, repeated here: `$EONRS_GEN_DIR`, else
-/// `$EONRS_WORK_DIR/gen`, else `E:\Temp\eonRS\gen` (Windows with an E: drive), else
-/// `<temp>/eonRS/gen`.
+/// `$EONRS_WORK_DIR/gen`, else `<temp>/eonRS/gen`.
 pub fn gen_dir() -> PathBuf {
     for v in ["EONRS_GEN_DIR", "EONRS_WORK_DIR"] {
         println!("cargo:rerun-if-env-changed={v}");
@@ -18,9 +17,6 @@ pub fn gen_dir() -> PathBuf {
     }
     if let Some(p) = env("EONRS_WORK_DIR") {
         return p.join("gen");
-    }
-    if cfg!(windows) && Path::new(r"E:\").is_dir() {
-        return PathBuf::from(r"E:\Temp\eonRS\gen");
     }
     std::env::temp_dir().join("eonRS").join("gen")
 }

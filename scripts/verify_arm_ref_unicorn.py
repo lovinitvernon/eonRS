@@ -542,7 +542,7 @@ def gen_random_vfp_seq(rng: random.Random, length: int) -> bytes:
 
 def main():
     repo = Path(__file__).resolve().parents[1]
-    # Target dir comes from .cargo/config.toml (E:\Temp\eonRS\target), not <repo>/target.
+    # Ask cargo for the target dir: .cargo/config.local.toml or CARGO_TARGET_DIR may move it off <repo>/target.
     meta = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(repo / "Cargo.toml")],
         capture_output=True, text=True,
@@ -559,7 +559,7 @@ def main():
     ap.add_argument("--parts", default="arm,vfp,thumb,media")
     parts = set(ap.parse_args().parts.split(","))
 
-    orig_dir = Path(os.environ.get("ORAS_ORIG_DIR", r"e:\Projects\oras-decomp\orig\as-v1.4"))
+    orig_dir = Path(os.environ.get("ORAS_ORIG_DIR", repo.parent / "oras-decomp" / "orig" / "as-v1.4"))
     proc = subprocess.Popen(
         [str(runner)],
         stdin=subprocess.PIPE,

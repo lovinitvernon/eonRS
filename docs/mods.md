@@ -41,7 +41,7 @@ only once the new package has passed; mods installed as folders are never replac
 For screenshots and testing, `EonRS.Launcher.exe --page mods --hub-list <resolved.json>
 --mods-dir <folder> --screenshot out.png` reads the list from a file and the mods from a
 folder for that run only (`docs/screenshots/hub-sample-resolved.json` is a sample list).
-The download path is tested in `launcher-tests` (`dotnet test`).
+The download path has local launcher unit tests (`launcher-tests/`, not tracked; `dotnet test`).
 
 ## mod.toml
 

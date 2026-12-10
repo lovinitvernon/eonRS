@@ -12,7 +12,7 @@ uses it only with feature `pica-sw`.
 
 | Crate | Owns |
 |---|---|
-| `eonrs-loader` | Reading the player's files: NCSD/CIA/NCCH, ExeFS, RomFS, CRO, BLZ, the v1.4 update. Work and data paths (`paths.rs`: `EONRS_DATA_DIR`, `EONRS_GEN_DIR`, defaults under `E:\Temp\eonRS`). |
+| `eonrs-loader` | Reading the player's files: NCSD/CIA/NCCH, ExeFS, RomFS, CRO, BLZ, the v1.4 update. Work and data paths (`paths.rs`: `EONRS_DATA_DIR`, `EONRS_GEN_DIR`, defaults under `<work>` = `$EONRS_WORK_DIR`, else `%TEMP%\eonRS`). |
 | `eonrs-atlas` | Progress Atlas import (function boundaries, SQLite symbol index, jump tables), ISA relabelling, coverage analysis. |
 | `eonrs-lift` | The ARMv6K → Rust lifter (ARM, Thumb-1, VFPv2, media). `codegen.rs` emits code against `eonrs_cpu`. |
 | `eonrs-cpu` | Guest CPU and memory model: `CpuState`, `GuestMemory`/`PageMap` (paging, write journal), VFP and media helpers, `Halt`, and the `Rt` trait lifted code calls the runtime through. No dependencies. |
@@ -31,16 +31,15 @@ uses it only with feature `pica-sw`.
 | Path | Owns |
 |---|---|
 | `launcher/` | .NET WPF player launcher (`Services/BridgeClient.cs` talks to `eonrs-cli`, `WorkPaths.cs` mirrors the loader's paths). |
-| `launcher-tests/` | Launcher unit tests. |
 | `scripts/` | One-off verification scripts (Thumb atlas audit, `arm_ref` vs Unicorn) and release packaging. |
 | `config/` | Checked-in configuration. |
 | `docs/` | `translator.md` (lifter, runtime and boot design, step history), `plan.md`, `mods.md`, this map and `PROJECT_STATE.md`. |
-| `.cargo/config.toml` | Target dir (`E:\Temp\eonRS\target`), `rust-lld` linker, the `cargo lift` alias. |
+| `.cargo/config.toml` | Includes the gitignored `config.local.toml` (target dir, env vars), `rust-lld` linker, the `cargo lift` alias. |
 
 ## Generated, never committed
 
 | Path | Produced by |
 |---|---|
-| `<gen dir>` (`$EONRS_GEN_DIR`, default `E:\Temp\eonRS\gen`) | `cargo lift` |
-| `E:\Temp\eonRS\target` | cargo |
-| `E:\Temp\eonRS\boot-report` | `eonrs-boot` |
+| `<gen dir>` (`$EONRS_GEN_DIR`, default `<work>\gen`) | `cargo lift` |
+| cargo target dir (`<repo>\target`, or `target-dir` in `.cargo/config.local.toml`) | cargo |
+| `<work>\boot-report` | `eonrs-boot` |
