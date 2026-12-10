@@ -1,0 +1,17 @@
+[package]
+name = "eonrs-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Start of a GPU (wgpu) renderer for PICA200 batches decoded by eonrs-pica. The wgpu device code is behind the `wgpu` feature."
+publish = false
+
+[features]
+# The wgpu device, pipelines and render targets. Off by default: workspace builds and
+# tests do not compile wgpu unless asked (`cargo test -p eonrs-gpu --features wgpu`).
+wgpu = ["dep:wgpu", "dep:pollster"]
+
+[dependencies]
+eonrs-pica = { path = "../eonrs-pica" }
+wgpu = { version = "31", optional = true }
+pollster = { version = "1", optional = true }

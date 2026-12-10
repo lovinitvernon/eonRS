@@ -75,15 +75,50 @@ fn dot3(a: [u8; 3], b: [u8; 3]) -> u8 {
     (s / 255).clamp(0, 255) as u8
 }
 
+/// One combiner stage's registers.
+#[derive(Debug, Clone, Copy)]
+struct Stage {
+    src: u32,
+    opnd: u32,
+    comb: u32,
+    constant: Rgba,
+    scale: u32,
+}
+
+/// The combiner registers, read once per batch instead of once per fragment.
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    update: u32,
+    buffer: Rgba,
+    stages: [Stage; 6],
+}
+
+impl Config {
+    pub fn from_regs(regs: &[u32]) -> Self {
+        Self {
+            update: regs[id::TEXENV_UPDATE_BUFFER as usize],
+            buffer: regs[id::TEXENV_BUFFER_COLOR as usize].to_le_bytes(),
+            stages: std::array::from_fn(|stage| {
+                let r = id::texenv(stage) as usize;
+                Stage { src: regs[r], opnd: regs[r + 1], comb: regs[r + 2], constant: regs[r + 3].to_le_bytes(), scale: regs[r + 4] }
+            }),
+        }
+    }
+}
+
 /// Run the combiner stages for one fragment.
 pub fn run(regs: &[u32], inp: &Inputs) -> Rgba {
-    let update = regs[id::TEXENV_UPDATE_BUFFER as usize];
+    run_config(&Config::from_regs(regs), inp)
+}
+
+/// Run the combiner stages for one fragment with registers already read.
+pub fn run_config(cfg: &Config, inp: &Inputs) -> Rgba {
+    let update = cfg.update;
     let mut previous: Rgba = [0; 4];
-    let mut buffer: Rgba = regs[id::TEXENV_BUFFER_COLOR as usize].to_le_bytes();
+    let mut buffer: Rgba = cfg.buffer;
     let mut next_buffer = buffer;
-    for stage in 0..6 {
-        let r = id::texenv(stage) as usize;
-        let (src, opnd, comb, constant, scale) = (regs[r], regs[r + 1], regs[r + 2], regs[r + 3].to_le_bytes(), regs[r + 4]);
+    for (stage, st) in cfg.stages.iter().enumerate() {
+        let (src, opnd, comb, constant, scale) = (st.src, st.opnd, st.comb, st.constant, st.scale);
         let rgb_src = |k: u32| source((src >> (4 * k)) & 0xF, inp, previous, buffer, constant);
         let a_src = |k: u32| source((src >> (16 + 4 * k)) & 0xF, inp, previous, buffer, constant);
         let rgb_in: [[u8; 3]; 3] = std::array::from_fn(|k| rgb_operand((opnd >> (4 * k)) & 0xF, rgb_src(k as u32)));

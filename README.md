@@ -97,7 +97,8 @@ eonRS is a big, fun reverse-engineering project, and there's room for all kinds 
 - **Reverse engineering:** chase down what the game expects from the hardware.
 - **C++ matching:** match functions in [oras-decomp](https://github.com/lovinitvernon/oras-decomp);
   every match makes eonRS more readable.
-- **Testing and mods:** record replays, try mod ideas, report what breaks.
+- **Testing and mods:** record replays (`dev-play.bat`, see [docs/dev-play.md](docs/dev-play.md)),
+  try mod ideas, report what breaks.
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md), then say hi on
 [Discord](https://discord.gg/ZtCZ435WhP).

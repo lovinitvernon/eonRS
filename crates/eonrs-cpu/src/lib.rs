@@ -362,6 +362,10 @@ impl GuestMemory {
 
     /// Copy guest bytes out (paged or flat).
     pub fn read_bytes(&self, addr: u32, out: &mut [u8]) {
+        if let Some(p) = &self.paged {
+            p.read_bytes(addr, out);
+            return;
+        }
         for (i, b) in out.iter_mut().enumerate() {
             *b = self.read_u8(addr.wrapping_add(i as u32));
         }

@@ -44,3 +44,7 @@ Thumbs.db
 # Python bytecode caches (scripts/)
 __pycache__/
 *.pyc
+
+# dev-play.bat: the local game-folder setting and auto-recorded sessions (docs/dev-play.md)
+dev-play.local.ini
+replays/auto/

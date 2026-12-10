@@ -1,6 +1,8 @@
 //! First boot: map the player's prepared ORAS files into a paged guest address space, start
 //! the lifted code at the entry point under the HLE kernel, and report how far it gets.
 
+#[cfg(feature = "dev")]
+pub mod dev;
 pub mod exec;
 #[cfg(feature = "window")]
 pub mod live;
@@ -56,6 +58,9 @@ pub struct DebugOptions {
     pub trace_until_vblank: u64,
     /// Print the first N fully clipped triangles (`--probe-clipped N`, `pica-sw` only).
     pub probe_clipped: u32,
+    /// Threads the software renderer shades with (`--render-threads N`; 0 = one per
+    /// logical CPU, 1 = on the emulation thread).
+    pub render_threads: usize,
     /// Print every draw's render target, viewport and texture setup inside the trace
     /// window (`--trace-draws`, `pica-sw` only).
     pub trace_draws: bool,
@@ -477,6 +482,7 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         trace_from_vblank: opts.debug.trace_from_vblank,
         trace_until_vblank: opts.debug.trace_until_vblank,
         probe_clipped: opts.debug.probe_clipped,
+        render_threads: opts.debug.render_threads,
         trace_draws: opts.debug.trace_draws,
         render_from_vblank: opts.debug.render_from_vblank,
         stop_at_vblank: opts.debug.stop_at_vblank,
@@ -877,10 +883,12 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
     let missing: Vec<String> = st.unsupported.iter().map(|(k, v)| format!("{k} x{v}")).collect();
     let t = &st.time;
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-    let per_vblank = if os.vblanks == 0 { 0.0 } else { ms(t.total) / os.vblanks as f64 };
+    // Per rendered VBlank: VBlanks before `--render-from-vblank` skip their draws.
+    let rendered = os.vblanks.saturating_sub(os.render_from_vblank.saturating_sub(1));
+    let per_vblank = if rendered == 0 { 0.0 } else { ms(t.total) / rendered as f64 };
     format!(
         "{} command lists ({} buffer jumps), {} draws, {} triangles, {} fragments, {} immediate vertices; geometry shader: {} draws, {} invocations, {} triangles; not implemented: {}
-- Renderer time: {:.1} s total ({:.2} ms per VBlank, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.1} s, GS {:.1} s, triangle setup + fragments {:.1} s\n- Dropped: {:?}",
+- Renderer time: {:.1} s total ({:.2} ms per rendered VBlank over {rendered}, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.1} s, GS {:.1} s, triangle setup + fragments {:.1} s (shading {:.1} s)\n- Renderer threads: {}; {} triangle batches ({} split across threads); textures decoded {}, reused {}\n- Dropped: {:?}",
         st.command_lists,
         st.cmdbuf_jumps,
         st.draws,
@@ -898,6 +906,12 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
         t.vertex.as_secs_f64(),
         t.geometry.as_secs_f64(),
         t.raster.as_secs_f64(),
+        t.shade.as_secs_f64(),
+        os.pica.threads,
+        st.batches,
+        st.parallel_batches,
+        os.pica.textures.decodes,
+        os.pica.textures.reuses,
         st.dropped,
     )
 }

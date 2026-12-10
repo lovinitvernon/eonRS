@@ -42,6 +42,10 @@ fn main() -> ExitCode {
     let mut exec = eonrs_boot::ExecMode::default();
     let mut dump_mem: Vec<(u32, u32)> = Vec::new();
     let (mut dump_frames, mut dump_every, mut frames_dir) = (None, 1u64, None);
+    #[cfg(feature = "dev")]
+    let mut dev_record = false;
+    #[cfg(feature = "dev")]
+    let mut verify_checkpoints: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -156,6 +160,17 @@ fn main() -> ExitCode {
                 i += 1;
             }
             "--window" => window = true,
+            #[cfg(feature = "dev")]
+            "--dev-record" => dev_record = true,
+            #[cfg(feature = "dev")]
+            "--verify-checkpoints" => {
+                let Some(path) = args.get(i + 1) else {
+                    eprintln!("--verify-checkpoints FILE");
+                    return ExitCode::FAILURE;
+                };
+                verify_checkpoints = Some(PathBuf::from(path));
+                i += 1;
+            }
             "--trace-gx" => debug.trace_gx = true,
             "--trace-hle" => debug.trace_hle = true,
             "--trace-draws" => debug.trace_draws = true,
@@ -164,6 +179,16 @@ fn main() -> ExitCode {
                     Some(v) => debug.probe_clipped = v,
                     None => {
                         eprintln!("--probe-clipped N");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
+            "--render-threads" => {
+                match args.get(i + 1).and_then(|v| v.parse().ok()) {
+                    Some(v) => debug.render_threads = v,
+                    None => {
+                        eprintln!("--render-threads N  (0 = one per logical CPU, 1 = no extra threads)");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -209,6 +234,9 @@ fn main() -> ExitCode {
                 eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
                 eprintln!("       input: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y] [circle X Y]` fed to the HID rings; [--input-record FILE] save the input in that format; [--input-follow FILE] also apply lines appended to FILE while running (current VBlank in FILE.vblank)");
                 eprintln!("       live: [--window] play in a window at 60 Hz (needs --features window; no block budget unless --max-blocks)");
+                eprintln!("       renderer: [--render-threads N] software renderer threads (default: one per logical CPU; 1 = none)");
+                #[cfg(feature = "dev")]
+                eprintln!("       dev: [--dev-record] with --window, record the session to replays/auto/<UTC time>.txt, F5 marks a checkpoint; [--verify-checkpoints FILE] replay FILE headless and check its checkpoints' frames");
                 eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");
                 return ExitCode::SUCCESS;
             }
@@ -231,18 +259,66 @@ fn main() -> ExitCode {
     if let Err(e) = eonrs_boot::write_lift_report(&out) {
         eprintln!("writing lift report: {e}");
     }
+    #[cfg(feature = "dev")]
+    let checkpoints = if dev_record {
+        if !window {
+            eprintln!("--dev-record records a --window session; add --window");
+            return ExitCode::FAILURE;
+        }
+        if debug.input_record.is_some() {
+            eprintln!("--dev-record picks its own file; leave out --input-record");
+            return ExitCode::FAILURE;
+        }
+        let path = eonrs_boot::dev::auto_path(std::path::Path::new(eonrs_boot::dev::AUTO_DIR), std::time::SystemTime::now());
+        // Shown to the player: absolute, with the platform's separators.
+        let path: PathBuf = std::path::absolute(&path).unwrap_or(path).components().collect();
+        debug.input_record = Some(path);
+        Some(eonrs_boot::dev::Checkpoints::default())
+    } else {
+        None
+    };
+    #[cfg(feature = "dev")]
+    if let Some(file) = verify_checkpoints {
+        return verify(file, orig, out, max_blocks, shared_font, debug, exec);
+    }
     let max_blocks = max_blocks.unwrap_or(if window { 0 } else { 200_000_000 });
     let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks, log_limit: 200_000, shared_font, debug, exec };
     if window {
         #[cfg(feature = "window")]
         {
-            let r = eonrs_boot::live::run(move |live| match eonrs_boot::boot_with(&opts, Some(live)) {
-                Ok(report) => {
-                    write_reports(&out, &report);
-                    format!("{}: {}", report.stop_kind, report.stop_detail)
+            #[allow(unused_mut)]
+            let mut options = eonrs_boot::live::Options::default();
+            #[cfg(feature = "dev")]
+            let recorded = opts.debug.input_record.clone().filter(|_| checkpoints.is_some());
+            #[cfg(feature = "dev")]
+            if let Some(path) = &recorded {
+                let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                options.title_prefix = format!("REC {name}");
+                options.checkpoints = checkpoints.clone();
+                eprintln!("dev-record: recording to {} (F5 marks a checkpoint)", path.display());
+            }
+            let r = eonrs_boot::live::run(
+                move |live| match eonrs_boot::boot_with(&opts, Some(live)) {
+                    Ok(report) => {
+                        write_reports(&out, &report);
+                        format!("{}: {}", report.stop_kind, report.stop_detail)
+                    }
+                    Err(e) => format!("boot failed to start: {e}"),
+                },
+                options,
+            );
+            #[cfg(feature = "dev")]
+            if let (Some(path), Some(list)) = (&recorded, &checkpoints) {
+                let list = list.lock().unwrap().clone();
+                if let Err(e) = eonrs_boot::dev::append_checkpoints(path, &list) {
+                    eprintln!("dev-record: adding checkpoints to {}: {e}", path.display());
                 }
-                Err(e) => format!("boot failed to start: {e}"),
-            });
+                if path.exists() {
+                    println!("dev-record: replay saved to {} ({} checkpoints)", path.display(), list.len());
+                } else {
+                    println!("dev-record: no replay was written (the run stopped before input started)");
+                }
+            }
             return match r {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -268,6 +344,79 @@ fn main() -> ExitCode {
     };
     write_reports(&out, &report);
     ExitCode::SUCCESS
+}
+
+/// `--verify-checkpoints FILE`: replay FILE headless (its input is the script) to its
+/// last checkpoint and compare the frame at each checkpoint with the recorded hash.
+#[cfg(feature = "dev")]
+fn verify(
+    file: PathBuf,
+    orig: PathBuf,
+    out: PathBuf,
+    max_blocks: Option<u32>,
+    shared_font: Option<PathBuf>,
+    mut debug: eonrs_boot::DebugOptions,
+    exec: eonrs_boot::ExecMode,
+) -> ExitCode {
+    use eonrs_boot::dev;
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("--verify-checkpoints {}: {e}", file.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let (script, points) = match (eonrs_runtime::hle::hid::parse_input_script(&text), dev::parse_checkpoints(&text)) {
+        (Ok(s), Ok(p)) => (s, p),
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("--verify-checkpoints {}: {e}", file.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(last) = points.iter().map(|c| c.vblank).max() else {
+        eprintln!("--verify-checkpoints {}: no `# checkpoint` lines", file.display());
+        return ExitCode::FAILURE;
+    };
+    debug.input_script = script;
+    if debug.stop_at_vblank == 0 || debug.stop_at_vblank > last {
+        debug.stop_at_vblank = last;
+    }
+    let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks: max_blocks.unwrap_or(0), log_limit: 200_000, shared_font, debug, exec };
+    let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let verifier = dev::Verifier::new(points.clone(), results.clone());
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || eonrs_boot::boot_with(&opts, Some(Box::new(verifier))))
+        .unwrap();
+    match handle.join().unwrap() {
+        Ok(report) => write_reports(&out, &report),
+        Err(e) => {
+            eprintln!("boot failed to start: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let checked = dev::verify_results(&points, &results.lock().unwrap());
+    let mut ok = true;
+    for c in &checked {
+        let verdict = match c.got {
+            Some(h) if h == c.expected.hash => "same frame".to_string(),
+            Some(h) => {
+                ok = false;
+                format!("DIFFERENT frame {h:016X}")
+            }
+            None => {
+                ok = false;
+                "not reached".to_string()
+            }
+        };
+        println!("checkpoint VBlank {} {:016X}: {verdict}", c.expected.vblank, c.expected.hash);
+    }
+    println!("verify-checkpoints: {} of {} match", checked.iter().filter(|c| c.got == Some(c.expected.hash)).count(), checked.len());
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn write_reports(out: &std::path::Path, report: &eonrs_boot::BootReport) {

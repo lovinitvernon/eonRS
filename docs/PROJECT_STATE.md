@@ -13,7 +13,13 @@ the boot renders Language Select, the title logo and the opening dialogue. See "
 PICA200 renderer (Step 11)" in [translator.md](translator.md). Step 11b adds geometry
 shaders (point, fixed and variable input modes, EMIT/SETEMIT) and geometry primitive mode,
 plus renderer stage timings and drop counters in the boot report; see "Geometry shaders
-and renderer diagnostics (Step 11b)". Step 11c follows command buffer jumps (0x238-0x23D) and fills CFG block 0x00050005 (stereo camera settings), which brought the 3D title and intro scenes; see "Command buffer jumps and the stereo camera block (Step 11c)". Step 11d adds fragment lighting, render-target/texture coherency, `--trace-draws`, fixes switch cases the atlas split off (lifted fault at VBlank 6250) and pins the `diff_arm_200` case set; see "Fragment lighting, render target coherency, switch case extension (Step 11d)". Step 11 also pins the
+and renderer diagnostics (Step 11b)". Step 11c follows command buffer jumps (0x238-0x23D) and fills CFG block 0x00050005 (stereo camera settings), which brought the 3D title and intro scenes; see "Command buffer jumps and the stereo camera block (Step 11c)". Step 11d adds fragment lighting, render-target/texture coherency, `--trace-draws`, fixes switch cases the atlas split off (lifted fault at VBlank 6250) and pins the `diff_arm_200` case set; see "Fragment lighting, render target coherency, switch case extension (Step 11d)". Step 12 makes the
+renderer fast enough for live play in most scenes: a draw's triangles are shaded as one
+batch split into row bands across threads (byte-identical to one thread), decoded textures
+are kept across command lists, guest bulk reads copy a page at a time; a wgpu renderer is
+started in `crates/eonrs-gpu` (feature `wgpu`, not wired in) and developer builds record
+every live session (`dev-play.bat`, [dev-play.md](dev-play.md)); see "Renderer speed:
+threaded shading, texture cache, dev recording (Step 12)". Step 11 also pins the
 `diff_vfp_50` cases, fixes misaligned ARM lift records and makes `--compare` skip calls
 that span a CRO unmap.
 
@@ -25,7 +31,11 @@ arrows=circle pad), gamepads (positional, left stick=circle pad) and the mouse o
 bottom screen (touch). `--input-record FILE` saves the merged input in the input-script
 format (`<vblank> <buttons> [touch x y] [circle x y]`), so a session replays with
 `--input-script FILE`. `--render-from-vblank N` also works live, to skip to a scene. Headless sessions:
-`--input-follow FILE` reads lines appended to FILE while the run goes (current VBlank in
+`--render-threads N` sets the renderer's threads (default: logical CPUs).
+Developer builds (`--features dev`, never player builds) add `--dev-record`: each
+`--window` session writes `replays/auto/<UTC time>.txt`, F5 marks a checkpoint (VBlank +
+frame hash), and `--verify-checkpoints FILE` replays it headless and compares the frames;
+`dev-play.bat` builds and starts this. `--input-follow FILE` reads lines appended to FILE while the run goes (current VBlank in
 `FILE.vblank`; creating `FILE.stop` ends the run) and `--stop-at-vblank N` stops at a
 VBlank. `crates/eonrs-diff/examples/ref_call.rs` runs one guest function under the
 reference interpreter on memory dumps.
@@ -53,6 +63,12 @@ second (`<work>\input-gs-title2.txt`).
   naming keyboard (DllStrInput), where the A-every-second script keeps entering "!" and
   the game answers "You can't enter that name". No lift fault before that. Earlier
   lifted frames (to VBlank 4890) matched `--interp` byte for byte.
+- **Live after Step 12 (2026-12-10):** the truck (`01-house` replayed, draws from VBlank
+  8900) plays at 14-18 fps, 46-60% speed (before: 3-4 fps, 10-13%). From power-on with the renderer
+  on: Language Select ~30 fps at ~50% speed, the opening and title 3D 10-19 fps at 33-63%
+  (not yet measured before/after with a sampler; the early 2D screens being at 50% is
+  unexplained). A session recorded live with `--dev-record` replays to the same frame
+  at each checkpoint (`--verify-checkpoints`: 2 of 2; a tampered hash fails).
 - **Live (`--window`, lifted, 2026-12-09):** with draws skipped
   (`--render-from-vblank 8900`) the boot holds 100% speed and ~30 fps (the game presents
   every other VBlank) up to the truck. With the renderer on: 3-6 fps at 7-10% speed on the
@@ -95,8 +111,9 @@ second (`<work>\input-gs-title2.txt`).
   and his bag lies on the ground (VBlank ~32880). No faults or HLE gaps on the way.
   Replays `03-outside` (20200), `04-may` (27740), `05-route101` (32880). Next: open the
   bag, choose a starter, first battle.
-- **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
-  lighting runs.
+- **Renderer time:** ~205 ms per VBlank (12x realtime) over the 82 s boot before Step 12.
+  Truck scene (`01-house`, VBlanks 8900-9200, headless, 16 threads): 142 ms per VBlank
+  before Step 12, 27.6 ms after (5.2x); frames byte-identical.
 - **`--compare`:** **pending.** A 150M-block run (`<work>\run-cfg-compare`, binary
   `eonrs-boot-compare.exe`, built before lighting) was left running; at VBlank ~271 after
   1 h 15 min. Check its report next session.
@@ -114,7 +131,8 @@ second (`<work>\input-gs-title2.txt`).
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
 | CFG stubs | Blocks 0x00030001, 0x000B0001-3, 0x000C0000/1 still answer zeros. | Fill from documented defaults when a title reads a value it uses. |
 | Other GPU features | Fog/gas, procedural textures, cube/shadow textures, mipmaps and 32x32 block targets are not implemented; none counted in 82 s of boot. | Implement when the report counts one. |
-| Renderer speed | Live play runs at 7-30% speed with the renderer on. ~205 ms per VBlank over the 82 s run (12x realtime) now that 3D scenes draw; 93% in triangle setup + fragments; slowest list ~1 s. Not profiled with a sampler. | Profile the fragment loop (attribute interpolation for all 24 semantics, per-fragment register decoding in TEV/`write_fragment`, bilinear sampling); then split rendering across threads or the Vulkan path. |
+| Renderer speed | Step 12: shading on all cores. Truck: 27.6 ms per VBlank (was 142), live 46-60% speed. Left: shading 4.8 s, triangle setup 0.6 s, vertex 1.0 s, list overhead ~1.9 s per 301 VBlanks. | For 60 Hz: move shading to the GPU (`crates/eonrs-gpu`: GPU-resident targets synced with guest memory at display transfers and texture reads, then TEV stages 1-5, lighting, stencil); meanwhile parallelise vertex loading/shading per draw. |
+| GPU renderer | `crates/eonrs-gpu` (feature `wgpu`) draws batches with blending, depth, alpha test and TEV stage 0 (vertex colour x texture 0); matches the software renderer on a test scene. Not wired into the runtime. | Keep render targets on the GPU, write back on display transfer / texture read, select it with a flag in `--window`. |
 | `UnloadCRO` | Unlists and unmaps only; imports others took from the module are not unlinked, and the buffer is not un-rebased. | Implement when a reload of the same CRO or a stale import shows up. |
 | `--compare` and unmaps | A lifted call that spans a CRO unmap is skipped (the reference would fault in the unmapped module); counted as "with an unmap". `UnloadCRO` clears the module base so a CRO loaded at the same address resolves correctly. | Fine as long as the count stays small. |
 | Lift gaps | Untranslated sites and failed records are listed in the boot report. Odd-size ARM records are rounded to whole instructions; switch cases past a record's end are lifted (extension fallback) or registered as derived entries. | Fix when a run reaches one; use a build without `pica-sw` for fault hunting. |

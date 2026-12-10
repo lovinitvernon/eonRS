@@ -70,6 +70,10 @@ pub struct PicaStats {
     pub dropped: Dropped,
     /// Features a draw used that this renderer does not implement, with use counts.
     pub unsupported: BTreeMap<&'static str, u64>,
+    /// Triangle batches shaded (one per draw or immediate-mode run), and how many of
+    /// them were split across threads.
+    pub batches: u64,
+    pub parallel_batches: u64,
 }
 
 /// Triangles and fragments a draw produced but did not write, by cause.
@@ -94,6 +98,9 @@ pub struct StageTimes {
     pub vertex: Duration,
     pub geometry: Duration,
     pub raster: Duration,
+    /// The part of `raster` spent shading batches (fragments; on the thread pool when a
+    /// batch is split), the rest is triangle setup on the calling thread.
+    pub shade: Duration,
     /// The slowest single command list.
     pub max_list: Duration,
 }
@@ -127,6 +134,17 @@ pub struct Pica {
     /// Debug option (off by default): run command lists for their register state but
     /// draw nothing, to reach a late point of a boot fast (`--render-from-vblank`).
     pub skip_draws: bool,
+    /// Decoded textures, kept across command lists (checked against memory per list).
+    pub textures: TextureCache,
+    /// Triangles of the current draw waiting to be shaded together.
+    batch: Option<(raster::DrawState, Vec<raster::Tri>)>,
+    /// Threads that shade a batch (1 = shade on the calling thread). Defaults to the
+    /// number of logical CPUs.
+    pub threads: usize,
+    pool: Option<rayon::ThreadPool>,
+    /// Another renderer that sees every batch before it is shaded here (`eonrs-gpu`,
+    /// feature `wgpu`). `None` by default.
+    pub sink: Option<Box<dyn raster::BatchSink>>,
 }
 
 impl Default for Pica {
@@ -149,6 +167,11 @@ impl Default for Pica {
             luts: lighting::Luts::default(),
             trace_draws: false,
             skip_draws: false,
+            textures: TextureCache::default(),
+            batch: None,
+            threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
+            pool: None,
+            sink: None,
         }
     }
 }
@@ -165,12 +188,15 @@ enum Flow {
 /// Guard against command buffers that jump to each other forever.
 const MAX_JUMPS: u64 = 1 << 16;
 
-/// Work state that lives for one command list: cached render targets and decoded textures.
+/// Work state that lives for one command list: the render targets loaded from memory.
 pub(crate) struct Frame<'m> {
     pub(crate) mem: &'m mut dyn GpuMem,
     pub(crate) targets: Targets,
-    pub(crate) textures: TextureCache,
 }
+
+/// A batch whose triangles' bounding boxes cover fewer pixels than this is shaded on the
+/// calling thread: splitting it would cost more than it saves.
+const PARALLEL_MIN_PIXELS: u64 = 4096;
 
 impl Pica {
     pub fn new() -> Self {
@@ -187,7 +213,8 @@ impl Pica {
     pub fn run_command_list(&mut self, words: &[u32], mem: &mut dyn GpuMem) {
         self.stats.command_lists += 1;
         let start = Instant::now();
-        let mut frame = Frame { mem, targets: Targets::default(), textures: TextureCache::default() };
+        self.textures.begin_list();
+        let mut frame = Frame { mem, targets: Targets::default() };
         // A jump replaces the list being run (the Citra/Azahar convention; GBATEK says only
         // that execution starts at the buffer's address); a buffer returns by jumping back.
         let mut list: std::borrow::Cow<[u32]> = std::borrow::Cow::Borrowed(words);
@@ -237,6 +264,7 @@ impl Pica {
             }
         }
         self.stats.cmdbuf_jumps += jumps;
+        self.flush_batch(&mut frame);
         frame.targets.flush(frame.mem);
         let took = start.elapsed();
         self.stats.time.total += took;
@@ -256,6 +284,10 @@ impl Pica {
 
     /// Write one register with a byte-enable mask and run what the write triggers.
     fn write_reg(&mut self, reg: u32, value: u32, mask: u32, frame: &mut Frame) -> Flow {
+        // A batch shares one register state: any write but immediate-mode vertex data ends it.
+        if self.batch.is_some() && !(id::FIXEDATTRIB_DATA0..=id::FIXEDATTRIB_DATA2).contains(&reg) {
+            self.flush_batch(frame);
+        }
         let Some(slot) = self.regs.get_mut(reg as usize) else { return Flow::Next };
         let bytes: u32 = (0..4).filter(|b| mask >> b & 1 != 0).map(|b| 0xFFu32 << (8 * b)).sum();
         *slot = (*slot & !bytes) | (value & bytes);
@@ -265,7 +297,7 @@ impl Pica {
             id::CMDBUF_JUMP0 | id::CMDBUF_JUMP1 => return Flow::Jump(reg - id::CMDBUF_JUMP0),
             id::RENDERBUFFER_INVALIDATE | id::RENDERBUFFER_FLUSH => {
                 frame.targets.flush(frame.mem);
-                frame.textures.clear();
+                self.textures.clear();
             }
             id::LIGHTING_LUT_DATA0..=id::LIGHTING_LUT_DATA7 => {
                 let index = &mut self.regs[id::LIGHTING_LUT_INDEX as usize];
@@ -511,13 +543,98 @@ impl Pica {
             };
             self.assemble(&out, &mut assembler, frame);
         }
+        self.flush_batch(frame);
     }
 
+    /// Set up one triangle and add it to the open batch (opened for the current
+    /// registers if there is none).
     fn draw_triangle(&mut self, tri: &[OutputVertex; 3], frame: &mut Frame) {
         self.stats.triangles += 1;
+        if self.skip_draws {
+            return;
+        }
         let start = Instant::now();
-        let fragments = raster::draw_triangle(self, tri, frame);
+        let (state, mut tris) = match self.batch.take() {
+            Some(b) => b,
+            None => match raster::begin_batch(self, frame) {
+                Some(state) => (state, Vec::new()),
+                None => {
+                    self.stats.time.raster += start.elapsed();
+                    return;
+                }
+            },
+        };
+        raster::setup_triangle(self, &state, tri, &mut tris);
+        self.batch = Some((state, tris));
         self.stats.time.raster += start.elapsed();
-        self.stats.fragments += fragments;
+    }
+
+    /// Shade the open batch into the render targets: on this thread when it is small,
+    /// else split into bands of 8-pixel tile rows shaded in parallel. Bands own disjoint
+    /// rows and keep the triangles' order, so the result is the same either way.
+    fn flush_batch(&mut self, frame: &mut Frame) {
+        let Some((state, tris)) = self.batch.take() else { return };
+        if tris.is_empty() {
+            return;
+        }
+        let start = Instant::now();
+        self.stats.batches += 1;
+        if let Some(sink) = &mut self.sink {
+            sink.batch(&raster::export(&state, &tris));
+        }
+        let pixels: u64 = tris.iter().map(|t| u64::from(t.max_x - t.min_x) * u64::from(t.max_y - t.min_y)).sum();
+        let fb = state.fb;
+        let mut counts = raster::FragCounts::default();
+        let (mut color_dirty, mut depth_dirty) = (false, false);
+        if self.threads <= 1 || pixels < PARALLEL_MIN_PIXELS {
+            let mut bands = frame.targets.bands(&fb, u32::MAX);
+            for band in &mut bands {
+                counts.add(&raster::rasterize(&state, &self.luts, tris.iter(), band));
+                let (c, d) = band.dirty();
+                (color_dirty, depth_dirty) = (color_dirty | c, depth_dirty | d);
+            }
+        } else {
+            self.stats.parallel_batches += 1;
+            if self.pool.as_ref().is_none_or(|p| p.current_num_threads() != self.threads) {
+                self.pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads).thread_name(|i| format!("pica-raster-{i}")).build().ok();
+            }
+            let mut bands = frame.targets.bands(&fb, 1);
+            // Bin the triangles: each band gets the ones whose rows it holds, in order.
+            let mut bins: Vec<Vec<u32>> = vec![Vec::new(); bands.len()];
+            for (i, t) in tris.iter().enumerate() {
+                for (band, bin) in bands.iter().zip(&mut bins) {
+                    if t.min_y < band.y1 && t.max_y > band.y0 {
+                        bin.push(i as u32);
+                    }
+                }
+            }
+            let (luts, state, tris) = (&self.luts, &state, &tris);
+            let shade = |(band, bin): (&mut fragment::Band, &Vec<u32>)| {
+                let n = raster::rasterize(state, luts, bin.iter().map(|&i| &tris[i as usize]), band);
+                (n, band.dirty())
+            };
+            let results: Vec<_> = match &self.pool {
+                Some(pool) => pool.install(|| {
+                    use rayon::prelude::*;
+                    bands.par_iter_mut().zip(bins.par_iter()).map(shade).collect()
+                }),
+                None => bands.iter_mut().zip(bins.iter()).map(shade).collect(),
+            };
+            for (n, (c, d)) in results {
+                counts.add(&n);
+                (color_dirty, depth_dirty) = (color_dirty | c, depth_dirty | d);
+            }
+        }
+        frame.targets.mark_dirty(color_dirty, depth_dirty);
+        self.stats.fragments += counts.written;
+        let d = &mut self.stats.dropped;
+        d.scissor += counts.scissor;
+        d.alpha_test += counts.alpha_test;
+        d.stencil_test += counts.stencil_test;
+        d.depth_test += counts.depth_test;
+        d.masked += counts.masked;
+        let took = start.elapsed();
+        self.stats.time.raster += took;
+        self.stats.time.shade += took;
     }
 }

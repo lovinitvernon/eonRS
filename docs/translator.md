@@ -985,3 +985,58 @@ Built with `--features pica-sw`, `tests/replays.rs` renders the last 30 VBlanks 
 replay and fails a top screen of one colour. `02-clock` now stops at 15460 (message on
 screen); new replays `03-outside` (20200), `04-may` (27740) and `05-route101` (32880)
 continue to Birch on Route 101.
+
+### Renderer speed: threaded shading, texture cache, dev recording (Step 12, 2026-12-10)
+
+Measured first (release, lifted, `01-house.txt` replay, draws from VBlank 8900 to 9200 in
+the truck, headless). Before: 42.6 s of renderer time for 301 VBlanks (142 ms each);
+triangle setup + fragments 38.9 s (91%), vertex load + vertex shader 1.1 s (2.6%), the rest
+command-list overhead. The fragment loop was the cost, so it was split across threads; the
+shader interpreter was left as it is (see "uncertainty" below).
+
+- **Batches.** A draw (or an immediate-mode run) no longer shades triangle by triangle.
+  `raster::begin_batch` snapshots what every triangle shares (registers, render target,
+  texture units, lighting setup, TEV registers decoded once), `setup_triangle` clips,
+  projects and culls into a list, and `Pica::flush_batch` shades the list. Any register
+  write other than `FIXEDATTRIB_DATA` (immediate-mode vertex data), the end of a draw and
+  the end of a list flush the batch, so a batch never sees two register states.
+- **Bands.** A batch whose triangle boxes cover 4096 pixels or more is shaded on a rayon
+  pool: the colour and depth buffers are split at stored 8-pixel tile rows
+  (`Targets::bands`, disjoint byte ranges), each band shades the triangles that touch its
+  rows, in order. Each pixel is still written by one thread in triangle order, so the
+  result is the same as one thread (test `threaded_shading_matches_one_thread_byte_for_byte`;
+  the truck frames above are byte-identical across the old build, 1 thread and 16).
+  `--render-threads N` sets the pool (default: logical CPUs; 1 = on the emulation thread).
+- **Texture cache across lists.** Decoded textures used to live for one command list. Now
+  `TextureCache` keeps them: the first use in each list reads the raw bytes and compares
+  them with the bytes they were decoded from (a read and a compare instead of a decode);
+  render-target write-backs that overlap an entry force that check again within a list.
+  Truck run: 43 decodes, 11507 reuses.
+- **Bulk guest reads.** `GuestMemory::read_bytes` copied byte by byte with a page lookup
+  each; it now copies a page at a time (`PageMap::read_bytes`), which every render-target
+  load, texture read and screen decode uses.
+
+After (same run): 1 thread 32.5 s (108 ms per VBlank, -24%); 16 threads 8.8 s
+(29.3 ms, 4.8x faster), of which setup + fragments 5.8 s and vertex 1.0 s.
+
+**GPU start (`crates/eonrs-gpu`).** `raster::BatchSink` receives every batch as
+window-space vertices (`BatchView`) before software shading; `eonrs-gpu` translates the
+batch registers to a wgpu pipeline (blend factors and equations, depth function and
+writes, colour mask, alpha test, TEV stage 0 as vertex colour, texture 0 or their product)
+and draws into one GPU colour/depth target per PICA colour address. Behind feature `wgpu`;
+`cargo test -p eonrs-gpu --features wgpu` draws a depth-tested scene both ways and compares
+(0 of 4096 pixels differ on an RTX 3060). Not wired into the runtime: GPU targets are not
+written back to guest memory, and TEV stages 1-5, lighting, stencil, logic ops and
+textures 1-2 are counted as unsupported.
+
+**Dev recording (feature `dev`).** `--dev-record` with `--window` records the merged input
+to `replays/auto/<UTC time>.txt`, shows `REC <file>` in the title and prints the path at
+exit. F5 marks a checkpoint: the VBlank and the FNV-1a hash of the last presented frame,
+appended as `# checkpoint <vblank> <hash>` comment lines (the file stays a valid input
+script). `--verify-checkpoints FILE` replays FILE headless through a `Live` front end that
+hashes the same frame at each checkpoint. Player builds compile neither the flags nor the
+key. `dev-play.bat` wraps it (see `docs/dev-play.md`).
+
+Uncertainty: the shader interpreter decodes each instruction's fields per vertex; with
+2-3% of renderer time in the vertex stage, caching decoded shaders was not worth the risk
+in this step. It becomes worth measuring once fragments move to the GPU.

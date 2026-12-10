@@ -145,6 +145,8 @@ pub struct BootConfig {
     pub trace_hle: bool,
     /// Software renderer probe: print this many fully clipped triangles (`--probe-clipped N`).
     pub probe_clipped: u32,
+    /// Software renderer threads (`--render-threads N`; 0 = one per logical CPU).
+    pub render_threads: usize,
     /// Software renderer trace: print every draw's setup inside the trace window
     /// (`--trace-draws`).
     pub trace_draws: bool,
@@ -348,6 +350,9 @@ impl Os {
             pica: {
                 let mut pica = Box::<eonrs_pica::Pica>::default();
                 pica.vs.probe_uniforms = cfg.probe_clipped > 0;
+                if cfg.render_threads > 0 {
+                    pica.threads = cfg.render_threads;
+                }
                 pica
             },
             probe_clipped: cfg.probe_clipped,
