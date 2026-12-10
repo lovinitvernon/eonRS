@@ -1179,3 +1179,22 @@ before and after. After: truck 18.3 ms per VBlank, 28.2 fps (94%, up from 22.6 f
 
 Also seen: the pacer sleeps 0.3-1 ms per VBlank even when the run is behind, because it
 paces each VBlank and cheap and expensive VBlanks alternate.
+
+**Vertex shader per draw on all cores.** Without a geometry shader, a draw now reads all
+its indices first, loads each distinct vertex once in first-use order (on the calling
+thread: guest memory access is not shared), runs the vertex shader on them on the
+renderer pool (`par_iter` in chunks of at least 32, draws of 128+ distinct vertices; the
+shader keeps no state between vertices, so outputs equal a serial run) and assembles in
+index order. An unmapped index buffer still stops the draw after the vertices before it.
+The boot report and `--profile-frames` show the load part separately. Headless truck
+(`--gpu`, 8900-9200): vertex 1.0 s -> 0.53 s (load 0.06 s), renderer 17.6 -> 13.9 ms per
+VBlank. `01-house` frames (377 dumps, software and `--gpu`) byte-identical. Live:
+truck 28.2 -> 29.8 fps (100%, paced, 4.4 ms per VBlank to spare); Littleroot 21.9 ->
+28.2 fps (94%), 17.8 ms per VBlank of which vertex 3.2, setup 3.1, batches 2.1, list rest
+2.1, GX write-back 3.0, game 1.9, HLE 1.7.
+
+Not done: caching vertex loads across frames. Loading is 0.06 s of the 0.53 s (0.2 ms per
+VBlank) and a safe cache would have to compare the buffer bytes each draw anyway, so it
+would save only the decode. Loads now all happen before the draw's first triangle opens a
+batch; a vertex buffer that overlaps a render target written back by that batch's texture
+sync would see the older bytes (not seen in this game).

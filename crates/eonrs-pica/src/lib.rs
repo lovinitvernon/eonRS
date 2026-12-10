@@ -95,7 +95,10 @@ pub struct Dropped {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StageTimes {
     pub total: Duration,
+    /// Vertex loading and the vertex shader.
     pub vertex: Duration,
+    /// The part of `vertex` spent loading attributes from memory.
+    pub vertex_load: Duration,
     pub geometry: Duration,
     pub raster: Duration,
     /// The part of `raster` spent shading batches (fragments; on the thread pool when a
@@ -200,6 +203,11 @@ pub(crate) struct Frame<'m> {
 /// A batch whose triangles' bounding boxes cover fewer pixels than this is shaded on the
 /// calling thread: splitting it would cost more than it saves.
 const PARALLEL_MIN_PIXELS: u64 = 4096;
+
+/// A draw with fewer distinct vertices than this runs its vertex shader on the calling
+/// thread; larger ones go to the renderer pool in chunks of at least `VERTEX_CHUNK`.
+const PARALLEL_MIN_VERTICES: usize = 128;
+const VERTEX_CHUNK: usize = 32;
 
 impl Pica {
     pub fn new() -> Self {
@@ -545,6 +553,10 @@ impl Pica {
         let index_addr = loader.base.wrapping_add(index_cfg & 0x0FFF_FFFF);
         let wide = index_cfg >> 31 != 0;
         let mut assembler = PrimitiveAssembler::default();
+        if !gs && self.probe_clipped == 0 {
+            self.draw_vertices(indexed, &loader, frame, &mut assembler);
+            return;
+        }
         let mut cache: std::collections::HashMap<u32, [Vec4; 16]> = std::collections::HashMap::new();
         for n in 0..count.min(0x10_0000) {
             let index = if indexed {
@@ -580,6 +592,75 @@ impl Pica {
                 }
             };
             self.assemble(&out, &mut assembler, frame);
+        }
+        self.flush_batch(frame);
+    }
+
+    /// The draw's vertices without a geometry shader: read the indices, load each distinct
+    /// vertex once (in first-use order), run the vertex shader on them (in parallel on the
+    /// renderer pool when there are enough), then assemble in index order. The shader
+    /// keeps no state between vertices, so the outputs are the same as running them one by
+    /// one. An unmapped index buffer stops the draw after the vertices before it, leaving
+    /// the batch open, as a vertex-by-vertex loop would.
+    fn draw_vertices(&mut self, indexed: bool, loader: &vertex::Loader, frame: &mut Frame, assembler: &mut PrimitiveAssembler) {
+        let count = self.regs[id::NUMVERTICES as usize].min(0x10_0000);
+        let first = self.regs[id::VERTEX_OFFSET as usize];
+        let index_cfg = self.regs[id::INDEXBUFFER_CONFIG as usize];
+        let index_addr = loader.base.wrapping_add(index_cfg & 0x0FFF_FFFF);
+        let wide = index_cfg >> 31 != 0;
+        let start = Instant::now();
+        let mut slots: Vec<u32> = Vec::with_capacity(count as usize);
+        let mut distinct: Vec<u32> = Vec::new();
+        let mut seen: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        let mut unmapped = false;
+        if indexed {
+            let size = if wide { 2 } else { 1 };
+            let mut raw = vec![0u8; (count * size) as usize];
+            // Whole buffer at once when it is mapped, else index by index up to the gap.
+            let whole = frame.mem.read(index_addr, &mut raw);
+            for n in 0..count {
+                let at = (n * size) as usize;
+                if !whole && !frame.mem.read(index_addr + n * size, &mut raw[at..at + size as usize]) {
+                    unmapped = true;
+                    break;
+                }
+                let index = if wide { u32::from(u16::from_le_bytes([raw[at], raw[at + 1]])) } else { u32::from(raw[at]) };
+                let next = distinct.len() as u32;
+                let slot = *seen.entry(index).or_insert(next);
+                if slot == next {
+                    distinct.push(index);
+                }
+                slots.push(slot);
+            }
+        } else {
+            distinct.extend((0..count).map(|n| first.wrapping_add(n)));
+            slots.extend(0..count);
+        }
+        let load = Instant::now();
+        let inputs: Vec<[Vec4; 16]> = distinct.iter().map(|&i| loader.load(i, &self.regs, frame.mem)).collect();
+        self.stats.time.vertex_load += load.elapsed();
+        let outputs: Vec<[Vec4; 16]> = if self.threads > 1 && inputs.len() >= PARALLEL_MIN_VERTICES {
+            if self.pool.as_ref().is_none_or(|p| p.current_num_threads() != self.threads) {
+                self.pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads).thread_name(|i| format!("pica-raster-{i}")).build().ok();
+            }
+            let vs = &self.vs;
+            match &self.pool {
+                Some(pool) => pool.install(|| {
+                    use rayon::prelude::*;
+                    inputs.par_iter().with_min_len(VERTEX_CHUNK).map(|i| vs.run(i)).collect()
+                }),
+                None => inputs.iter().map(|i| vs.run(i)).collect(),
+            }
+        } else {
+            inputs.iter().map(|i| self.vs.run(i)).collect()
+        };
+        self.stats.time.vertex += start.elapsed();
+        for &slot in &slots {
+            self.assemble(&outputs[slot as usize], assembler, frame);
+        }
+        if unmapped {
+            self.unsupported("unmapped index buffer");
+            return;
         }
         self.flush_batch(frame);
     }
@@ -639,7 +720,7 @@ impl Pica {
         } else {
             self.stats.parallel_batches += 1;
             if self.pool.as_ref().is_none_or(|p| p.current_num_threads() != self.threads) {
-                self.pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads).thread_name(|i| format!("pica-raster-{i}")).build().ok();
+                    self.pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads).thread_name(|i| format!("pica-raster-{i}")).build().ok();
             }
             let mut bands = frame.targets.bands(&fb, 1);
             // Bin the triangles: each band gets the ones whose rows it holds, in order.

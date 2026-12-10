@@ -899,7 +899,7 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
     let per_vblank = if rendered == 0 { 0.0 } else { ms(t.total) / rendered as f64 };
     format!(
         "{} command lists ({} buffer jumps), {} draws, {} triangles, {} fragments, {} immediate vertices; geometry shader: {} draws, {} invocations, {} triangles; not implemented: {}
-- Renderer time: {:.1} s total ({:.2} ms per rendered VBlank over {rendered}, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.1} s, GS {:.1} s, triangle setup + fragments {:.1} s (shading {:.1} s)\n- Renderer threads: {}; {} triangle batches ({} split across threads); textures decoded {}, reused {}\n- Dropped: {:?}",
+- Renderer time: {:.1} s total ({:.2} ms per rendered VBlank over {rendered}, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.2} s (load {:.2} s), GS {:.1} s, triangle setup + fragments {:.1} s (shading {:.1} s)\n- Renderer threads: {}; {} triangle batches ({} split across threads); textures decoded {}, reused {}\n- Dropped: {:?}",
         st.command_lists,
         st.cmdbuf_jumps,
         st.draws,
@@ -915,6 +915,7 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
         per_vblank / (1000.0 / 60.0),
         ms(t.max_list),
         t.vertex.as_secs_f64(),
+        t.vertex_load.as_secs_f64(),
         t.geometry.as_secs_f64(),
         t.raster.as_secs_f64(),
         t.shade.as_secs_f64(),

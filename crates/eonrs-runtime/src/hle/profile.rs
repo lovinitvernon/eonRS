@@ -153,16 +153,16 @@ impl Snapshot {
 }
 
 impl super::Os {
-    /// Renderer totals: vertex, geometry, raster, shade, GPU wait (zero without `pica-sw`).
-    pub(super) fn stage_totals(&self) -> [Duration; 5] {
+    /// Renderer totals: vertex, geometry, raster, shade, GPU wait, vertex load (zero without `pica-sw`).
+    pub(super) fn stage_totals(&self) -> [Duration; 6] {
         #[cfg(feature = "pica-sw")]
         {
             let t = &self.pica.stats.time;
             let wait = self.pica.sink.as_ref().map_or(Duration::ZERO, |s| s.stats().wait);
-            [t.vertex, t.geometry, t.raster, t.shade, wait]
+            [t.vertex, t.geometry, t.raster, t.shade, wait, t.vertex_load]
         }
         #[cfg(not(feature = "pica-sw"))]
-        [Duration::ZERO; 5]
+        [Duration::ZERO; 6]
     }
 
     /// Once per VBlank: print the split of the last `every` VBlanks when the period is full.
@@ -190,7 +190,7 @@ impl super::Os {
             (ms(Cat::Svc), ms(Cat::Render), ms(Cat::Sync), ms(Cat::ScreenDecode), ms(Cat::LiveHook), ms(Cat::Pacing), ms(Cat::ThreadWake));
         let game = wall_ms - svc - wake;
         let hle = svc - render - sync - decode - hook;
-        let (vertex, geometry, raster, shade, gpu_wait) = (st(0), st(1), st(2), st(3), st(4));
+        let (vertex, geometry, raster, shade, gpu_wait, vertex_load) = (st(0), st(1), st(2), st(3), st(4), st(5));
         let list_rest = render - vertex - geometry - raster;
         let present = ms(Cat::Present);
         let presents = probes.count_since(&p.probes, Cat::Present);
@@ -211,7 +211,7 @@ impl super::Os {
             ipc.join(", ")
         );
         eprintln!(
-            "profile VBlank {}-{}: {:.2} ms/VBlank wall = game {:.2} + HLE {:.2} + thread wake {:.2} ({:.1}/VBlank) + render {:.2} [vertex {:.2}, GS {:.2}, setup {:.2}, batches {:.2}, list rest {:.2}] + GX write-back {:.2} + screen decode {:.2} + hand-over {:.2} + pacing {:.2}; GPU wait {:.2} (inside render/write-back); SVCs {:.0}/VBlank; window thread: present {:.2} ms x {} frames",
+            "profile VBlank {}-{}: {:.2} ms/VBlank wall = game {:.2} + HLE {:.2} + thread wake {:.2} ({:.1}/VBlank) + render {:.2} [vertex {:.2} (load {:.2}), GS {:.2}, setup {:.2}, batches {:.2}, list rest {:.2}] + GX write-back {:.2} + screen decode {:.2} + hand-over {:.2} + pacing {:.2}; GPU wait {:.2} (inside render/write-back); SVCs {:.0}/VBlank; window thread: present {:.2} ms x {} frames",
             p.from_vblank,
             vblank,
             per(wall_ms),
@@ -221,6 +221,7 @@ impl super::Os {
             probes.count_since(&p.probes, Cat::ThreadWake) as f64 / n,
             per(render),
             per(vertex),
+            per(vertex_load),
             per(geometry),
             per(raster - shade),
             per(shade),
