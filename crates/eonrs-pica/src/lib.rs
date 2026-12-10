@@ -142,8 +142,11 @@ pub struct Pica {
     /// number of logical CPUs.
     pub threads: usize,
     pool: Option<rayon::ThreadPool>,
-    /// Another renderer that sees every batch before it is shaded here (`eonrs-gpu`,
-    /// feature `wgpu`). `None` by default.
+    /// Another renderer for batches (`eonrs-gpu`, feature `wgpu`): an observer that sees
+    /// every batch before it is shaded here, or (when it [replaces shading]) the renderer
+    /// that shades them and owns the render targets. `None` by default.
+    ///
+    /// [replaces shading]: raster::BatchSink::replaces_shading
     pub sink: Option<Box<dyn raster::BatchSink>>,
 }
 
@@ -208,12 +211,41 @@ impl Pica {
         *self.stats.unsupported.entry(what).or_default() += 1;
     }
 
+    /// Guest memory at `[addr, addr + len)` (physical) is about to be read or written
+    /// outside a command list (a display transfer, DMA, memory fill or texture copy):
+    /// write back what a replacing sink rendered there. Nothing to do for the software
+    /// renderer, whose targets are written back at the end of every list.
+    pub fn sync_for_read(&mut self, mem: &mut dyn GpuMem, addr: u32, len: u32) {
+        let Some(sink) = self.sink.as_mut().filter(|s| s.replaces_shading()) else { return };
+        let start = Instant::now();
+        sink.sync_for_read(mem, addr, len);
+        for (a, l) in sink.take_written() {
+            self.textures.evict(a, l);
+        }
+        self.stats.time.total += start.elapsed();
+    }
+
+    /// Decoded textures that overlap render targets just written back are stale.
+    pub(crate) fn evict_written(&mut self, frame: &mut Frame) {
+        for (a, l) in frame.targets.take_written() {
+            self.textures.evict(a, l);
+        }
+        if let Some(sink) = &mut self.sink {
+            for (a, l) in sink.take_written() {
+                self.textures.evict(a, l);
+            }
+        }
+    }
+
     /// Run a command list (its words, as read from guest memory). Rendering lands in
     /// guest memory by the time this returns.
     pub fn run_command_list(&mut self, words: &[u32], mem: &mut dyn GpuMem) {
         self.stats.command_lists += 1;
         let start = Instant::now();
         self.textures.begin_list();
+        if let Some(sink) = &mut self.sink {
+            sink.begin_list();
+        }
         let mut frame = Frame { mem, targets: Targets::default() };
         // A jump replaces the list being run (the Citra/Azahar convention; GBATEK says only
         // that execution starts at the buffer's address); a buffer returns by jumping back.
@@ -266,6 +298,9 @@ impl Pica {
         self.stats.cmdbuf_jumps += jumps;
         self.flush_batch(&mut frame);
         frame.targets.flush(frame.mem);
+        if let Some(sink) = &mut self.sink {
+            sink.end_list(frame.mem);
+        }
         let took = start.elapsed();
         self.stats.time.total += took;
         self.stats.time.max_list = self.stats.time.max_list.max(took);
@@ -297,6 +332,9 @@ impl Pica {
             id::CMDBUF_JUMP0 | id::CMDBUF_JUMP1 => return Flow::Jump(reg - id::CMDBUF_JUMP0),
             id::RENDERBUFFER_INVALIDATE | id::RENDERBUFFER_FLUSH => {
                 frame.targets.flush(frame.mem);
+                if let Some(sink) = self.sink.as_mut().filter(|s| s.replaces_shading()) {
+                    sink.flush(frame.mem);
+                }
                 self.textures.clear();
             }
             id::LIGHTING_LUT_DATA0..=id::LIGHTING_LUT_DATA7 => {
@@ -580,7 +618,12 @@ impl Pica {
         let start = Instant::now();
         self.stats.batches += 1;
         if let Some(sink) = &mut self.sink {
-            sink.batch(&raster::export(&state, &tris));
+            if sink.batch(&raster::export(&state, &tris, &self.luts), frame.mem) {
+                let took = start.elapsed();
+                self.stats.time.raster += took;
+                self.stats.time.shade += took;
+                return;
+            }
         }
         let pixels: u64 = tris.iter().map(|t| u64::from(t.max_x - t.min_x) * u64::from(t.max_y - t.min_y)).sum();
         let fb = state.fb;

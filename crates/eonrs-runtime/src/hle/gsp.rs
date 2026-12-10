@@ -126,6 +126,12 @@ impl DisplayTransfer {
         }
     }
 
+    /// The (virtual address, length) ranges the transfer reads and writes.
+    pub fn ranges(&self) -> [(u32, u32); 2] {
+        let (fi, fo) = (self.in_format(), self.out_format());
+        [(self.src, self.in_w * self.in_h * bytes_per_pixel(fi)), (self.dst, self.out_w * self.out_h * bytes_per_pixel(fo))]
+    }
+
     /// Run the transfer on guest memory. `false` if a buffer is not mapped or the
     /// parameters are invalid.
     pub fn run(&self, mem: &mut GuestMemory) -> bool {
@@ -184,6 +190,19 @@ impl DisplayTransfer {
         mem.write_bytes(self.dst, &dst);
         true
     }
+}
+
+/// The (virtual address, length) spans a texture copy reads and writes (gaps included).
+pub fn texture_copy_ranges(src: u32, dst: u32, size: u32, in_line: u32, out_line: u32) -> [(u32, u32); 2] {
+    let span = |line: u32| {
+        let (w, gap) = ((line & 0xFFFF) * 16, (line >> 16) * 16);
+        if w == 0 {
+            size
+        } else {
+            size.div_ceil(w).saturating_mul(w + gap)
+        }
+    };
+    [(src, span(in_line).min(0x0200_0000)), (dst, span(out_line).min(0x0200_0000))]
 }
 
 /// Texture copy (GX command 4): `size` bytes from `src` to `dst`, each side copying
@@ -260,6 +279,7 @@ impl Os {
                 0 => {
                     // RequestDma(src, dst, size)
                     let (src, dst, size) = (p[0], p[1], p[2]);
+                    self.sync_gpu_targets(mem, &[(src, size), (dst, size)]);
                     let ok = size > 0 && size < 0x0400_0000 && mem.pages().is_range_mapped(src, size) && mem.pages().is_range_mapped(dst, size);
                     if ok {
                         let mut bytes = vec![0u8; size as usize];
@@ -287,6 +307,7 @@ impl Os {
                         if start == 0 {
                             continue;
                         }
+                        self.sync_gpu_targets(mem, &[(start, end.wrapping_sub(start))]);
                         let ok = self.gsp_fill(mem, start, end, value, control);
                         self.gsp_interrupt(mem, if n == 0 { irq::PSC0 } else { irq::PSC1 });
                         parts.push(format!("Fill 0x{start:08X}..0x{end:08X}=0x{value:X}{}", if ok { "" } else { " (invalid/unmapped)" }));
@@ -295,6 +316,7 @@ impl Os {
                 }
                 3 => {
                     let t = DisplayTransfer::from_words(&p);
+                    self.sync_gpu_targets(mem, &t.ranges());
                     let ok = t.run(mem);
                     if ok {
                         self.display.on_transfer(t.dst, t.out_format(), t.linear_to_tiled() && !t.raw_copy());
@@ -307,6 +329,7 @@ impl Os {
                     )
                 }
                 4 => {
+                    self.sync_gpu_targets(mem, &texture_copy_ranges(p[0], p[1], p[2], p[3], p[4]));
                     let ok = texture_copy(mem, p[0], p[1], p[2], p[3], p[4]);
                     self.gsp_interrupt(mem, irq::PPF);
                     format!("TextureCopy 0x{:08X}->0x{:08X} 0x{:X}{}", p[0], p[1], p[2], if ok { "" } else { " (invalid/unmapped)" })
@@ -328,6 +351,19 @@ impl Os {
         } else {
             done.join("; ")
         }
+    }
+
+    /// Before a GX command touches guest memory: write back render targets the GPU
+    /// renderer keeps over these (virtual address, length) ranges.
+    fn sync_gpu_targets(&mut self, mem: &mut GuestMemory, ranges: &[(u32, u32)]) {
+        #[cfg(feature = "pica-sw")]
+        for &(va, len) in ranges {
+            if len > 0 && len <= 0x0400_0000 {
+                self.gpu_sync(mem, va, len);
+            }
+        }
+        #[cfg(not(feature = "pica-sw"))]
+        let _ = (mem, ranges);
     }
 
     /// Fill `[start, end)` (virtual addresses) with the 16/24/32-bit `value`.

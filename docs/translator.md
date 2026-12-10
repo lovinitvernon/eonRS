@@ -1040,3 +1040,108 @@ key. `dev-play.bat` wraps it (see `docs/dev-play.md`).
 Uncertainty: the shader interpreter decodes each instruction's fields per vertex; with
 2-3% of renderer time in the vertex stage, caching decoded shaders was not worth the risk
 in this step. It becomes worth measuring once fragments move to the GPU.
+
+### GPU renderer behind `--gpu` (Step 13, 2026-12-10)
+
+`eonrs-boot --window --gpu` (or headless `--gpu`) shades on the GPU through
+`crates/eonrs-gpu` (wgpu, Vulkan on Windows). Off by default; builds with feature `window`
+(which now includes `gpu`) or `gpu`. `--gpu` in a build without the feature is an error. If
+no adapter is found the runtime falls back to the software renderer and says so in the
+report (`Renderer:` line).
+
+**Replace mode.** `raster::BatchSink` gained `replaces_shading()`. When the sink replaces
+shading, `eonrs-pica` still runs vertex loading, the vertex/geometry shaders, clipping and
+triangle setup, then hands the batch (`BatchView`: window-space vertices with colour, three
+texture coordinates, w0, quaternion and view vector; the registers; up to three decoded
+texture units; the lighting setup and LUTs) to the sink and skips software shading and
+its render-target loads. `begin_list`/`end_list` bracket each command list; `end_list`
+submits the queued GPU work.
+
+**Surfaces.** A render target lives on the GPU as a *surface* keyed by (address, width,
+height, colour format, depth format), with a copy of the guest bytes it was uploaded from
+or last written back to. At the first use in each command list the copy is compared with
+guest memory; if the CPU changed it, the surface is uploaded again (colour by
+`write_texture`, depth and stencil by a full-screen pass from an R32Uint texture plus 8
+stencil-bit passes, since wgpu cannot write the stencil aspect by copy). A drawn surface
+is marked dirty.
+
+**Write-back** (copy to buffer, map, re-tile into 8x8 Morton tiles top row first, write
+to guest memory, refresh the copy) happens when the guest needs the pixels:
+- GSP display transfer, texture copy, memory fill and DMA (`gsp.rs`, both ranges);
+- a texture read that overlaps a dirty surface (in `begin_batch`, before decode; written
+  textures are evicted from the texture cache);
+- a surface aliasing another one at the same address with another size or format.
+
+`RENDERBUFFER_FLUSH` (0x111) write-back is opt-in (`--gpu-sync-flush`). Deviation from
+the Step 13 brief: the game writes the flush register 840035 times in the 301-VBlank truck
+run (2.6 per draw), and syncing on each made the GPU path slower than software (49.5 ms
+per VBlank). Flushes are counted; the sync points above cover every guest consumer seen
+in this game. Not covered: a CPU read of a dirty target without one of these GX commands
+in between (not observed; `--gpu-sync-flush` is the fallback if a scene shows stale
+pixels).
+
+**Translation (`convert.rs`).** One WGSL shader is generated per `ShaderKey` (the six TEV
+stages, buffer update bits, which texture units are used, texture 0 projective, lighting
+on/off) and one pipeline per `PipelineKey` (shader, blend, depth compare and write,
+stencil, colour mask). Everything else is per draw in a 93-row uniform block (dynamic
+offset): TEV constants and buffer colour, alpha test, scissor, texture unit setup, lighting.
+- TEV stages 0-5 are computed on 8-bit integers like the software combiner (sources,
+  operands, all ten combine ops including DOT3, scales, buffer updates), so results match
+  bit for bit apart from interpolation.
+- Textures 0-2 are decoded by `eonrs-pica`'s `TextureCache` and uploaded as Rgba8Uint;
+  the shader samples by hand (`textureLoad`, the PICA wrap modes, border colour, bilinear
+  with the software renderer's weights), texture 0 projective included.
+- Stencil uses `Depth32FloatStencil8`; the compare is mirrored (PICA tests stored-op-ref,
+  wgpu ref-op-stored).
+- Fragment lighting is the software lighting ported to WGSL (up to 8 lights, all LUT
+  inputs, spot/distance attenuation, Fresnel, clamp highlights, bump and tangent maps); the
+  LUTs live in a storage buffer, re-uploaded when their write counter changes.
+- Depth is stored as integer x 2^-24 (exact in f32); the shader writes
+  `floor(clamp(z) * max) / 2^24` with z interpolated screen-linearly as PICA does, so
+  write-back to D16/D24/D24S8 is exact.
+- With blending off, colour output is quantised to the target format in the shader so
+  RGB565/RGBA5551/RGBA4 targets get the software renderer's values.
+- Logic op `Copy` only; blending with both constant colour and constant alpha factors
+  where they differ is counted.
+
+Anything not translated is counted per reason (`convert::Unsupported`) and the batch is
+drawn as close as possible; the report prints `GPU not translated: ...`. Reasons: logic op
+other than copy, blend with constant colour and constant alpha, stencil test without a
+stencil format, texture unit without a decodable texture, more than 8 lights. The truck
+run reports none.
+
+**Encoding.** Draws are queued and encoded at the end of the list with one vertex buffer
+and one uniform buffer; consecutive draws on the same surfaces share a render pass
+(truck: 8700 batches in 450 passes). Pipelines are compiled through a wgpu
+`PipelineCache` saved to `<work>\gpu-cache\wgpu_pipeline_cache_vulkan_<vendor>_<device>.bin`
+(pipeline creation 1.04 s cold without it, 44 ms with an empty cache file and 24 ms warm
+for 9 pipelines; the uncached compile showed as a ~0.9 s live stall).
+
+**Measurements (RTX 3060, Vulkan, `replays/01-house.txt`, release `--features window`).**
+- Truck, headless `--render-from-vblank 8900 --stop-at-vblank 9200`, renderer time from
+  the boot report: software 26.2 ms per VBlank on the same binary (27.6 ms in Step 12),
+  GPU **16.2 ms** (warm pipeline cache; 16.5 ms cold), slowest list 28 ms. Of the GPU
+  run: waiting for the GPU 0.8 s, write-back re-tiling 0.27 s, surface checks and uploads
+  0.49 s; 450 write-backs (300 for GX commands, 150 for texture reads), 451 uploads.
+  8900-9500: software 25.6 ms, GPU 17.3 ms (before the pipeline cache).
+- Live `--window --gpu`: truck 21-23 fps, 70-76% speed (software: 14-18 fps, 46-60%);
+  after the truck (VBlank 9454+, Littleroot) 14-15 fps, 46-50%. The window shows the
+  lit truck interior and Littleroot.
+- Frame differences against software, 118 frames dumped by both (`--dump-frames`,
+  8900-9500, matched by VBlank, compared per channel):
+  - more than 8 levels: 8893 of 22656000 pixels (0.039%); median 6 pixels per frame,
+    worst VBlank 9266 with 202; isolated triangle-edge pixels (coverage rule differs) and
+    one column at x=277 on the bottom screen (a sprite edge);
+  - any difference: 25.0% of pixels, largest 91 levels, 2 of 118 frames identical. Most
+    are off by 1-2 from blend rounding (the GPU blends in float with the target's
+    rounding, the software renderer in integers) and interpolation precision.
+- `cargo test -p eonrs-gpu --features wgpu` draws six scenes both ways (depth test,
+  textures plus six TEV stages into RGB565, stencil, lighting with a LUT, texture read of
+  a GPU target within a list, memory changed between lists) and compares decoded colour
+  within 2 levels (more for 4-6-bit formats) and depth within 0x1000, allowing 4% of
+  pixels to differ; actual: at most 7 colour and 13 depth pixels in one scene.
+
+Uncertainty: blend rounding is the main source of small differences; exact integer
+blending would need programmable blending (not in wgpu). GPU execution time itself is
+not measured (no timer queries); the report's GPU wait is CPU time spent blocked. The Step 12 hint that the
+vertex stage (1.0 s per 301 VBlanks) and list overhead are next still holds.

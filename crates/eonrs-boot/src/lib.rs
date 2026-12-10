@@ -61,6 +61,11 @@ pub struct DebugOptions {
     /// Threads the software renderer shades with (`--render-threads N`; 0 = one per
     /// logical CPU, 1 = on the emulation thread).
     pub render_threads: usize,
+    /// Shade on the GPU instead of in software (`--gpu`, feature `gpu`).
+    pub gpu: bool,
+    /// With `gpu`: also write GPU render targets back at every `RENDERBUFFER_FLUSH`
+    /// (`--gpu-sync-flush`; slow, for checking that nothing reads them from the CPU).
+    pub gpu_sync_flush: bool,
     /// Print every draw's render target, viewport and texture setup inside the trace
     /// window (`--trace-draws`, `pica-sw` only).
     pub trace_draws: bool,
@@ -483,6 +488,8 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         trace_until_vblank: opts.debug.trace_until_vblank,
         probe_clipped: opts.debug.probe_clipped,
         render_threads: opts.debug.render_threads,
+        gpu: opts.debug.gpu,
+        gpu_sync_flush: opts.debug.gpu_sync_flush,
         trace_draws: opts.debug.trace_draws,
         render_from_vblank: opts.debug.render_from_vblank,
         stop_at_vblank: opts.debug.stop_at_vblank,
@@ -913,6 +920,23 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
         os.pica.textures.decodes,
         os.pica.textures.reuses,
         st.dropped,
+    ) + &sink_summary(os)
+}
+
+/// The GPU renderer's part of the summary, when it shades (`--gpu`).
+#[cfg(feature = "pica-sw")]
+fn sink_summary(os: &eonrs_runtime::hle::Os) -> String {
+    let Some(sink) = &os.pica.sink else { return format!("\n- Renderer: {}", os.renderer_note) };
+    let s = sink.stats();
+    let missing: Vec<String> = s.unsupported.iter().map(|(k, v)| format!("{k} x{v}")).collect();
+    let counters: Vec<String> = s.counters.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    format!(
+        "\n- Renderer: {} (fragments are shaded on the GPU and not counted); {} batches drawn; GPU not translated: {}; {}; waiting for the GPU {:.1} s",
+        os.renderer_note,
+        s.batches,
+        if missing.is_empty() { "none".into() } else { missing.join(", ") },
+        counters.join(", "),
+        s.wait.as_secs_f64(),
     )
 }
 

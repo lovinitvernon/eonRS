@@ -216,34 +216,89 @@ pub(crate) struct Tri {
 }
 
 /// One vertex of a batch as another renderer (`eonrs-gpu`) takes it: window position
-/// (pixels, y up), depth after the depth map, 1/w for perspective-correct interpolation,
-/// and the attributes a basic pipeline needs.
+/// (pixels, y up), depth after the depth map (not clamped), 1/w for perspective-correct
+/// interpolation, and every output attribute the fragment stages read (not divided by w).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatchVertex {
     pub x: f32,
     pub y: f32,
     pub z: f32,
     pub inv_w: f32,
+    /// Vertex colour as the shader wrote it (the fragment stage takes |c| clamped to 1).
     pub color: [f32; 4],
     pub tc0: [f32; 2],
+    pub tc1: [f32; 2],
+    /// Texture 2 coordinates: `TC2`, or `TC1` when `TEXUNIT_CONFIG` bit 13 says so.
+    pub tc2: [f32; 2],
+    /// Texture 0 q (projective coordinates when texture 0 is a projection texture).
+    pub tc0_w: f32,
+    /// Normal quaternion (fragment lighting), already on the shorter arc per triangle.
+    pub quat: [f32; 4],
+    /// View vector (fragment lighting).
+    pub view: [f32; 3],
 }
 
 /// A batch as another renderer sees it: the render target, the registers every triangle
-/// shares, texture unit 0 (decoded) and three vertices per triangle, counter-clockwise,
-/// already clipped and culled.
+/// shares, the texture units in use (decoded), the lighting setup and LUTs, and three
+/// vertices per triangle, counter-clockwise, already clipped and culled.
 pub struct BatchView<'a> {
     pub fb: FramebufferConfig,
     pub regs: &'a [u32],
-    pub texture0: Option<(Unit, &'a texture::Texture)>,
+    pub units: [Option<(Unit, &'a std::sync::Arc<texture::Texture>)>; 3],
+    /// Texture 0 is a projection texture: divide its coordinates by `tc0_w`.
+    pub tex0_projective: bool,
+    pub lighting: Option<&'a crate::lighting::Setup>,
+    pub luts: &'a crate::lighting::Luts,
     pub vertices: Vec<BatchVertex>,
 }
 
-/// Receives every batch before the software renderer shades it (see `Pica::sink`).
+/// Another renderer for batches (`eonrs-gpu`, see `Pica::sink`). As an observer
+/// ([`BatchSink::replaces_shading`] false) it sees every batch before the software
+/// renderer shades it. As a replacement it shades batches itself and owns the render
+/// targets: it must keep guest memory in step at the calls below, since the software
+/// targets are then never loaded.
 pub trait BatchSink: Send {
-    fn batch(&mut self, batch: &BatchView);
+    /// Draw one batch. `true` when it was drawn here, so software shading is skipped.
+    fn batch(&mut self, batch: &BatchView, mem: &mut dyn crate::GpuMem) -> bool;
+    /// Whether this sink shades in place of the software renderer.
+    fn replaces_shading(&self) -> bool {
+        false
+    }
+    /// A command list starts: guest memory may have changed since the last one.
+    fn begin_list(&mut self) {}
+    /// A command list ended.
+    fn end_list(&mut self, _mem: &mut dyn crate::GpuMem) {}
+    /// Something is about to read or write `[addr, addr + len)` (physical) in guest
+    /// memory: write back what the sink rendered there.
+    fn sync_for_read(&mut self, _mem: &mut dyn crate::GpuMem, _addr: u32, _len: u32) {}
+    /// `RENDERBUFFER_FLUSH`/`INVALIDATE`: write every rendered target back.
+    fn flush(&mut self, _mem: &mut dyn crate::GpuMem) {}
+    /// Ranges written back to guest memory since the last call.
+    fn take_written(&mut self) -> Vec<(u32, u32)> {
+        Vec::new()
+    }
+    /// Counters for the boot report.
+    fn stats(&self) -> SinkStats {
+        SinkStats::default()
+    }
 }
 
-pub(crate) fn export<'a>(state: &'a DrawState, tris: &[Tri]) -> BatchView<'a> {
+/// What a [`BatchSink`] reports.
+#[derive(Debug, Default, Clone)]
+pub struct SinkStats {
+    /// Which renderer (e.g. the GPU adapter).
+    pub name: String,
+    pub batches: u64,
+    /// Batch features the sink does not translate, with use counts (in batches).
+    pub unsupported: std::collections::BTreeMap<&'static str, u64>,
+    /// Free-form counters (uploads, write-backs, pipelines...), in a stable order.
+    pub counters: Vec<(&'static str, u64)>,
+    /// Host time spent waiting for the device (write-backs).
+    pub wait: std::time::Duration,
+}
+
+pub(crate) fn export<'a>(state: &'a DrawState, tris: &[Tri], luts: &'a crate::lighting::Luts) -> BatchView<'a> {
+    let tc2 = state.tex2_coords;
     let vertex = |s: &Screen| {
         let w = 1.0 / s.inv_w;
         let a = |i: usize| s.attr[i] * w;
@@ -254,12 +309,20 @@ pub(crate) fn export<'a>(state: &'a DrawState, tris: &[Tri]) -> BatchView<'a> {
             inv_w: s.inv_w,
             color: [a(sem::COLOR), a(sem::COLOR + 1), a(sem::COLOR + 2), a(sem::COLOR + 3)],
             tc0: [a(sem::TC0), a(sem::TC0 + 1)],
+            tc1: [a(sem::TC1), a(sem::TC1 + 1)],
+            tc2: [a(tc2), a(tc2 + 1)],
+            tc0_w: a(sem::TC0_W),
+            quat: [a(sem::QUAT), a(sem::QUAT + 1), a(sem::QUAT + 2), a(sem::QUAT + 3)],
+            view: [a(sem::VIEW), a(sem::VIEW + 1), a(sem::VIEW + 2)],
         }
     };
     BatchView {
         fb: state.fb,
         regs: &state.regs[..],
-        texture0: state.units[0].as_ref().map(|(u, t)| (*u, &**t)),
+        units: std::array::from_fn(|n| state.units[n].as_ref().map(|(u, t)| (*u, t))),
+        tex0_projective: state.tex0_type == 3,
+        lighting: state.lighting.as_ref(),
+        luts,
         vertices: tris.iter().flat_map(|t| t.v.iter().map(vertex)).collect(),
     }
 }
@@ -299,10 +362,14 @@ pub(crate) fn begin_batch(pica: &mut Pica, frame: &mut Frame) -> Option<DrawStat
     if fb.block32 {
         unsupported.push("32x32 block render target");
     }
-    let (has_color, _) = frame.targets.bind(&fb, frame.mem);
-    if !has_color {
-        pica.unsupported("unmapped colour buffer");
-        return None;
+    let replaced = pica.sink.as_ref().is_some_and(|s| s.replaces_shading());
+    // A sink that shades in place of this renderer owns the targets: nothing to load.
+    if !replaced {
+        let (has_color, _) = frame.targets.bind(&fb, frame.mem);
+        if !has_color {
+            pica.unsupported("unmapped colour buffer");
+            return None;
+        }
     }
     let lit = regs[id::LIGHTING_ENABLE as usize] & 1 != 0;
     let tex_config = regs[id::TEXUNIT_CONFIG as usize];
@@ -323,11 +390,13 @@ pub(crate) fn begin_batch(pica: &mut Pica, frame: &mut Frame) -> Option<DrawStat
     // Textures read what earlier draws rendered: write back targets they overlap first.
     for n in (0..3).filter(|n| tex_config >> n & 1 != 0) {
         let u = Unit::from_regs(&regs, n);
-        frame.targets.sync_for_read(frame.mem, u.addr, u.width * u.height * texture::bits_per_texel(u.format) / 8);
+        let len = u.width * u.height * texture::bits_per_texel(u.format) / 8;
+        match pica.sink.as_mut().filter(|s| s.replaces_shading()) {
+            Some(sink) => sink.sync_for_read(frame.mem, u.addr, len),
+            None => frame.targets.sync_for_read(frame.mem, u.addr, len),
+        }
     }
-    for (a, l) in frame.targets.take_written() {
-        pica.textures.evict(a, l);
-    }
+    pica.evict_written(frame);
     let units = std::array::from_fn(|n| {
         if tex_config >> n & 1 == 0 {
             return None;

@@ -147,6 +147,13 @@ pub struct BootConfig {
     pub probe_clipped: u32,
     /// Software renderer threads (`--render-threads N`; 0 = one per logical CPU).
     pub render_threads: usize,
+    /// Shade on the GPU instead of in software (`--gpu`, feature `gpu`): `eonrs-gpu`
+    /// replaces software shading and keeps render targets on the GPU. If no GPU device
+    /// can be opened the software renderer stays (see `Os::renderer_note`).
+    pub gpu: bool,
+    /// With `gpu`: write render targets back at every `RENDERBUFFER_FLUSH` too
+    /// (`--gpu-sync-flush`), not only before GX commands and texture reads touch them.
+    pub gpu_sync_flush: bool,
     /// Software renderer trace: print every draw's setup inside the trace window
     /// (`--trace-draws`).
     pub trace_draws: bool,
@@ -267,9 +274,12 @@ pub struct Os {
     /// Guest memory unmaps done by the HLE (free, failed CRO load, CRO unload). `--compare`
     /// skips calls during which this changes: its write journal cannot undo an unmap.
     pub unmaps: u64,
-    /// The software PICA200 renderer (feature `pica-sw`).
+    /// The software PICA200 renderer (feature `pica-sw`), with the GPU renderer as its
+    /// batch sink when `BootConfig::gpu` is set.
     #[cfg(feature = "pica-sw")]
     pub pica: Box<eonrs_pica::Pica>,
+    /// Which renderer shades, or why the requested one is not in use.
+    pub renderer_note: String,
 }
 
 /// Physical address to the title's virtual address, given its linear heap base.
@@ -293,7 +303,7 @@ impl Os {
             None => romfs::RomFsImage::default(),
         };
         let romfs_files = romfs.file_count();
-        Self {
+        let mut os = Self {
             handles: BTreeMap::new(),
             next_handle: 0x0001_0000,
             log: Vec::new(),
@@ -355,11 +365,19 @@ impl Os {
                 }
                 pica
             },
+            renderer_note: String::new(),
             probe_clipped: cfg.probe_clipped,
             trace_draws: cfg.trace_draws,
             render_from_vblank: cfg.render_from_vblank,
             stop_at_vblank: cfg.stop_at_vblank,
+        };
+        #[cfg(feature = "pica-sw")]
+        os.init_renderer(cfg);
+        #[cfg(not(feature = "pica-sw"))]
+        {
+            os.renderer_note = if cfg.gpu { "none (GPU requested but this build has no renderer)" } else { "none (build without `pica-sw`)" }.into();
         }
+        os
     }
 
     pub fn new_handle(&mut self, obj: KObj) -> u32 {

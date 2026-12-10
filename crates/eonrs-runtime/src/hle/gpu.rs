@@ -1,6 +1,7 @@
 //! Running PICA200 command lists on the software renderer (`eonrs-pica`, feature
-//! `pica-sw`). The renderer addresses memory physically, as the GPU registers do; this
-//! adapter maps FCRAM, VRAM and DSP RAM back to the title's virtual addresses.
+//! `pica-sw`), or with shading on the GPU (`eonrs-gpu`, feature `gpu`, `BootConfig::gpu`).
+//! The renderer addresses memory physically, as the GPU registers do; this adapter maps
+//! FCRAM, VRAM and DSP RAM back to the title's virtual addresses.
 
 use eonrs_pica::GpuMem;
 
@@ -42,6 +43,43 @@ impl GpuMem for PhysMem<'_> {
 }
 
 impl Os {
+    /// Pick the renderer: with `cfg.gpu` (and feature `gpu`) the GPU renderer shades in
+    /// place of the software one.
+    pub(super) fn init_renderer(&mut self, cfg: &super::BootConfig) {
+        self.renderer_note = format!("software ({} threads)", self.pica.threads);
+        if !cfg.gpu {
+            return;
+        }
+        #[cfg(feature = "gpu")]
+        match eonrs_gpu::device::GpuRenderer::with_cache_dir(Some(&eonrs_loader::paths::work_dir().join("gpu-cache"))) {
+            Ok(mut g) => {
+                g.sync_on_flush = cfg.gpu_sync_flush;
+                self.renderer_note = format!("GPU: {}{}", g.adapter_name, if g.sync_on_flush { ", targets written back at every flush" } else { "" });
+                self.pica.sink = Some(Box::new(g));
+            }
+            Err(e) => {
+                self.renderer_note = format!("software (GPU requested but unavailable: {e})");
+                eprintln!("renderer: {}", self.renderer_note);
+            }
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            self.renderer_note = "software (GPU requested but this build has no feature `gpu`)".into();
+            eprintln!("renderer: {}", self.renderer_note);
+        }
+    }
+
+    /// Guest memory `[va, va + len)` is about to be read or written by a GX command:
+    /// render targets kept on the GPU write their pixels back first.
+    pub(super) fn gpu_sync(&mut self, mem: &mut GuestMemory, va: u32, len: u32) {
+        if self.pica.sink.is_none() || len == 0 {
+            return;
+        }
+        let Some(pa) = self.vaddr_to_paddr(va) else { return };
+        let mut phys = PhysMem { mem, linear_base: self.linear_base };
+        self.pica.sync_for_read(&mut phys, pa, len);
+    }
+
     /// GX command 1: render the command list at virtual address `va`, `size` bytes.
     pub fn gsp_render_command_list(&mut self, mem: &mut GuestMemory, va: u32, size: u32) -> String {
         let size = size & !7;

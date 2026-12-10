@@ -19,7 +19,12 @@ batch split into row bands across threads (byte-identical to one thread), decode
 are kept across command lists, guest bulk reads copy a page at a time; a wgpu renderer is
 started in `crates/eonrs-gpu` (feature `wgpu`, not wired in) and developer builds record
 every live session (`dev-play.bat`, [dev-play.md](dev-play.md)); see "Renderer speed:
-threaded shading, texture cache, dev recording (Step 12)". Step 11 also pins the
+threaded shading, texture cache, dev recording (Step 12)". Step 13 wires
+`crates/eonrs-gpu` in behind `--gpu` (off by default): fragments are shaded on the GPU
+(TEV stages 0-5, textures 0-2, stencil, fragment lighting) into GPU-resident render
+targets written back to guest memory at GX commands and texture reads; the truck runs at
+16.2 ms per VBlank (software 26.2) and 21-23 fps live; see "GPU renderer behind `--gpu`
+(Step 13)". Step 11 also pins the
 `diff_vfp_50` cases, fixes misaligned ARM lift records and makes `--compare` skip calls
 that span a CRO unmap.
 
@@ -69,6 +74,10 @@ second (`<work>\input-gs-title2.txt`).
   (not yet measured before/after with a sampler; the early 2D screens being at 50% is
   unexplained). A session recorded live with `--dev-record` replays to the same frame
   at each checkpoint (`--verify-checkpoints`: 2 of 2; a tampered hash fails).
+- **Live with `--gpu` (Step 13, 2026-12-10, RTX 3060):** the truck plays at 21-23 fps,
+  70-76% speed; Littleroot after it (VBlank 9454+) 14-15 fps, 46-50%. Frames against
+  software (8900-9500): 0.039% of pixels differ by more than 8 levels (triangle edges),
+  25% by any amount (mostly 1-2 levels of blend rounding).
 - **Live (`--window`, lifted, 2026-12-09):** with draws skipped
   (`--render-from-vblank 8900`) the boot holds 100% speed and ~30 fps (the game presents
   every other VBlank) up to the truck. With the renderer on: 3-6 fps at 7-10% speed on the
@@ -113,7 +122,8 @@ second (`<work>\input-gs-title2.txt`).
   bag, choose a starter, first battle.
 - **Renderer time:** ~205 ms per VBlank (12x realtime) over the 82 s boot before Step 12.
   Truck scene (`01-house`, VBlanks 8900-9200, headless, 16 threads): 142 ms per VBlank
-  before Step 12, 27.6 ms after (5.2x); frames byte-identical.
+  before Step 12, 27.6 ms after (5.2x); frames byte-identical. Step 13 `--gpu`: 16.2 ms
+  (software 26.2 ms on the same binary).
 - **`--compare`:** **pending.** A 150M-block run (`<work>\run-cfg-compare`, binary
   `eonrs-boot-compare.exe`, built before lighting) was left running; at VBlank ~271 after
   1 h 15 min. Check its report next session.
@@ -131,8 +141,8 @@ second (`<work>\input-gs-title2.txt`).
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
 | CFG stubs | Blocks 0x00030001, 0x000B0001-3, 0x000C0000/1 still answer zeros. | Fill from documented defaults when a title reads a value it uses. |
 | Other GPU features | Fog/gas, procedural textures, cube/shadow textures, mipmaps and 32x32 block targets are not implemented; none counted in 82 s of boot. | Implement when the report counts one. |
-| Renderer speed | Step 12: shading on all cores. Truck: 27.6 ms per VBlank (was 142), live 46-60% speed. Left: shading 4.8 s, triangle setup 0.6 s, vertex 1.0 s, list overhead ~1.9 s per 301 VBlanks. | For 60 Hz: move shading to the GPU (`crates/eonrs-gpu`: GPU-resident targets synced with guest memory at display transfers and texture reads, then TEV stages 1-5, lighting, stencil); meanwhile parallelise vertex loading/shading per draw. |
-| GPU renderer | `crates/eonrs-gpu` (feature `wgpu`) draws batches with blending, depth, alpha test and TEV stage 0 (vertex colour x texture 0); matches the software renderer on a test scene. Not wired into the runtime. | Keep render targets on the GPU, write back on display transfer / texture read, select it with a flag in `--window`. |
+| Renderer speed | Step 12: shading on all cores, truck 27.6 ms per VBlank. Step 13 `--gpu`: 16.2 ms, live 21-23 fps (70-76%); Littleroot 14-15 fps. Left on the CPU: vertex loading + shaders 1.0 s, triangle setup, list overhead, surface checks 0.5 s and write-back re-tiling 0.3 s per 301 VBlanks. | Parallelise vertex loading/shading per draw; profile the Littleroot scene; check surfaces by write tracking instead of comparing bytes. |
+| GPU renderer | Step 13: `--gpu` shades on the GPU (TEV 0-5, textures 0-2, stencil, lighting); nothing untranslated in the truck. Write-back on GX commands and texture reads; `RENDERBUFFER_FLUSH` write-back is opt-in (`--gpu-sync-flush`, 840k flushes per 301 VBlanks). Small differences from software (blend rounding, edge coverage). | Watch for stale pixels from CPU reads of drawn targets (try `--gpu-sync-flush`); measure other scenes; consider making it the `--window` default once more scenes are checked. |
 | `UnloadCRO` | Unlists and unmaps only; imports others took from the module are not unlinked, and the buffer is not un-rebased. | Implement when a reload of the same CRO or a stale import shows up. |
 | `--compare` and unmaps | A lifted call that spans a CRO unmap is skipped (the reference would fault in the unmapped module); counted as "with an unmap". `UnloadCRO` clears the module base so a CRO loaded at the same address resolves correctly. | Fine as long as the count stays small. |
 | Lift gaps | Untranslated sites and failed records are listed in the boot report. Odd-size ARM records are rounded to whole instructions; switch cases past a record's end are lifted (extension fallback) or registered as derived entries. | Fix when a run reaches one; use a build without `pica-sw` for fault hunting. |
