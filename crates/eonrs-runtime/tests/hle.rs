@@ -466,9 +466,12 @@ fn dsp_audio_pipe_handshake_and_frames() {
     mem.write_u16(REGIONS[0] + region_offset(STRUCT_ADDRESSES[0]), 1);
     mem.write_u16(r1 + region_offset(STRUCT_ADDRESSES[0]), 2);
     let cfg = r1 + region_offset(STRUCT_ADDRESSES[1]) + 3 * 0xC0;
-    mem.write_u32(cfg, 0x1001_0000);
+    // Dirty: enable (16), sync count (28), embedded buffer (30) of 0x1000 samples.
+    mem.write_u32(cfg, 0x5001_0000);
     mem.write_u16(cfg + 0xA0, 1);
     mem.write_u16(cfg + 0xA2, 7);
+    mem.write_u16(cfg + 0xB0, 0);
+    mem.write_u16(cfg + 0xB2, 0x1000);
     mem.write_u16(cfg + 0xBE, 5);
     mem.write_u32(cfg + 0xA4, 0x0000_1234); // play_position, not the enable flag
     mem.write_u16(cfg + 0xBC, 0x0009); // ADPCM/loop flags, not the buffer id
@@ -487,7 +490,7 @@ fn dsp_audio_pipe_handshake_and_frames() {
     assert!(os.tick - t0 <= TICKS_PER_AUDIO_FRAME);
     assert_eq!(os.dsp.last_region, Some(1));
     let st = r1 + region_offset(STRUCT_ADDRESSES[2]) + 3 * 12;
-    assert_eq!((mem.read_u8(st), mem.read_u16(st + 2), mem.read_u16(st + 8)), (1, 7, 5), "status echoes enable/sync/buffer");
+    assert_eq!((mem.read_u8(st), mem.read_u16(st + 2), mem.read_u16(st + 8)), (1, 7, 5), "voice on, sync echoed, embedded buffer 5 started");
     assert_eq!(mem.read_u32(cfg), 0, "dirty flags acknowledged");
     assert_eq!(mem.read_u32(samples), 0, "silence");
     assert!(matches!(os.handles.get(&sem), Some(eonrs_runtime::hle::KObj::Event { signaled: true, .. })), "semaphore event once per frame");

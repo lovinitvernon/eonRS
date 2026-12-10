@@ -57,16 +57,16 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 - **Past naming:** with touch taps the name is accepted (svcControlMemory MAP/UNMAP and an
   interworking-veneer entry fixed the two stops after naming). The player gets control in
   the moving truck at VBlank ~9000 and walks out to the right (`E:\Temp\eonRS\rec-walk.txt`,
-  recorded live). **Next stop:** the screen stays white after leaving the truck (from
-  VBlank ~9480) and Littleroot never loads. `nwm::UDS` now answers as a console with no
-  players nearby and `frd:u` as offline, but that was not the blocker: the main thread
-  polls the local-wireless thread (id 325) with a zero timeout every frame from VBlank 8683
-  on, long before the truck, and that thread's stop byte (object +0x28) is never set. Its
-  host/scan cycle is the game's normal background loop. After the exit every other thread
-  idles (workers on their job arbiters, GSP/DSP/APT on their events) and no file is read,
-  so the game waits on something it polls in memory. Suspect: audio. The HLE DSP
-  acknowledges source buffers but never plays them (play position stays 0, the queue never
-  advances), so a sound or music fade the exit waits for would never finish.
+  recorded live). **Littleroot reached (2026-12-09):** the white screen after the truck was
+  audio. A dump of the DSP regions at VBlank ~9700 showed every voice enabled with buffers
+  queued but its play position at 0 and its buffer id never changing, so the exit waited
+  on sounds that never ended. The HLE DSP now plays each voice (`hle::dsp::Voice`): the
+  position moves rate x 160 samples per audio frame through the embedded buffer and the
+  4-slot queue, a finished buffer hands over to the next, a voice whose queue runs dry
+  disables itself and reports the last buffer id (timing and status only, no samples
+  decoded). Replaying `rec-walk.txt`, the move-in cutscene runs from VBlank ~9500 and Mom
+  greets the player outside the new house by VBlank ~11370. The bottom screen is still
+  black there. **Next stop:** continue the walk (record a new session from Littleroot).
 - **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
   lighting runs.
 - **`--compare`:** **pending.** A 150M-block run (`E:\Temp\eonRS\run-cfg-compare`, binary
@@ -80,7 +80,8 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 | Lighting shadows | Fragment lighting is implemented; shadow attenuation (shadow textures) is not, and has not been counted. | Implement with shadow textures when counted. |
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
-| White screen after the truck | After walking out of the truck no map loads; every thread but main idles. Not local wireless (now answered as no players nearby; the poll on thread 325 is routine). | Model DSP source playback (advance play position by the source's rate each audio frame, step through the buffer queue, report buffers finished), then replay `rec-walk.txt`. Confirm by watching the source status words the main thread reads. |
+| Audio output | DSP voices advance and report status but decode no samples; output is silence. | Decode PCM8/PCM16/ADPCM, mix with gains, and feed the output to the live window. |
+| Bottom screen in Littleroot | Black during the move-in cutscene. | Check whether the game draws it there at all before treating it as a bug. |
 | Wireless-off answer | No verified result code for "wireless switch off" on `nwm::UDS` Initialize (3dbrew unreachable, Azahar has none). | Find the code on hardware or 3dbrew before using it. |
 | Renderer speed | Live play runs at 7-30% speed with the renderer on (~150 ms per VBlank). | Profile `eonrs-pica` (rasteriser, TEV, lighting); split rendering across threads. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
