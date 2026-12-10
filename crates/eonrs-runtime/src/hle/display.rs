@@ -70,6 +70,40 @@ pub fn decode_screen(mem: &mut GuestMemory, s: &Surface, width: u32) -> Option<V
     Some(out)
 }
 
+/// What a decoded screen shows, in two numbers: an FNV-1a hash of its RGBA rows and how
+/// many distinct colours it holds (counting stops at `MAX_COLOURS`). A screen with one
+/// colour shows nothing (all black, all white, one fill).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenSummary {
+    pub hash: u64,
+    pub colours: u32,
+}
+
+impl ScreenSummary {
+    pub const MAX_COLOURS: u32 = 4096;
+
+    pub fn of(rgba: &[u8]) -> Self {
+        let hash = rgba.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3));
+        let mut seen = std::collections::HashSet::new();
+        for px in rgba.chunks_exact(4) {
+            seen.insert([px[0], px[1], px[2]]);
+            if seen.len() as u32 >= Self::MAX_COLOURS {
+                break;
+            }
+        }
+        Self { hash, colours: seen.len() as u32 }
+    }
+}
+
+impl Os {
+    /// Decode the screen `screen` (0 = top, 1 = bottom) scans out now and summarise it.
+    pub fn screen_summary(&self, mem: &mut GuestMemory, screen: usize) -> Option<ScreenSummary> {
+        let s = self.display.screens[screen & 1]?;
+        let width = if screen & 1 == 0 { TOP_WIDTH } else { BOTTOM_WIDTH };
+        decode_screen(mem, &s, width).map(|img| ScreenSummary::of(&img))
+    }
+}
+
 /// Top screen above the bottom one (centred), 400x480, black where a screen is unknown.
 pub fn compose(top: Option<&[u8]>, bottom: Option<&[u8]>) -> Vec<u8> {
     let w = TOP_WIDTH as usize;
@@ -322,6 +356,17 @@ mod tests {
         assert_eq!(both.len(), 400 * 480 * 4);
         // Unmapped buffers decode to nothing.
         assert!(decode_screen(&mut mem, &Surface { addr: 0x4000_0000, ..s }, TOP_WIDTH).is_none());
+    }
+
+    #[test]
+    fn screen_summary_counts_colours() {
+        let black = vec![0, 0, 0, 0xFF].repeat(16);
+        assert_eq!(ScreenSummary::of(&black).colours, 1);
+        let mut two = black.clone();
+        two[4..8].copy_from_slice(&[9, 8, 7, 0xFF]);
+        let s = ScreenSummary::of(&two);
+        assert_eq!(s.colours, 2);
+        assert_ne!(s.hash, ScreenSummary::of(&black).hash);
     }
 
     #[test]

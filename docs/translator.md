@@ -951,3 +951,37 @@ it stops only when its object's stop byte (+0x28) is set. The main thread polls 
 zero-timeout wait every frame, which is routine, not a hang.
 
 `--trace-entry` now also prints the innermost ten guest callers.
+
+### The clock "black screen" is the game's own pause; replays check the picture (2026-12-10)
+
+Pressing A at the bedroom clock was recorded as "both screens stay black". It is not a
+bug. Traced with `--trace-calls` (natives called by the AMX VM: callees returning to
+`main:0x00505A8C`) and `--trace-entry`, the clock script runs, after "You've got to set
+the time!":
+
+| VBlank | Script step (native) |
+|---|---|
+| 14522-14674 | message wait (`DllField+0x584FC`) |
+| 14674-14766 | fade to black (`main:0x00370A00`); the immediate-mode full-screen quad's alpha goes 0.36 -> 1.0 |
+| 14766-14852 | wait (`DllField+0x961A0`) |
+| 14852-15220 | play `SEQ_SE_FLD_300` and loop "wait one frame while it plays" (`DllField+0x52184` -> `main:0x0044C90C` checks sound handles 4-14 for item 0x010002F7; `main:0x001E2C1C` is the frame wait) |
+| ~15280 | fade in, then "The hour hand was set to 12 and the minute hand to 04!" (~15370) |
+
+The earlier runs stopped at VBlank 14980, inside the ~7.5 s the game keeps the screen
+black. During it the draw lists and GX queues match the house frame before the fade draw
+for draw (same targets, viewport, textures); only the overlay alpha differs. The sound
+name comes from the BCSAR string tree (`romfs/sound/sango_sound.bcsar`, item 0x2F7).
+
+Date/time: the game reads the shared-page time reference every 10 VBlanks
+(`main:0x00119CE8`, via `main:0x001463DC`): slot `timeref_cnt & 1` at 0x1FF81020/40,
+fields ms since 1900, update tick, `sysclock_hz` (low word used), drift (libctru
+`osTimeRef_s`; 3dbrew was unreachable). The clock shows 12:04 from our 12:00 start plus
+~4 minutes of emulated time, so the time path works. `sysclock_hz` now holds
+268111856 (it held a 0x0FFC0000 placeholder, 0.02% off).
+
+Replay picture check: the boot report gains `top_screen` (FNV-1a hash and distinct
+colours, capped at 4096, of the top screen at the stop) when the renderer drew the stop.
+Built with `--features pica-sw`, `tests/replays.rs` renders the last 30 VBlanks of each
+replay and fails a top screen of one colour. `02-clock` now stops at 15460 (message on
+screen); new replays `03-outside` (20200), `04-may` (27740) and `05-route101` (32880)
+continue to Birch on Route 101.

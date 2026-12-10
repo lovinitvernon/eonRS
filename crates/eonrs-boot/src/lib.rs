@@ -113,6 +113,15 @@ pub struct CallRec {
     pub note: String,
 }
 
+/// A screen at the stop: FNV-1a hash of its decoded RGBA rows (hex) and its distinct
+/// colours (capped at 4096). One colour means a blank screen.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScreenRec {
+    pub vblank: u64,
+    pub hash: String,
+    pub colours: u32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct GapRec {
     pub module: String,
@@ -190,6 +199,9 @@ pub struct BootReport {
     pub frames_dumped: Vec<String>,
     /// Software renderer summary (feature `pica-sw`), empty without it.
     pub gpu: String,
+    /// The top screen at the stop, when the renderer drew it (feature `pica-sw` and the
+    /// stop at or after `--render-from-vblank`); `None` otherwise.
+    pub top_screen: Option<ScreenRec>,
     /// `--watch-mem` hits (writes that changed a watched range).
     pub watch_hits: Vec<String>,
     pub threads_created: Vec<String>,
@@ -403,12 +415,17 @@ fn setup_memory(image: &GameImage, mem: &mut GuestMemory, stack_size: u32, stati
     for (off, v) in [(0x00, kver), (0x10, 2), (0x14, 1), (0x30, 0), (0x40, 0x0400_0000), (0x44, 0x02C0_0000), (0x48, 0x0140_0000), (0x60, kver), (0x64, 0)] {
         mem.write_u32(CONFIG_MEM + off, v);
     }
-    // Shared page: running hardware = retail, date/time = 2026-12-08 12:00 (ms since 1900).
+    // Shared page: running hardware = retail; time reference slot 0 (selected by the low
+    // bit of the counter at +0x00) = 2026-12-08 12:00. Slot layout (libctru osTimeRef_s):
+    // +0x00 u64 ms since 1900-01-01, +0x08 u64 system tick at that time, +0x10 s64 system
+    // clock in Hz, +0x18 s64 drift in ms. Readers add (tick - update tick) * 1000 / Hz.
     let ms: u64 = ((126 * 365 + 31 + 341) * 86_400 + 12 * 3600) * 1000;
+    let sysclock_hz = eonrs_runtime::hle::ARM11_TICKS_PER_SEC;
     mem.write_u32(SHARED_PAGE + 0x04, 1);
     mem.write_u32(SHARED_PAGE + 0x20, ms as u32);
     mem.write_u32(SHARED_PAGE + 0x24, (ms >> 32) as u32);
-    mem.write_u32(SHARED_PAGE + 0x30, 0x0FFC_0000); // tick-to-ms ratio placeholder
+    mem.write_u32(SHARED_PAGE + 0x30, sysclock_hz as u32);
+    mem.write_u32(SHARED_PAGE + 0x34, (sysclock_hz >> 32) as u32);
 }
 
 /// Run the game from its entry point until it stops.
@@ -611,6 +628,7 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         watch_hits.push(format!("... {} more not logged", pages.watch_hits - pages.watch_log.len() as u64));
     }
     let d = &os.dsp;
+    let top_screen = rendered_top_screen(&os, &mut mem);
     let dsp = format!(
         "component {}, firmware {}, {} audio frames, {} address conversions, interrupt events {:X?}, semaphore event {:X?}",
         if d.component_loaded { "loaded" } else { "not loaded" },
@@ -664,6 +682,7 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         gx_commands: os.gx_commands,
         hid_updates: os.hid.updates,
         gpu: gpu_summary(&os),
+        top_screen,
         framebuffer_swaps: os.display.swaps,
         framebuffers: os
             .display
@@ -744,6 +763,9 @@ pub fn markdown(r: &BootReport) -> String {
     s.push_str(&format!("- Display: {} framebuffer changes; {}; HID updates: {}\n", r.framebuffer_swaps, r.framebuffers.join(", "), r.hid_updates));
     if !r.gpu.is_empty() {
         s.push_str(&format!("- GPU (software): {}\n", r.gpu));
+    }
+    if let Some(t) = &r.top_screen {
+        s.push_str(&format!("- Top screen at VBlank {}: {} colour(s), hash {}\n", t.vblank, t.colours, t.hash));
     }
     if let Some(dir) = &r.frames_dir {
         s.push_str(&format!("- Frames dumped to `{dir}`: {}{}\n", r.frames_dumped.len(), r.frames_dumped.last().map(|f| format!(" (last {f})")).unwrap_or_default()));
@@ -838,6 +860,15 @@ mod tests {
             vec![(0x1FF5_0000, 0x8000), (0x1FF7_0000, 0x8000), (0x1F00_0000, 0x60_0000)]
         );
     }
+}
+
+/// The top screen at the stop, if the renderer drew it.
+fn rendered_top_screen(os: &Os, mem: &mut GuestMemory) -> Option<ScreenRec> {
+    if !cfg!(feature = "pica-sw") || os.vblanks < os.render_from_vblank {
+        return None;
+    }
+    let s = os.screen_summary(mem, 0)?;
+    Some(ScreenRec { vblank: os.vblanks, hash: format!("{:016X}", s.hash), colours: s.colours })
 }
 
 #[cfg(feature = "pica-sw")]

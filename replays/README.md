@@ -6,11 +6,17 @@ button timings only, never game data.
 
 `manifest.txt` lists each replay with the VBlank it must reach. The opt-in test boots the
 lifted build with `--input-script <file> --stop-at-vblank <N>` and passes when the run
-reaches that VBlank:
+reaches that VBlank. Built with the software renderer it also renders the last 30 VBlanks
+(`--render-from-vblank N-30`) and checks the picture: the top screen at the stop must hold
+more than one colour (the boot report's `top_screen`), so a run that ends on a black,
+white or single-fill screen fails. Pick each stop VBlank where the game shows something.
 
 ```powershell
-$env:EONRS_REPLAYS = "1"; cargo test --release -p eonrs-boot --test replays -- --nocapture
+$env:EONRS_REPLAYS = "1"; cargo test --release -p eonrs-boot --features pica-sw --test replays -- --nocapture
 ```
+
+Without `--features pica-sw` the test only checks that the VBlank is reached and says
+the picture was not checked.
 
 Set `EONRS_REPLAYS` to a file-name prefix (`01`) to run one replay. A run takes minutes.
 

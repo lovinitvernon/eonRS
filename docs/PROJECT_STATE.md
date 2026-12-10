@@ -4,7 +4,7 @@ Current milestone, boot frontier and open problems. Keep it current and short; t
 history of each change belongs in [translator.md](translator.md) and in commit messages.
 For who owns what, see [CODEMAP.md](CODEMAP.md).
 
-_Last updated: 2026-12-09._
+_Last updated: 2026-12-10._
 
 ## Milestone
 
@@ -79,17 +79,22 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
   `polling_a_wait_does_not_let_other_threads_run`). The house loads, Mom's dialogue runs,
   the bottom screen shows PlayNav (AreaNav map) once the player has control, and the
   player walks upstairs to the bedroom. Replays: `replays/01-house.txt` (VBlank 12700),
-  `replays/02-clock.txt` (VBlank 14900).
+  `replays/02-clock.txt` (VBlank 15460).
 - **Bottom screen during the cutscene:** black by the game's own choice. Top and bottom
   render into one colour buffer and are copied out by separate display transfers; after
   ~54 bottom-screen draws an immediate-mode full-screen quad (vertex colour black, alpha 1,
   last TEV stage passes the primary colour) covers it. Draw, copy and present all work.
-- **Next stop: the clock (VBlank ~14775).** Pressing A at the bedroom clock ("You've got
-  to set the clock...") fades both screens to black and they stay black. Not a hang: VBlanks
-  advance at a steady 30 fps loop to at least 14980 with the same per-frame HLE calls as
-  before the fade (no file, service or thread activity). The field still submits ~83
-  draws per frame whose geometry lands off-screen. Find what state the clock scene waits
-  on (date/time values are the first suspect) or where its camera math goes wrong.
+- **The clock (2026-12-10): not a bug.** After "You've got to set the time!" the script
+  fades to black, waits, plays `SEQ_SE_FLD_300` (~6 s) and waits for it, then fades in at
+  VBlank ~15280: "The hour hand was set to 12 and the minute hand to 04!" (our 12:00 start
+  plus emulated time). The old runs stopped at 14980, inside that ~7.5 s black. Details:
+  "The clock black screen is the game's own pause" in [translator.md](translator.md).
+- **Route 101 reached (2026-12-10):** Mom's upstairs talk, the TV event, out of the house,
+  Birch's house next door (rival intro upstairs), back out, the north exit ("I think I hear
+  someone screaming up ahead!") and onto Route 101, where Birch is chased by a Poochyena
+  and his bag lies on the ground (VBlank ~32880). No faults or HLE gaps on the way.
+  Replays `03-outside` (20200), `04-may` (27740), `05-route101` (32880). Next: open the
+  bag, choose a starter, first battle.
 - **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
   lighting runs.
 - **`--compare`:** **pending.** A 150M-block run (`E:\Temp\eonRS\run-cfg-compare`, binary
@@ -104,8 +109,7 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
 | Audio output | DSP voices advance and report status but decode no samples; output is silence. | Decode PCM8/PCM16/ADPCM, mix with gains, and feed the output to the live window. |
-| Clock screen black | After the clock interaction both screens stay black; the frame loop runs normally. | See the boot frontier: find the state the scene waits on. |
-| Regression replays | `replays/` + opt-in `EONRS_REPLAYS=1` test boot the game with recorded input; they take minutes each. | Re-record a replay when an HLE timing change shifts it. |
+| Regression replays | `replays/` (01-05, to Route 101) + opt-in `EONRS_REPLAYS=1` test boot the game with recorded input; with `--features pica-sw` the top screen at each stop must not be a single colour. 01-04 take ~16 min together. | Re-record a replay when an HLE timing change shifts it. |
 | Wireless-off answer | No verified result code for "wireless switch off" on `nwm::UDS` Initialize (3dbrew unreachable, Azahar has none). | Find the code on hardware or 3dbrew before using it. |
 | Renderer speed | Live play runs at 7-30% speed with the renderer on (~150 ms per VBlank). | Profile `eonrs-pica` (rasteriser, TEV, lighting); split rendering across threads. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |

@@ -5,11 +5,21 @@
 //! `--input-script <file> --stop-at-vblank <N>` and must end by reaching that VBlank, not
 //! by a fault, a deadlock or an unimplemented call on the way.
 //!
+//! With the software renderer (`--features pica-sw`) each replay also renders its last
+//! [`RENDER_TAIL`] VBlanks and the top screen at the stop must show a picture: more than
+//! one colour (a black, white or single-fill screen fails). Without the feature the
+//! picture is not checked and the test says so.
+//!
 //! Run with the game installed where `eonrs-boot` finds it (`--orig` default):
-//! `$env:EONRS_REPLAYS = "1"; cargo test --release -p eonrs-boot --test replays -- --nocapture`
+//! `$env:EONRS_REPLAYS = "1"; cargo test --release -p eonrs-boot --features pica-sw --test replays -- --nocapture`
 //! (each replay takes minutes; `EONRS_REPLAYS=<name>` runs one).
 
 use std::path::PathBuf;
+
+/// VBlanks rendered before the stop when the picture is checked (the game presents
+/// every other VBlank, so this spans several presented frames).
+const RENDER_TAIL: u64 = 30;
+const CHECK_PICTURE: bool = cfg!(feature = "pica-sw");
 use std::process::Command;
 
 fn repo() -> PathBuf {
@@ -54,18 +64,36 @@ fn replays_reach_their_vblank() {
             continue;
         }
         let out = out_root.join(file.trim_end_matches(".txt"));
-        let status = Command::new(env!("CARGO_BIN_EXE_eonrs-boot"))
-            .args(["--max-blocks", "0", "--out"])
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_eonrs-boot"));
+        cmd.args(["--max-blocks", "0", "--out"])
             .arg(&out)
             .arg("--input-script")
             .arg(repo().join("replays").join(&file))
-            .args(["--stop-at-vblank", &stop.to_string()])
-            .status()
-            .expect("run eonrs-boot");
+            .args(["--stop-at-vblank", &stop.to_string()]);
+        if CHECK_PICTURE {
+            cmd.args(["--render-from-vblank", &stop.saturating_sub(RENDER_TAIL).to_string()]);
+        }
+        let status = cmd.status().expect("run eonrs-boot");
         let report: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(out.join("boot_report.json")).unwrap_or_default()).unwrap_or_default();
-        let detail = report["stop_detail"].as_str().unwrap_or("no report").to_string();
-        let ok = detail.contains("reached --stop-at-vblank");
+        let mut detail = report["stop_detail"].as_str().unwrap_or("no report").to_string();
+        let mut ok = detail.contains("reached --stop-at-vblank");
+        if ok && CHECK_PICTURE {
+            let top = &report["top_screen"];
+            match top["colours"].as_u64() {
+                Some(c) if c > 1 => detail += &format!("; top screen {c} colours, hash {}", top["hash"].as_str().unwrap_or("?")),
+                Some(c) => {
+                    ok = false;
+                    detail += &format!("; top screen blank ({c} colour, hash {})", top["hash"].as_str().unwrap_or("?"));
+                }
+                None => {
+                    ok = false;
+                    detail += "; top screen not decoded at the stop";
+                }
+            }
+        } else if ok {
+            detail += "; picture not checked (build without pica-sw)";
+        }
         eprintln!("{} {file} ({note}): {detail} [exit {status}]", if ok { "ok  " } else { "FAIL" });
         if !ok {
             failures.push(format!("{file}: {detail}"));
