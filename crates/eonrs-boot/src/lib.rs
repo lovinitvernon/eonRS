@@ -66,6 +66,9 @@ pub struct DebugOptions {
     /// With `gpu`: also write GPU render targets back at every `RENDERBUFFER_FLUSH`
     /// (`--gpu-sync-flush`; slow, for checking that nothing reads them from the CPU).
     pub gpu_sync_flush: bool,
+    /// Print where the emulation thread's time goes every N VBlanks
+    /// (`--profile-frames N`, 0 = off).
+    pub profile_every: u32,
     /// Print every draw's render target, viewport and texture setup inside the trace
     /// window (`--trace-draws`, `pica-sw` only).
     pub trace_draws: bool,
@@ -490,6 +493,7 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         render_threads: opts.debug.render_threads,
         gpu: opts.debug.gpu,
         gpu_sync_flush: opts.debug.gpu_sync_flush,
+        profile_every: opts.debug.profile_every,
         trace_draws: opts.debug.trace_draws,
         render_from_vblank: opts.debug.render_from_vblank,
         stop_at_vblank: opts.debug.stop_at_vblank,

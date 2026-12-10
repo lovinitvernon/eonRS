@@ -113,7 +113,9 @@ impl Live for Pacer {
         let (t0, v0) = *self.base.get_or_insert((now, vblank));
         let due = t0 + VBLANK * (vblank - v0) as u32;
         if due > now {
+            let t = eonrs_runtime::hle::profile::start();
             std::thread::sleep(due - now);
+            eonrs_runtime::hle::profile::end(eonrs_runtime::hle::profile::Cat::Pacing, t);
         } else if now - due > MAX_BEHIND {
             self.base = Some((now, vblank));
         }
@@ -238,6 +240,7 @@ impl App {
         if surface.resize(w, h).is_err() {
             return;
         }
+        let t = eonrs_runtime::hle::profile::start();
         let Ok(mut buf) = surface.buffer_mut() else { return };
         buf.fill(0);
         let (_, ox, oy, dw, dh) = layout(w.get(), h.get());
@@ -254,6 +257,7 @@ impl App {
         }
         drop(s);
         let _ = buf.present();
+        eonrs_runtime::hle::profile::end(eonrs_runtime::hle::profile::Cat::Present, t);
     }
 
     fn update_title(&mut self) {

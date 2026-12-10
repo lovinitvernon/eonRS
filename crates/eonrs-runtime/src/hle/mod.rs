@@ -14,6 +14,7 @@ pub mod dsp;
 pub mod gpu;
 pub mod gsp;
 pub mod hid;
+pub mod profile;
 pub mod romfs;
 pub mod sched;
 mod services;
@@ -154,6 +155,9 @@ pub struct BootConfig {
     /// With `gpu`: write render targets back at every `RENDERBUFFER_FLUSH` too
     /// (`--gpu-sync-flush`), not only before GX commands and texture reads touch them.
     pub gpu_sync_flush: bool,
+    /// Print where the emulation thread's time goes every N VBlanks
+    /// (`--profile-frames N`, 0 = off); see [`profile`].
+    pub profile_every: u32,
     /// Software renderer trace: print every draw's setup inside the trace window
     /// (`--trace-draws`).
     pub trace_draws: bool,
@@ -280,6 +284,17 @@ pub struct Os {
     pub pica: Box<eonrs_pica::Pica>,
     /// Which renderer shades, or why the requested one is not in use.
     pub renderer_note: String,
+    /// `--profile-frames N`: the period and the totals at the start of it.
+    profile: Option<ProfilePeriod>,
+}
+
+struct ProfilePeriod {
+    every: u64,
+    from_vblank: u64,
+    at: std::time::Instant,
+    probes: profile::Snapshot,
+    /// Renderer stage totals at the start: vertex, geometry, raster, shade, GPU wait.
+    stages: [std::time::Duration; 5],
 }
 
 /// Physical address to the title's virtual address, given its linear heap base.
@@ -366,6 +381,7 @@ impl Os {
                 pica
             },
             renderer_note: String::new(),
+            profile: None,
             probe_clipped: cfg.probe_clipped,
             trace_draws: cfg.trace_draws,
             render_from_vblank: cfg.render_from_vblank,
@@ -373,6 +389,16 @@ impl Os {
         };
         #[cfg(feature = "pica-sw")]
         os.init_renderer(cfg);
+        if cfg.profile_every > 0 {
+            profile::enable();
+            os.profile = Some(ProfilePeriod {
+                every: u64::from(cfg.profile_every),
+                from_vblank: 0,
+                at: std::time::Instant::now(),
+                probes: profile::Snapshot::now(),
+                stages: os.stage_totals(),
+            });
+        }
         #[cfg(not(feature = "pica-sw"))]
         {
             os.renderer_note = if cfg.gpu { "none (GPU requested but this build has no renderer)" } else { "none (build without `pica-sw`)" }.into();
@@ -485,6 +511,7 @@ impl Os {
                     let live = self.live_vblank(mem);
                     self.hid_update(mem, live);
                     self.display_vblank(mem);
+                    self.profile_vblank();
                     if self.stop_at_vblank != 0 && self.vblanks >= self.stop_at_vblank {
                         self.halt(format!("reached --stop-at-vblank {}", self.stop_at_vblank));
                     }
@@ -498,7 +525,9 @@ impl Os {
                 self.next_audio_frame += (behind - 1) * TICKS_PER_AUDIO_FRAME;
             }
             while self.tick >= self.next_audio_frame {
+                let t = profile::start();
                 self.dsp_audio_frame(mem);
+                profile::end(profile::Cat::Dsp, t);
                 self.next_audio_frame += TICKS_PER_AUDIO_FRAME;
             }
         }

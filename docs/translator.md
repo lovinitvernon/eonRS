@@ -1145,3 +1145,37 @@ Uncertainty: blend rounding is the main source of small differences; exact integ
 blending would need programmable blending (not in wgpu). GPU execution time itself is
 not measured (no timer queries); the report's GPU wait is CPU time spent blocked. The Step 12 hint that the
 vertex stage (1.0 s per 301 VBlanks) and list overhead are next still holds.
+
+### Live frame profile and the memory fill fix (2026-12-10)
+
+`--profile-frames N` (opt-in, any mode) prints where the emulation thread's wall time
+goes every N VBlanks: lifted game code (outside SVCs), HLE, guest thread hand-offs,
+renderer stages (vertex, geometry, triangle setup, batches, rest of the list), GPU target
+write-back before GX commands, screen decode, frame hand-over and pacing sleep, with the
+GPU wait and the window thread's present time beside them. A second line per period lists
+DSP audio frames and the SVCs, IPC requests and GX commands that took the most time
+(inclusive). Probes are relaxed atomics, off unless the flag is given
+(`crates/eonrs-runtime/src/hle/profile.rs`).
+
+Live `--window --gpu`, `01-house`, RTX 3060, ms per VBlank (the game presents every
+second VBlank):
+
+| | truck (8880-9420) | Littleroot (9420-9780) |
+|---|---|---|
+| total | 22.1 | 33.5 |
+| renderer (vertex / setup / batches / list rest) | 8.8 (3.0 / 1.9 / 2.1 / 1.8) | 16.7 (7.0 / 3.4 / 2.5 / 3.8) |
+| HLE without the renderer | 7.5 | 9.9 |
+| GPU target write-back for GX commands | 2.5 | 3.3 |
+| game code | 2.1 | 2.0 |
+| pacing / screen decode / thread wake | 0.6 / 0.5 / 0.2 | 0.9 / 0.5 / 0.2 |
+
+Nearly all HLE time was `GSP::TriggerCmdReqQueue` running GX MemoryFill: 5.5-10 ms per
+VBlank (8 ms even with draws skipped), because `gsp_fill` built its buffer byte by byte
+with a modulo per byte. It now builds one page of the pattern and copies it a page at a
+time (`fill_pattern`, unit-tested against a byte-by-byte fill). Frames of the whole
+`01-house` replay (VBlank 0-12700, 377 dumps, software and `--gpu`) are byte-identical
+before and after. After: truck 18.3 ms per VBlank, 28.2 fps (94%, up from 22.6 fps /
+75%); Littleroot 22.8 ms, 21.9 fps (73%, up from about 15 fps / 50%); HLE 1.8-2.2 ms.
+
+Also seen: the pacer sleeps 0.3-1 ms per VBlank even when the run is behind, because it
+paces each VBlank and cheap and expensive VBlanks alternate.

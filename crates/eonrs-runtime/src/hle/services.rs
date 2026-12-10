@@ -308,6 +308,19 @@ fn file_cmd_name(cmd: u32) -> Option<&'static str> {
 
 impl Os {
     pub(super) fn send_sync_request(&mut self, handle: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) -> u32 {
+        let Some(t) = super::profile::start() else { return self.send_sync_request_inner(handle, cpu, mem, rt) };
+        let cmd = Ipc { buf: cpu.tpidruro + 0x80 }.r(mem, 0) >> 16;
+        let label = match self.handles.get(&handle) {
+            Some(KObj::Session(Session::Service(n))) => n.clone(),
+            Some(KObj::Session(Session::File { .. })) => "file".into(),
+            _ => "other".into(),
+        };
+        let r = self.send_sync_request_inner(handle, cpu, mem, rt);
+        super::profile::add_ipc(format!("{label}:0x{cmd:04X}"), t.elapsed());
+        r
+    }
+
+    fn send_sync_request_inner(&mut self, handle: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut RuntimeCtx) -> u32 {
         let ipc = Ipc { buf: cpu.tpidruro + 0x80 };
         let hdr = ipc.r(mem, 0);
         let cmd = hdr >> 16;

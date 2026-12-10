@@ -202,6 +202,16 @@ fn main() -> ExitCode {
                 debug.gpu = true;
             }
             "--gpu-sync-flush" => debug.gpu_sync_flush = true,
+            "--profile-frames" => {
+                match args.get(i + 1).and_then(|v| v.parse().ok()) {
+                    Some(v) => debug.profile_every = v,
+                    None => {
+                        eprintln!("--profile-frames N");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
             "--stop-at-vblank" => {
                 match args.get(i + 1).and_then(|v| v.parse().ok()) {
                     Some(v) => debug.stop_at_vblank = v,
@@ -242,7 +252,7 @@ fn main() -> ExitCode {
                 eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
                 eprintln!("       input: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y] [circle X Y]` fed to the HID rings; [--input-record FILE] save the input in that format; [--input-follow FILE] also apply lines appended to FILE while running (current VBlank in FILE.vblank)");
                 eprintln!("       live: [--window] play in a window at 60 Hz (needs --features window; no block budget unless --max-blocks)");
-                eprintln!("       renderer: [--render-threads N] software renderer threads (default: one per logical CPU; 1 = none); [--gpu] shade on the GPU (wgpu; needs --features gpu or window) [--gpu-sync-flush] with --gpu, also write render targets back at every RENDERBUFFER_FLUSH (slow)");
+                eprintln!("       renderer: [--render-threads N] software renderer threads (default: one per logical CPU; 1 = none); [--gpu] shade on the GPU (wgpu; needs --features gpu or window) [--gpu-sync-flush] with --gpu, also write render targets back at every RENDERBUFFER_FLUSH (slow); [--profile-frames N] print where the emulation thread's time goes (game code, HLE, renderer stages, GPU wait, pacing) every N VBlanks");
                 #[cfg(feature = "dev")]
                 eprintln!("       dev: [--dev-record] with --window, record the session to replays/auto/<UTC time>.txt, F5 marks a checkpoint; [--verify-checkpoints FILE] replay FILE headless and check its checkpoints' frames");
                 eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");

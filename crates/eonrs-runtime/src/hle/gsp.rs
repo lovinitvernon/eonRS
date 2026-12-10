@@ -275,6 +275,7 @@ impl Os {
             let words: [u32; 8] = std::array::from_fn(|i| mem.read_u32(c + 4 * i as u32));
             let (id, p) = (words[0] & 0xFF, [words[1], words[2], words[3], words[4], words[5], words[6], words[7]]);
             self.gx_commands[(id as usize).min(6)] += 1;
+            let t = super::profile::start();
             let what = match id {
                 0 => {
                     // RequestDma(src, dst, size)
@@ -337,6 +338,9 @@ impl Os {
                 5 => "FlushCacheRegions".into(),
                 other => format!("unknown GX command {other}"),
             };
+            if let Some(t) = t {
+                super::profile::add_ipc(format!("GX{id}"), t.elapsed());
+            }
             if self.trace_gx {
                 eprintln!("gx vblank {} cmd {words:08X?}: {what}", self.vblanks);
             }
@@ -376,16 +380,47 @@ impl Os {
             1 | 3 => 3,
             _ => 4,
         };
-        let pattern = value.to_le_bytes();
-        let bytes: Vec<u8> = (0..(end - start) as usize).map(|i| pattern[i % width]).collect();
-        mem.write_bytes(start, &bytes);
+        fill_pattern(mem, start, end, &value.to_le_bytes()[..width]);
         true
+    }
+}
+
+/// Write `pattern` repeated over `[start, end)`, the first copy at `start`. Builds one
+/// page-sized run of the pattern and copies it a page at a time.
+fn fill_pattern(mem: &mut GuestMemory, start: u32, end: u32, pattern: &[u8]) {
+    const PAGE: usize = 0x1000;
+    let w = pattern.len();
+    // PAGE + w bytes, so any phase 0..w has a full page after it.
+    let mut run = Vec::with_capacity(PAGE + w);
+    while run.len() < PAGE + w {
+        run.extend_from_slice(pattern);
+    }
+    let mut at = start;
+    while at < end {
+        let n = (PAGE - (at as usize & (PAGE - 1))).min((end - at) as usize);
+        let phase = (at - start) as usize % w;
+        mem.write_bytes(at, &run[phase..phase + n]);
+        at += n as u32;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_matches_a_byte_by_byte_fill() {
+        let mut mem = GuestMemory::new(0x1000_0000, 0x6000);
+        for (width, start, end) in [(2usize, 0x1000_0000u32, 0x1000_6000u32), (3, 0x1000_0801, 0x1000_5003), (4, 0x1000_0FFE, 0x1000_1002), (3, 0x1000_2000, 0x1000_2001)] {
+            mem.write_bytes(0x1000_0000, &[0xAA; 0x6000]);
+            let pattern = [0x11u8, 0x22, 0x33, 0x44];
+            fill_pattern(&mut mem, start, end, &pattern[..width]);
+            for a in 0x1000_0000u32..0x1000_6000 {
+                let want = if (start..end).contains(&a) { pattern[(a - start) as usize % width] } else { 0xAA };
+                assert_eq!(mem.read_u8(a), want, "width {width}, 0x{start:08X}..0x{end:08X} at 0x{a:08X}");
+            }
+        }
+    }
 
     #[test]
     fn pixel_formats_round_trip() {

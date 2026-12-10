@@ -77,7 +77,9 @@ impl Os {
         }
         let Some(pa) = self.vaddr_to_paddr(va) else { return };
         let mut phys = PhysMem { mem, linear_base: self.linear_base };
+        let t = super::profile::start();
         self.pica.sync_for_read(&mut phys, pa, len);
+        super::profile::end(super::profile::Cat::Sync, t);
     }
 
     /// GX command 1: render the command list at virtual address `va`, `size` bytes.
@@ -91,7 +93,9 @@ impl Os {
         let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let before = self.pica.stats.clone();
         let mut phys = PhysMem { mem, linear_base: self.linear_base };
+        let t = super::profile::start();
         self.pica.run_command_list(&words, &mut phys);
+        super::profile::end(super::profile::Cat::Render, t);
         let s = &self.pica.stats;
         format!("rendered: {} draws, {} triangles, {} fragments", s.draws - before.draws, s.triangles - before.triangles, s.fragments - before.fragments)
     }
