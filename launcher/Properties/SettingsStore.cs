@@ -18,6 +18,7 @@ public static class SettingsStore
         public string PresentationFilter { get; set; } = "Linear";
         public bool ExperimentalWidescreen { get; set; }
         public string ThemeId { get; set; } = "duo";
+        public bool ContestSkin { get; set; }
         // Mods: the eonrs-cli bridge also writes EnabledMods and ModOrder (set_mod_enabled,
         // set_mod_order); call Reload() after those requests so Save() keeps its values.
         public string ModsFolder { get; set; } = "";
@@ -94,6 +95,11 @@ public static class SettingsStore
     {
         get => _settings.ThemeId;
         set { _settings.ThemeId = value; Save(); }
+    }
+    public static bool ContestSkin
+    {
+        get => _settings.ContestSkin;
+        set { _settings.ContestSkin = value; Save(); }
     }
 
     /// <summary>Configured mods folder; empty means <see cref="DefaultModsFolder"/>.</summary>
