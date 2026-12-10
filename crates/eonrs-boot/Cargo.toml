@@ -14,6 +14,9 @@ lifted = ["eonrs-game/lifted"]
 # Render GPU command lists in software (see crates/eonrs-pica), so `--dump-frames` shows
 # what the title draws. Off by default.
 pica-sw = ["eonrs-runtime/pica-sw"]
+# `--window`: play live in a window (winit + softbuffer, gamepads through gilrs). Needs the
+# software renderer for frames. Off by default so fault-hunting builds stay lean.
+window = ["pica-sw", "dep:winit", "dep:softbuffer", "dep:gilrs"]
 
 [dependencies]
 eonrs-cpu = { path = "../eonrs-cpu" }
@@ -23,3 +26,6 @@ eonrs-game = { path = "../eonrs-game", default-features = false }
 eonrs-diff = { path = "../eonrs-diff", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+gilrs = { version = "0.11", optional = true }

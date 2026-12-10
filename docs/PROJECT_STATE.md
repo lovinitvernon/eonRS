@@ -17,6 +17,15 @@ and renderer diagnostics (Step 11b)". Step 11c follows command buffer jumps (0x2
 `diff_vfp_50` cases, fixes misaligned ARM lift records and makes `--compare` skip calls
 that span a CRO unmap.
 
+Live mode: `cargo build --release -p eonrs-boot --features window`, then
+`eonrs-boot --window` shows both screens in a window (top over bottom, scaled and
+centred), paced to 60 Hz, with fps, emulated speed and VBlank in the title. Keyboard
+(A=A, S=B, Z=X, X=Y, Q/W=L/R, M or Enter=Start, N or Backspace=Select, T/F/G/H=D-pad,
+arrows=circle pad), gamepads (positional, left stick=circle pad) and the mouse on the
+bottom screen (touch). `--input-record FILE` saves the merged input in the input-script
+format (`<vblank> <buttons> [touch x y] [circle x y]`), so a session replays with
+`--input-script FILE`. `--render-from-vblank N` also works live, to skip to a scene.
+
 Debug flags in `eonrs-boot`: `--dump-frames N [--dump-every K] [--frames-dir DIR]`,
 `--input-script FILE` (testing only), `--dump-mem 0xADDR:LEN`, `--compare`,
 `--trace-from-vblank N`/`--trace-until-vblank N` (bound `--trace-hle`/`--trace-calls`), `--probe-clipped N`, `--trace-draws`.
@@ -40,6 +49,18 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
   naming keyboard (DllStrInput), where the A-every-second script keeps entering "!" and
   the game answers "You can't enter that name". No lift fault before that. Earlier
   lifted frames (to VBlank 4890) matched `--interp` byte for byte.
+- **Live (`--window`, lifted, 2026-12-09):** with draws skipped
+  (`--render-from-vblank 8900`) the boot holds 100% speed and ~30 fps (the game presents
+  every other VBlank) up to the truck. With the renderer on: 3-6 fps at 7-10% speed on the
+  boot logos, 2-3 fps at 20-30% speed in the truck. The renderer, not the lifted code,
+  sets the pace: ~150 ms per VBlank (~460k fragments) in the truck.
+- **Past naming:** with touch taps the name is accepted (svcControlMemory MAP/UNMAP and an
+  interworking-veneer entry fixed the two stops after naming). The player gets control in
+  the moving truck at VBlank ~9000 and walks out to the right (`E:\Temp\eonRS\rec-walk.txt`,
+  recorded live). **Next stop:** the screen stays white after leaving the truck. The main
+  thread polls thread 325 (entry 0x001320E0) to exit; that thread loops on local wireless
+  calls (`nwm::UDS` 0x0008 DestroyNetwork, 0x000F scan, 0x0021, 0x001D BeginHostingNetwork,
+  then a sleep), all unimplemented and answered with a bare success, and never exits.
 - **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
   lighting runs.
 - **`--compare`:** **pending.** A 150M-block run (`E:\Temp\eonRS\run-cfg-compare`, binary
@@ -53,7 +74,8 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 | Lighting shadows | Fragment lighting is implemented; shadow attenuation (shadow textures) is not, and has not been counted. | Implement with shadow textures when counted. |
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
-| Overworld input | With touch taps the name is accepted (svcControlMemory MAP/UNMAP and an interworking-veneer entry were the two stops after naming); the lifted boot reaches the overworld in the moving truck by VBlank ~61000 and stands there, since the script only presses A. | Script D-pad walking out of the truck; check the AreaNav bottom screen against hardware. |
+| Local wireless after the truck | After walking out of the truck the main thread waits for the local-wireless thread (id 325) to exit; it keeps cycling DestroyNetwork / scan / BeginHostingNetwork through unimplemented `nwm::UDS` calls. | Implement `nwm::UDS` replies as a console with no peers reports them (3dbrew NWM_UDS), so the thread sees its stop condition; replay `rec-walk.txt`. |
+| Renderer speed | Live play runs at 7-30% speed with the renderer on (~150 ms per VBlank). | Profile `eonrs-pica` (rasteriser, TEV, lighting); split rendering across threads. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
 | CFG stubs | Blocks 0x00030001, 0x000B0001-3, 0x000C0000/1 still answer zeros. | Fill from documented defaults when a title reads a value it uses. |
 | Other GPU features | Fog/gas, procedural textures, cube/shadow textures, mipmaps and 32x32 block targets are not implemented; none counted in 82 s of boot. | Implement when the report counts one. |

@@ -12,8 +12,11 @@
 //! and signals the two pad/touch events. The HLE updates once per VBlank (real HID updates
 //! faster, ~234 Hz in Azahar; once per frame is enough for a title that polls per frame).
 //!
-//! Input comes only from an `--input-script` (testing aid, off by default): without one
-//! every update reports nothing pressed, which is what an idle console reports.
+//! Input comes from an `--input-script` (testing aid, off by default) and, in
+//! `eonrs-boot --window`, from the live window (see [`super::Live`]); the two are merged.
+//! Without either every update reports nothing pressed, which is what an idle console
+//! reports. `--input-record` keeps every change of the merged state ([`Hid::record`]) and
+//! [`format_input_script`] writes it back in the script format, so a live session replays.
 
 use super::{KObj, Os};
 use crate::GuestMemory;
@@ -36,7 +39,17 @@ pub mod button {
     pub const L: u32 = 1 << 9;
     pub const X: u32 = 1 << 10;
     pub const Y: u32 = 1 << 11;
+    /// Circle pad directions, set from its position (3dbrew "HID Shared Memory").
+    pub const CPAD_RIGHT: u32 = 1 << 28;
+    pub const CPAD_LEFT: u32 = 1 << 29;
+    pub const CPAD_UP: u32 = 1 << 30;
+    pub const CPAD_DOWN: u32 = 1 << 31;
 }
+
+/// Full circle pad deflection (Azahar `MAX_CIRCLEPAD_POS`).
+pub const CIRCLE_MAX: i16 = 0x9C;
+/// Deflection past which the CPAD direction bits are set (40% of full).
+const CIRCLE_THRESHOLD: i16 = CIRCLE_MAX * 2 / 5;
 
 /// Input state from one frame of the script on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +57,42 @@ pub struct InputState {
     pub buttons: u32,
     /// Touch point in screen pixels (bottom screen, 320x240).
     pub touch: Option<(u16, u16)>,
+    /// Circle pad position, x right and y up, each in `-CIRCLE_MAX..=CIRCLE_MAX`.
+    pub circle: (i16, i16),
+}
+
+impl InputState {
+    /// Combine two sources: buttons are or-ed; `self`'s touch and circle pad win when set.
+    pub fn merge(self, other: InputState) -> InputState {
+        InputState {
+            buttons: self.buttons | other.buttons,
+            touch: self.touch.or(other.touch),
+            circle: if self.circle != (0, 0) { self.circle } else { other.circle },
+        }
+    }
+
+    /// The pad word: buttons, touch bit 20, and the CPAD bits from the circle pad.
+    pub fn pad_word(&self) -> u32 {
+        use button::*;
+        let (x, y) = self.circle;
+        let mut w = self.buttons & 0xFFF;
+        if self.touch.is_some() {
+            w |= 1 << 20;
+        }
+        if x >= CIRCLE_THRESHOLD {
+            w |= CPAD_RIGHT;
+        }
+        if x <= -CIRCLE_THRESHOLD {
+            w |= CPAD_LEFT;
+        }
+        if y >= CIRCLE_THRESHOLD {
+            w |= CPAD_UP;
+        }
+        if y <= -CIRCLE_THRESHOLD {
+            w |= CPAD_DOWN;
+        }
+        w
+    }
 }
 
 /// One `--input-script` line: the state that holds from VBlank `frame` until the next line.
@@ -54,28 +103,30 @@ pub struct InputEvent {
 }
 
 fn button_bit(name: &str) -> Option<u32> {
-    use button::*;
-    Some(match name.to_ascii_uppercase().as_str() {
-        "A" => A,
-        "B" => B,
-        "X" => X,
-        "Y" => Y,
-        "L" => L,
-        "R" => R,
-        "START" => START,
-        "SELECT" => SELECT,
-        "UP" => UP,
-        "DOWN" => DOWN,
-        "LEFT" => LEFT,
-        "RIGHT" => RIGHT,
-        _ => return None,
-    })
+    BUTTON_NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|&(_, b)| b)
 }
 
-/// Parse an input script. One event per line: `<frame> <buttons> [touch <x> <y>]`, where
-/// `<frame>` is the VBlank count the state starts at, `<buttons>` is `none` or names joined
-/// with `+` (`A`, `B`, `X`, `Y`, `L`, `R`, `START`, `SELECT`, `UP`, `DOWN`, `LEFT`,
-/// `RIGHT`). `#` starts a comment. Events must be in frame order.
+const BUTTON_NAMES: [(&str, u32); 12] = [
+    ("A", button::A),
+    ("B", button::B),
+    ("X", button::X),
+    ("Y", button::Y),
+    ("L", button::L),
+    ("R", button::R),
+    ("START", button::START),
+    ("SELECT", button::SELECT),
+    ("UP", button::UP),
+    ("DOWN", button::DOWN),
+    ("LEFT", button::LEFT),
+    ("RIGHT", button::RIGHT),
+];
+
+/// Parse an input script. One event per line:
+/// `<frame> <buttons> [touch <x> <y>] [circle <x> <y>]`, where `<frame>` is the VBlank
+/// count the state starts at, `<buttons>` is `none` or names joined with `+` (`A`, `B`,
+/// `X`, `Y`, `L`, `R`, `START`, `SELECT`, `UP`, `DOWN`, `LEFT`, `RIGHT`), `touch` is a
+/// bottom-screen pixel (320x240) and `circle` the circle pad (x right, y up, each within
+/// ±156). `#` starts a comment. Events must be in frame order.
 pub fn parse_input_script(text: &str) -> Result<Vec<InputEvent>, String> {
     let mut out: Vec<InputEvent> = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -93,24 +144,54 @@ pub fn parse_input_script(text: &str) -> Result<Vec<InputEvent>, String> {
                 buttons |= button_bit(b).ok_or_else(|| err(&format!("unknown button {b}")))?;
             }
         }
-        let touch = match t.get(2) {
-            None => None,
-            Some(k) if k.eq_ignore_ascii_case("touch") && t.len() == 5 => {
-                let x: u16 = t[3].parse().map_err(|_| err("bad touch x"))?;
-                let y: u16 = t[4].parse().map_err(|_| err("bad touch y"))?;
+        let (mut touch, mut circle) = (None, (0, 0));
+        let mut rest = &t[2..];
+        while let [k, x, y, tail @ ..] = rest {
+            if k.eq_ignore_ascii_case("touch") {
+                let x: u16 = x.parse().map_err(|_| err("bad touch x"))?;
+                let y: u16 = y.parse().map_err(|_| err("bad touch y"))?;
                 if x >= 320 || y >= 240 {
                     return Err(err("touch point outside 320x240"));
                 }
-                Some((x, y))
+                touch = Some((x, y));
+            } else if k.eq_ignore_ascii_case("circle") {
+                let x: i16 = x.parse().map_err(|_| err("bad circle x"))?;
+                let y: i16 = y.parse().map_err(|_| err("bad circle y"))?;
+                if x.abs() > CIRCLE_MAX || y.abs() > CIRCLE_MAX {
+                    return Err(err("circle pad outside ±156"));
+                }
+                circle = (x, y);
+            } else {
+                return Err(err("expected `touch <x> <y>` or `circle <x> <y>`"));
             }
-            _ => return Err(err("expected `touch <x> <y>`")),
-        };
+            rest = tail;
+        }
+        if !rest.is_empty() {
+            return Err(err("expected `touch <x> <y>` or `circle <x> <y>`"));
+        }
         if out.last().is_some_and(|e| e.frame > frame) {
             return Err(err("frames must be in order"));
         }
-        out.push(InputEvent { frame, state: InputState { buttons, touch } });
+        out.push(InputEvent { frame, state: InputState { buttons, touch, circle } });
     }
     Ok(out)
+}
+
+/// Write events in the input-script format [`parse_input_script`] reads.
+pub fn format_input_script(events: &[InputEvent]) -> String {
+    let mut out = String::from("# eonrs-boot --input-record: <vblank> <buttons> [touch x y] [circle x y]\n");
+    for e in events {
+        let names: Vec<&str> = BUTTON_NAMES.iter().filter(|(_, b)| e.state.buttons & b != 0).map(|(n, _)| *n).collect();
+        out += &format!("{} {}", e.frame, if names.is_empty() { "none".to_string() } else { names.join("+") });
+        if let Some((x, y)) = e.state.touch {
+            out += &format!(" touch {x} {y}");
+        }
+        if e.state.circle != (0, 0) {
+            out += &format!(" circle {} {}", e.state.circle.0, e.state.circle.1);
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// The state the script gives for VBlank `frame`.
@@ -126,6 +207,8 @@ pub struct Hid {
     /// pad0/pad1 events (signalled on every pad/touch update).
     pub pad_events: [u32; 2],
     pub script: Vec<InputEvent>,
+    /// `--input-record`: every change of the state written to the rings.
+    pub record: Option<Vec<InputEvent>>,
     pub updates: u64,
     prev_buttons: u32,
     pad_index: u32,
@@ -133,14 +216,14 @@ pub struct Hid {
 }
 
 impl Hid {
-    pub fn new(script: Vec<InputEvent>) -> Self {
-        Self { script, ..Default::default() }
+    pub fn new(script: Vec<InputEvent>, record: bool) -> Self {
+        Self { script, record: record.then(Vec::new), ..Default::default() }
     }
 
     /// Write one ring entry for `state` at system tick `tick`.
     pub fn write_update(&mut self, mem: &mut GuestMemory, tick: u64, state: InputState) {
         let base = self.shmem;
-        let buttons = state.buttons | if state.touch.is_some() { 1 << 20 } else { 0 };
+        let buttons = state.pad_word();
         let old = self.prev_buttons;
         // Pad ring.
         let p = base + PAD_OFFSET;
@@ -149,7 +232,8 @@ impl Hid {
         mem.write_u32(e, buttons);
         mem.write_u32(e + 4, (buttons ^ old) & buttons);
         mem.write_u32(e + 8, (buttons ^ old) & old);
-        mem.write_u32(e + 12, 0); // circle pad centred
+        mem.write_u16(e + 12, state.circle.0 as u16);
+        mem.write_u16(e + 14, state.circle.1 as u16);
         mem.write_u32(p + 0x10, self.pad_index);
         mem.write_u32(p + 0x1C, buttons);
         mem.write_u32(p + 0x20, 0);
@@ -183,11 +267,18 @@ impl Hid {
 
 impl Os {
     /// Per-VBlank HID update (after `GetIPCHandles` handed out the shared memory).
-    pub(super) fn hid_update(&mut self, mem: &mut GuestMemory) {
+    /// `live` is the window's input for this VBlank, merged over the script's.
+    pub(super) fn hid_update(&mut self, mem: &mut GuestMemory, live: Option<InputState>) {
         if self.hid.shmem == 0 {
             return;
         }
-        let state = state_at(&self.hid.script, self.vblanks);
+        let scripted = state_at(&self.hid.script, self.vblanks);
+        let state = live.map_or(scripted, |l| l.merge(scripted));
+        if let Some(rec) = &mut self.hid.record {
+            if rec.last().map_or(state != InputState::default(), |e| e.state != state) {
+                rec.push(InputEvent { frame: self.vblanks, state });
+            }
+        }
         let tick = self.tick;
         self.hid.write_update(mem, tick, state);
         for h in self.hid.pad_events {
@@ -209,7 +300,7 @@ mod tests {
         assert_eq!(state_at(&s, 0), InputState::default());
         assert_eq!(state_at(&s, 183).buttons, button::A);
         assert_eq!(state_at(&s, 190).buttons, 0);
-        assert_eq!(state_at(&s, 500), InputState { buttons: button::A | button::UP, touch: Some((10, 20)) });
+        assert_eq!(state_at(&s, 500), InputState { buttons: button::A | button::UP, touch: Some((10, 20)), circle: (0, 0) });
         assert!(parse_input_script("10 Q").is_err());
         assert!(parse_input_script("10 A\n5 B").is_err());
         assert!(parse_input_script("10 A touch 400 1").is_err());
@@ -220,7 +311,7 @@ mod tests {
         let mut mem = GuestMemory::new_paged();
         mem.pages().map_new(0x1000_0000, 0x1000);
         let mut hid = Hid { shmem: 0x1000_0000, ..Default::default() };
-        let a = InputState { buttons: button::A, touch: None };
+        let a = InputState { buttons: button::A, ..Default::default() };
         for (i, st) in [InputState::default(), a, a, InputState::default()].into_iter().enumerate() {
             hid.write_update(&mut mem, 1000 * (i as u64 + 1), st);
         }
@@ -239,10 +330,41 @@ mod tests {
         assert_eq!(mem.read_u32(0x1000_0010), 0);
         assert_eq!(mem.read_u32(0x1000_0000), 9003);
         // Touch ring advances in step.
-        let t = InputState { buttons: 0, touch: Some((100, 50)) };
+        let t = InputState { touch: Some((100, 50)), ..Default::default() };
         hid.write_update(&mut mem, 10_000, t);
         let e = 0x1000_00A8 + 0x20 + 8;
         assert_eq!((mem.read_u16(e), mem.read_u16(e + 2), mem.read_u32(e + 4)), (100, 50, 1));
         assert_eq!(mem.read_u32(0x1000_001C), 1 << 20);
+    }
+
+    #[test]
+    fn recorded_sessions_round_trip_through_the_script_format() {
+        let events = vec![
+            InputEvent { frame: 10, state: InputState { buttons: button::A | button::START, ..Default::default() } },
+            InputEvent { frame: 12, state: InputState { touch: Some((319, 0)), circle: (-156, 80), ..Default::default() } },
+            InputEvent { frame: 20, state: InputState::default() },
+        ];
+        let text = format_input_script(&events);
+        assert!(text.contains("10 A+START\n12 none touch 319 0 circle -156 80\n20 none\n"), "{text}");
+        assert_eq!(parse_input_script(&text).unwrap(), events);
+        assert!(parse_input_script("1 none circle 200 0").is_err());
+        assert!(parse_input_script("1 none circle 5").is_err());
+    }
+
+    #[test]
+    fn circle_pad_sets_direction_bits_and_ring_position() {
+        let st = InputState { circle: (CIRCLE_MAX, -CIRCLE_MAX), ..Default::default() };
+        assert_eq!(st.pad_word(), button::CPAD_RIGHT | button::CPAD_DOWN);
+        assert_eq!(InputState { circle: (10, -10), ..Default::default() }.pad_word(), 0);
+        let mut mem = GuestMemory::new_paged();
+        mem.pages().map_new(0x1000_0000, 0x1000);
+        let mut hid = Hid { shmem: 0x1000_0000, ..Default::default() };
+        hid.write_update(&mut mem, 1, st);
+        let e = 0x1000_0028 + 0x10;
+        assert_eq!((mem.read_u16(e + 12) as i16, mem.read_u16(e + 14) as i16), (CIRCLE_MAX, -CIRCLE_MAX));
+        // Live input merges over the script: buttons or-ed, live touch wins.
+        let live = InputState { buttons: button::B, touch: Some((1, 2)), ..Default::default() };
+        let script = InputState { buttons: button::A, touch: Some((9, 9)), circle: (5, 5) };
+        assert_eq!(live.merge(script), InputState { buttons: button::A | button::B, touch: Some((1, 2)), circle: (5, 5) });
     }
 }

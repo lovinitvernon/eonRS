@@ -613,3 +613,30 @@ fn control_memory_map_mirrors_and_unmap_removes_the_mirror() {
     assert!(!mem.pages().is_mapped(0x0E00_0000));
     assert_eq!(mem.read_u32(0x0800_0FF8), 0xCAFE_F00D);
 }
+
+/// Guest thread body: note the system tick, then block forever on a second event.
+fn tick_then_block_thread(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt) {
+    rt.hle_svc(0x28, cpu, mem); // GetSystemTick
+    mem.write_u32(MARK, cpu.r[0]);
+    mem.write_u32(MARK + 4, cpu.r[1]);
+    blocked_thread(cpu, mem, rt);
+}
+
+#[test]
+fn a_sleeping_thread_does_not_move_the_clock_for_the_others() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    rt.dispatch.register(0x0050_0000, tick_then_block_thread);
+    let b = create_event(&mut cpu, &mut mem, &mut rt);
+    mem.write_u32(EV_SLOT + 0x10, b);
+    create_thread(&mut cpu, &mut mem, &mut rt, 0x0050_0000, 0);
+    let start = rt.os.as_ref().unwrap().tick;
+    // Main sleeps one second.
+    cpu.r[0] = 1_000_000_000;
+    cpu.r[1] = 0;
+    rt.hle_svc(0x0A, &mut cpu, &mut mem);
+    let seen = u64::from(mem.read_u32(MARK)) | u64::from(mem.read_u32(MARK + 4)) << 32;
+    let end = rt.os.as_ref().unwrap().tick;
+    assert!(seen > start && seen - start < 1_000_000, "the other thread ran before the sleep's time passed (saw +{})", seen - start);
+    // Then nothing else could run, so time skipped to the deadline.
+    assert!(end - start >= 268_000_000, "slept {} ticks", end - start);
+}

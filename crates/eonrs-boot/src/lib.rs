@@ -2,6 +2,8 @@
 //! the lifted code at the entry point under the HLE kernel, and report how far it gets.
 
 pub mod exec;
+#[cfg(feature = "window")]
+pub mod live;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -72,6 +74,9 @@ pub struct DebugOptions {
     pub dump_frames: Option<(PathBuf, u32, u64)>,
     /// `--input-script FILE` (testing only): buttons/touch per VBlank for the HID rings.
     pub input_script: Vec<eonrs_runtime::hle::hid::InputEvent>,
+    /// `--input-record FILE`: write every change of the HID input (script and live window
+    /// merged) to FILE in the input-script format after the run stops.
+    pub input_record: Option<PathBuf>,
 }
 
 /// Parse `0xADDR` or `0xADDR:LEN` (hex address, decimal or hex length, default 4).
@@ -404,6 +409,11 @@ fn setup_memory(image: &GameImage, mem: &mut GuestMemory, stack_size: u32, stati
 
 /// Run the game from its entry point until it stops.
 pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
+    boot_with(opts, None)
+}
+
+/// [`boot`] with a live front end (`--window`) called every VBlank.
+pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Live>>) -> Result<BootReport, String> {
     let load = LoadOptions::from_orig_dir(&opts.orig_dir).map_err(|e| e.to_string())?;
     let image = GameImage::load(&load).map_err(|e| e.to_string())?;
     if eonrs_game::MODULE_NAMES.is_empty() {
@@ -450,8 +460,11 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
         render_from_vblank: opts.debug.render_from_vblank,
         input_script: opts.debug.input_script.clone(),
         frame_dump: opts.debug.dump_frames.as_ref().map(|(dir, n, every)| eonrs_runtime::hle::display::FrameDump::new(dir.clone(), *n, *every)),
+        record_input: opts.debug.input_record.is_some(),
     };
-    let mut rt = RuntimeCtx { os: Some(Box::new(Os::new(&cfg, modules))), max_blocks: opts.max_blocks, ..Default::default() };
+    let mut os = Box::new(Os::new(&cfg, modules));
+    os.live = live;
+    let mut rt = RuntimeCtx { os: Some(os), max_blocks: opts.max_blocks, ..Default::default() };
     rt.module_bases = vec![0; modules.len()];
     rt.trace_calls = opts.debug.trace_calls;
     rt.trace_entries = opts.debug.trace_entries.clone();
@@ -498,7 +511,15 @@ pub fn boot(opts: &BootOptions) -> Result<BootReport, String> {
             eprintln!("--dump-mem {}: {e}", path.display());
         }
     }
-    let os = rt.os.take().expect("os");
+    let mut os = rt.os.take().expect("os");
+    os.live = None;
+    if let (Some(path), Some(rec)) = (&opts.debug.input_record, &os.hid.record) {
+        let text = eonrs_runtime::hle::hid::format_input_script(rec);
+        match path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(path, text)) {
+            Ok(()) => eprintln!("input recorded to {} ({} changes)", path.display(), rec.len()),
+            Err(e) => eprintln!("--input-record {}: {e}", path.display()),
+        }
+    }
     let stop_thread = os.sched.take_stop().map_or(eonrs_runtime::hle::sched::MAIN_THREAD, |s| s.thread);
     let sched_threads = os.sched.threads();
     let map = Mapper::new(&image, Some(&os));

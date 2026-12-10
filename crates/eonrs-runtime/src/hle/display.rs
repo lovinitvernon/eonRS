@@ -119,12 +119,15 @@ pub struct Display {
     pub presented: bool,
     pub swaps: u64,
     pub dump: Option<FrameDump>,
+    /// Something new was presented since the live window last got a frame.
+    pub live_dirty: bool,
 }
 
 impl Display {
     pub fn set(&mut self, screen: usize, s: Surface) {
         self.screens[screen & 1] = Some(s);
         self.presented = true;
+        self.live_dirty = true;
         self.swaps += 1;
     }
 
@@ -136,6 +139,7 @@ impl Display {
                 s.format = out_format;
                 s.tiled = tiled;
                 self.presented = true;
+                self.live_dirty = true;
             }
         }
     }
@@ -188,6 +192,25 @@ impl Os {
             }
         }
         self.dump_frame(mem);
+    }
+
+    /// Hand the live front end its frame and take its input for this VBlank.
+    pub(super) fn live_vblank(&mut self, mem: &mut GuestMemory) -> Option<super::hid::InputState> {
+        let mut live = self.live.take()?;
+        let frame = if std::mem::take(&mut self.display.live_dirty) {
+            let screens = self.display.screens;
+            let top = screens[0].and_then(|s| decode_screen(mem, &s, TOP_WIDTH));
+            let bottom = screens[1].and_then(|s| decode_screen(mem, &s, BOTTOM_WIDTH));
+            (top.is_some() || bottom.is_some()).then(|| compose(top.as_deref(), bottom.as_deref()))
+        } else {
+            None
+        };
+        let reply = live.vblank(self.vblanks, frame);
+        self.live = Some(live);
+        if reply.quit {
+            self.halt("live window closed".into());
+        }
+        Some(reply.state)
     }
 
     fn dump_frame(&mut self, mem: &mut GuestMemory) {

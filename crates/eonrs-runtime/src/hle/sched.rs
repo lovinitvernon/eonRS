@@ -152,6 +152,16 @@ impl Sched {
             .collect()
     }
 
+    /// Blocking calls since the last call that made progress.
+    pub fn idle(&self) -> u64 {
+        self.lock().idle
+    }
+
+    /// Threads that have not ended.
+    pub fn live_threads(&self) -> u64 {
+        self.lock().threads.values().filter(|t| !t.done).count() as u64
+    }
+
     /// Note a call that made progress (anything but a blocking call).
     pub fn progress(&self) {
         self.lock().idle = 0;

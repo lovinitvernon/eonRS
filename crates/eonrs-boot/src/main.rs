@@ -1,7 +1,14 @@
 //! `eonrs-boot [--orig <dir>] [--out <dir>] [--max-blocks N] [--font <file>]
 //!             [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N]
 //!             [--trace-entry 0xADDR]... [--peek 0xADDR]... [--interp | --compare]
-//!             [--dump-frames N [--dump-every K] [--frames-dir DIR]] [--input-script FILE]`
+//!             [--dump-frames N [--dump-every K] [--frames-dir DIR]] [--input-script FILE]
+//!             [--input-record FILE] [--window]`
+//!
+//! `--window` (build with `--features window`) plays the boot live: both screens in a
+//! window, keyboard/gamepad/mouse input, paced to 60 Hz (see `eonrs_boot::live`). It runs
+//! with no block budget unless `--max-blocks` is given. `--input-record FILE` writes every
+//! change of the HID input to FILE in the `--input-script` format, so a live session can
+//! be replayed as a test.
 //!
 //! `--dump-frames N` writes up to N presented frames (top screen over bottom, 400x480 PNG)
 //! to `<work>\frames` (`E:\Temp\eonRS\frames` by default). `--input-script` is a testing
@@ -28,7 +35,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut orig = eonrs_game::ORIG_DIR.map(PathBuf::from);
     let mut out = eonrs_loader::paths::work_dir().join("boot-report");
-    let mut max_blocks = 200_000_000u32;
+    let mut max_blocks = None;
+    let mut window = false;
     let mut shared_font = None;
     let mut debug = eonrs_boot::DebugOptions::default();
     let mut exec = eonrs_boot::ExecMode::default();
@@ -46,7 +54,7 @@ fn main() -> ExitCode {
                 i += 1;
             }
             "--max-blocks" => {
-                max_blocks = args[i + 1].parse().expect("--max-blocks N");
+                max_blocks = Some(args[i + 1].parse().expect("--max-blocks N"));
                 i += 1;
             }
             "--font" => {
@@ -131,6 +139,15 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
+            "--input-record" => {
+                let Some(path) = args.get(i + 1) else {
+                    eprintln!("--input-record FILE");
+                    return ExitCode::FAILURE;
+                };
+                debug.input_record = Some(PathBuf::from(path));
+                i += 1;
+            }
+            "--window" => window = true,
             "--trace-gx" => debug.trace_gx = true,
             "--trace-hle" => debug.trace_hle = true,
             "--trace-draws" => debug.trace_draws = true,
@@ -172,7 +189,8 @@ fn main() -> ExitCode {
                 eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N] [--font <system font file>]");
                 eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N] [--trace-entry 0xADDR]... [--peek 0xADDR]... [--dump-mem 0xADDR:LEN]...");
                 eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
-                eprintln!("       testing only: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y]` fed to the HID rings");
+                eprintln!("       input: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y] [circle X Y]` fed to the HID rings; [--input-record FILE] save the input in that format");
+                eprintln!("       live: [--window] play in a window at 60 Hz (needs --features window; no block budget unless --max-blocks)");
                 eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");
                 return ExitCode::SUCCESS;
             }
@@ -195,7 +213,32 @@ fn main() -> ExitCode {
     if let Err(e) = eonrs_boot::write_lift_report(&out) {
         eprintln!("writing lift report: {e}");
     }
+    let max_blocks = max_blocks.unwrap_or(if window { 0 } else { 200_000_000 });
     let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks, log_limit: 200_000, shared_font, debug, exec };
+    if window {
+        #[cfg(feature = "window")]
+        {
+            let r = eonrs_boot::live::run(move |live| match eonrs_boot::boot_with(&opts, Some(live)) {
+                Ok(report) => {
+                    write_reports(&out, &report);
+                    format!("{}: {}", report.stop_kind, report.stop_detail)
+                }
+                Err(e) => format!("boot failed to start: {e}"),
+            });
+            return match r {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("--window: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        #[cfg(not(feature = "window"))]
+        {
+            eprintln!("--window needs a build with `--features window`");
+            return ExitCode::FAILURE;
+        }
+    }
     // Lifted code recurses natively with the guest call stack; give it room.
     let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || eonrs_boot::boot(&opts)).unwrap();
     let report = match handle.join().unwrap() {
@@ -205,12 +248,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let md = eonrs_boot::markdown(&report);
-    std::fs::create_dir_all(&out).ok();
+    write_reports(&out, &report);
+    ExitCode::SUCCESS
+}
+
+fn write_reports(out: &std::path::Path, report: &eonrs_boot::BootReport) {
+    let md = eonrs_boot::markdown(report);
+    std::fs::create_dir_all(out).ok();
     std::fs::write(out.join("boot_report.md"), &md).ok();
-    std::fs::write(out.join("boot_report.json"), serde_json::to_string_pretty(&report).unwrap()).ok();
-    std::fs::write(out.join("hle_calls.csv"), eonrs_boot::hle_log_csv(&report)).ok();
+    std::fs::write(out.join("boot_report.json"), serde_json::to_string_pretty(report).unwrap()).ok();
+    std::fs::write(out.join("hle_calls.csv"), eonrs_boot::hle_log_csv(report)).ok();
     println!("{md}");
     println!("reports written to {}", out.display());
-    ExitCode::SUCCESS
 }

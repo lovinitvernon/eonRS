@@ -909,3 +909,24 @@ budget (76 before, when only double timeouts were skipped).
 result is odd (main:0x00100938 into Thumb at 0x00100940, reached after the naming screen).
 `derive_entries` now records that target, and entry derivation repeats over each round's
 new jobs (up to 4 rounds), so entries found inside derived entries are lifted too.
+
+### Timed waits keep one clock (live mode, 2026-12-09)
+
+Emulated time moves only when a thread waits: a VBlank or DSP wait jumps the tick to the
+next event. `SleepThread` and waits with a timeout used to add their whole timeout to the
+shared tick at once, so a local-wireless thread sleeping 1.54 s every round pushed the
+clock 1.5 s ahead each time (1444 s of ticks in 187 s of VBlanks). Now a timed wait sets a
+per-thread deadline and retries while the others run; the clock skips to the deadline only
+when no other thread can move (none runnable, or a whole round of blocked calls since the
+last progress). Test: `a_sleeping_thread_does_not_move_the_clock_for_the_others`.
+
+### Live mode (`eonrs-boot --window`)
+
+`hle::Live` is called on the emulation thread once per VBlank, before the HID update, with
+the newly presented frame (decoded and composed only when a swap or a transfer into a
+framebuffer happened). It returns the input to merge over `--input-script` and sleeps to
+pace the run to 60 Hz; a run more than 250 ms behind is not caught up. The window
+(`crates/eonrs-boot/src/live.rs`) only copies frames and collects input. HID gains the
+circle pad (ring entry position, CPAD direction bits 28-31 past 40% deflection) and
+`--input-record`, which keeps every change of the merged state and writes it back in the
+script format.

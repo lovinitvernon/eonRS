@@ -159,10 +159,30 @@ pub struct BootConfig {
     pub input_script: Vec<hid::InputEvent>,
     /// Write presented frames as PNGs (`eonrs-boot --dump-frames`).
     pub frame_dump: Option<display::FrameDump>,
+    /// Keep every change of the HID state (`eonrs-boot --input-record`).
+    pub record_input: bool,
+}
+
+/// A live front end (`eonrs-boot --window`), called once per VBlank on the emulation
+/// thread before the HID update. It gets the newly presented frame (top screen over the
+/// bottom one, 400x480 RGBA, as [`display::compose`] lays it out; `None` when nothing new
+/// was presented) and returns the input it holds. Pacing to real time is its business.
+pub trait Live: Send {
+    fn vblank(&mut self, vblank: u64, frame: Option<Vec<u8>>) -> LiveInput;
+}
+
+/// What a [`Live`] front end hands back each VBlank.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LiveInput {
+    pub state: hid::InputState,
+    /// The user closed the window: stop the run.
+    pub quit: bool,
 }
 
 /// The HLE operating system state for one process.
 pub struct Os {
+    /// Live front end (`eonrs-boot --window`); `None` in batch runs.
+    pub live: Option<Box<dyn Live>>,
     pub handles: BTreeMap<u32, KObj>,
     next_handle: u32,
     pub log: Vec<HleCall>,
@@ -226,6 +246,8 @@ pub struct Os {
     pub pending: Option<SchedAction>,
     /// How many times the current SVC has been retried after blocking.
     pub attempt: u32,
+    /// Wake-up tick of each thread in a timed wait (`SleepThread`, a wait with a timeout).
+    deadlines: BTreeMap<u32, u64>,
     /// `hid:USER` shared memory and input.
     pub hid: hid::Hid,
     /// What the LCDs scan out, and frame dumping.
@@ -303,7 +325,9 @@ impl Os {
             sched: Sched::new(),
             pending: None,
             attempt: 0,
-            hid: hid::Hid::new(cfg.input_script.clone()),
+            deadlines: BTreeMap::new(),
+            hid: hid::Hid::new(cfg.input_script.clone(), cfg.record_input),
+            live: None,
             display: display::Display { dump: cfg.frame_dump.clone(), ..Default::default() },
             gpu_regs: BTreeMap::new(),
             unmaps: 0,
@@ -414,7 +438,8 @@ impl Os {
                     }
                     self.gsp_interrupt(mem, gsp::irq::PDC0);
                     self.gsp_interrupt(mem, gsp::irq::PDC1);
-                    self.hid_update(mem);
+                    let live = self.live_vblank(mem);
+                    self.hid_update(mem, live);
                     self.display_vblank(mem);
                 }
                 self.next_vblank += TICKS_PER_VBLANK;
@@ -539,9 +564,29 @@ impl Os {
         self.block(what, timeout_ns)
     }
 
-    /// Common blocking policy for waits and arbiters: a finite timeout gives the other
-    /// threads one turn before timing out; an infinite wait retries until satisfied and
-    /// stops the run once every thread has been blocked for a long time.
+    /// A timed wait of `ns` from the current thread's first attempt: true once it is due.
+    /// Emulated time moves while the other threads run (their VBlank and DSP waits advance
+    /// it); when no other thread can move (none runnable, or a whole round of blocked
+    /// calls since the last progress) time skips to the deadline, as an idle CPU would.
+    /// The sleeping thread never pushes the clock past what the others see.
+    fn timed_wait_due(&mut self, ns: u64) -> bool {
+        let me = self.sched.current();
+        if self.attempt == 0 {
+            self.deadlines.insert(me, self.tick.saturating_add(ns.saturating_mul(268) / 1000));
+        }
+        let due = self.deadlines.get(&me).copied().unwrap_or(self.tick);
+        let stalled = !self.sched.others_runnable() || (self.attempt > 0 && self.sched.idle() > self.sched.live_threads());
+        if self.tick < due && !stalled {
+            return false;
+        }
+        self.tick = self.tick.max(due);
+        self.deadlines.remove(&me);
+        true
+    }
+
+    /// Common blocking policy for waits and arbiters: a finite timeout waits until its
+    /// deadline ([`Os::timed_wait_due`]) and then times out; an infinite wait retries until
+    /// satisfied and stops the run once every thread has been blocked for a long time.
     fn block(&mut self, what: String, timeout_ns: i64) -> Option<(u32, u32)> {
         let others = self.sched.others_runnable();
         let stuck = self.sched.note_blocked(what.clone());
@@ -549,12 +594,11 @@ impl Os {
             self.halt(format!("every guest thread is blocked: {}", self.sched.describe_waits()));
         }
         if timeout_ns >= 0 {
-            if timeout_ns > 0 && others && self.attempt == 0 {
+            if timeout_ns > 0 && !self.timed_wait_due(timeout_ns as u64) {
                 self.pending = Some(SchedAction::Retry);
                 return None;
             }
-            self.tick += (timeout_ns as u64).saturating_mul(268) / 1000;
-            if others {
+            if timeout_ns == 0 && others {
                 self.pending = Some(SchedAction::Yield);
             }
             self.sched.clear_waiting();
@@ -708,13 +752,21 @@ impl Os {
                 return;
             }
             0x0A => {
-                let ns = (u64::from(r[1]) << 32) | u64::from(r[0]);
-                self.tick += ns.saturating_mul(268) / 1000;
+                // The thread sleeps until its deadline while the others run; see
+                // `timed_wait_due`. A zero (or negative) sleep is a yield.
+                let ns = ((u64::from(r[1]) << 32) | u64::from(r[0])) as i64;
                 if self.sched.note_blocked(format!("SleepThread({ns} ns)")) {
                     self.halt(format!("every guest thread is blocked: {}", self.sched.describe_waits()));
                 }
+                if ns > 0 && !self.timed_wait_due(ns as u64) {
+                    if self.attempt == 0 {
+                        self.record("svc", "SleepThread".into(), args, status, 0, caller, note);
+                    }
+                    self.pending = Some(SchedAction::Retry);
+                    return;
+                }
                 self.sched.clear_waiting();
-                if self.sched.others_runnable() {
+                if ns <= 0 && self.sched.others_runnable() {
                     self.pending = Some(SchedAction::Yield);
                 }
                 "SleepThread"
@@ -1064,7 +1116,7 @@ impl Os {
         };
         let name = if name.is_empty() { format!("svc 0x{imm:02X}") } else { name.to_string() };
         let res = cpu.r[0];
-        if self.attempt == 0 || imm != 0x22 {
+        if self.attempt == 0 || !matches!(imm, 0x0A | 0x22) {
             self.record("svc", name, args, status, res, caller, note);
         }
     }
