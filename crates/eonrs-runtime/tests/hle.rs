@@ -170,6 +170,30 @@ fn created_thread_runs_when_main_blocks() {
     assert!(os.sched.switches() >= 2);
 }
 
+/// A zero-timeout wait is a poll: it answers at once and lets no other thread run, so
+/// a worker cannot finish between two polls the caller makes back to back. (ORAS polls
+/// its file-loader thread twice in one function; a yield between them made it skip a
+/// load and crash entering the player's house.)
+#[test]
+fn polling_a_wait_does_not_let_other_threads_run() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    rt.dispatch.register(0x0050_0000, signalling_thread);
+    let ev = create_event(&mut cpu, &mut mem, &mut rt);
+    mem.write_u32(EV_SLOT, ev);
+    create_thread(&mut cpu, &mut mem, &mut rt, 0x0050_0000, 0xAB);
+    for _ in 0..3 {
+        cpu.r[0] = ev;
+        cpu.r[2] = 0;
+        cpu.r[3] = 0;
+        rt.hle_svc(0x24, &mut cpu, &mut mem);
+        assert_eq!(cpu.r[0], eonrs_runtime::hle::RESULT_TIMEOUT);
+        assert_eq!(mem.read_u32(MARK), 0, "the worker has not run");
+    }
+    // Blocking is what lets it run.
+    wait_forever(&mut cpu, &mut mem, &mut rt, ev);
+    assert_eq!((cpu.r[0], mem.read_u32(MARK)), (0, 0xAB));
+}
+
 #[test]
 fn all_threads_blocked_is_reported() {
     let (mut cpu, mut mem, mut rt) = setup(None);

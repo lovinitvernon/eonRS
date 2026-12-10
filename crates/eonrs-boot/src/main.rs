@@ -1,5 +1,5 @@
 //! `eonrs-boot [--orig <dir>] [--out <dir>] [--max-blocks N] [--font <file>]
-//!             [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N]
+//!             [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N] [--stop-at-vblank N]
 //!             [--trace-entry 0xADDR]... [--peek 0xADDR]... [--interp | --compare]
 //!             [--dump-frames N [--dump-every K] [--frames-dir DIR]] [--input-script FILE]
 //!             [--input-record FILE] [--window]`
@@ -139,6 +139,14 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
+            "--input-follow" => {
+                let Some(path) = args.get(i + 1) else {
+                    eprintln!("--input-follow FILE");
+                    return ExitCode::FAILURE;
+                };
+                debug.input_follow = Some(PathBuf::from(path));
+                i += 1;
+            }
             "--input-record" => {
                 let Some(path) = args.get(i + 1) else {
                     eprintln!("--input-record FILE");
@@ -156,6 +164,16 @@ fn main() -> ExitCode {
                     Some(v) => debug.probe_clipped = v,
                     None => {
                         eprintln!("--probe-clipped N");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
+            "--stop-at-vblank" => {
+                match args.get(i + 1).and_then(|v| v.parse().ok()) {
+                    Some(v) => debug.stop_at_vblank = v,
+                    None => {
+                        eprintln!("--stop-at-vblank N");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -187,9 +205,9 @@ fn main() -> ExitCode {
             "--compare" => exec = eonrs_boot::ExecMode::Compare,
             "-h" | "--help" => {
                 eprintln!("usage: eonrs-boot [--orig <prepared dump dir>] [--out <report dir>] [--max-blocks N] [--font <system font file>]");
-                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N] [--trace-entry 0xADDR]... [--peek 0xADDR]... [--dump-mem 0xADDR:LEN]...");
+                eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N] [--stop-at-vblank N] [--trace-entry 0xADDR]... [--peek 0xADDR]... [--dump-mem 0xADDR:LEN]...");
                 eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
-                eprintln!("       input: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y] [circle X Y]` fed to the HID rings; [--input-record FILE] save the input in that format");
+                eprintln!("       input: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y] [circle X Y]` fed to the HID rings; [--input-record FILE] save the input in that format; [--input-follow FILE] also apply lines appended to FILE while running (current VBlank in FILE.vblank)");
                 eprintln!("       live: [--window] play in a window at 60 Hz (needs --features window; no block budget unless --max-blocks)");
                 eprintln!("       execution: [--interp] run guest code in the arm_ref interpreter | [--compare] lifted vs interpreted per call, stop at the first divergence");
                 return ExitCode::SUCCESS;

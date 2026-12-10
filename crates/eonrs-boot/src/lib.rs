@@ -61,6 +61,8 @@ pub struct DebugOptions {
     pub trace_draws: bool,
     /// Skip draws and frame dumps before this VBlank (`--render-from-vblank N`).
     pub render_from_vblank: u64,
+    /// End the run after this VBlank (`--stop-at-vblank N`; 0 = never).
+    pub stop_at_vblank: u64,
     /// Print every dispatched guest call (very verbose).
     pub trace_calls: bool,
     /// Print entries to these guest functions.
@@ -77,6 +79,8 @@ pub struct DebugOptions {
     /// `--input-record FILE`: write every change of the HID input (script and live window
     /// merged) to FILE in the input-script format after the run stops.
     pub input_record: Option<PathBuf>,
+    /// `--input-follow FILE`: apply script lines appended to FILE while running.
+    pub input_follow: Option<PathBuf>,
 }
 
 /// Parse `0xADDR` or `0xADDR:LEN` (hex address, decimal or hex length, default 4).
@@ -458,9 +462,11 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         probe_clipped: opts.debug.probe_clipped,
         trace_draws: opts.debug.trace_draws,
         render_from_vblank: opts.debug.render_from_vblank,
+        stop_at_vblank: opts.debug.stop_at_vblank,
         input_script: opts.debug.input_script.clone(),
         frame_dump: opts.debug.dump_frames.as_ref().map(|(dir, n, every)| eonrs_runtime::hle::display::FrameDump::new(dir.clone(), *n, *every)),
         record_input: opts.debug.input_record.is_some(),
+        input_follow: opts.debug.input_follow.clone(),
     };
     let mut os = Box::new(Os::new(&cfg, modules));
     os.live = live;

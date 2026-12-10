@@ -24,7 +24,11 @@ centred), paced to 60 Hz, with fps, emulated speed and VBlank in the title. Keyb
 arrows=circle pad), gamepads (positional, left stick=circle pad) and the mouse on the
 bottom screen (touch). `--input-record FILE` saves the merged input in the input-script
 format (`<vblank> <buttons> [touch x y] [circle x y]`), so a session replays with
-`--input-script FILE`. `--render-from-vblank N` also works live, to skip to a scene.
+`--input-script FILE`. `--render-from-vblank N` also works live, to skip to a scene. Headless sessions:
+`--input-follow FILE` reads lines appended to FILE while the run goes (current VBlank in
+`FILE.vblank`; creating `FILE.stop` ends the run) and `--stop-at-vblank N` stops at a
+VBlank. `crates/eonrs-diff/examples/ref_call.rs` runs one guest function under the
+reference interpreter on memory dumps.
 
 Debug flags in `eonrs-boot`: `--dump-frames N [--dump-every K] [--frames-dir DIR]`,
 `--input-script FILE` (testing only), `--dump-mem 0xADDR:LEN`, `--compare`,
@@ -65,8 +69,27 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
   4-slot queue, a finished buffer hands over to the next, a voice whose queue runs dry
   disables itself and reports the last buffer id (timing and status only, no samples
   decoded). Replaying `rec-walk.txt`, the move-in cutscene runs from VBlank ~9500 and Mom
-  greets the player outside the new house by VBlank ~11370. The bottom screen is still
-  black there. **Next stop:** continue the walk (record a new session from Littleroot).
+  greets the player outside the new house by VBlank ~11370.
+- **Into the house and upstairs (2026-12-09):** entering the house faulted at VBlank
+  ~12337 (null read in `main:0x132378` from `DllField:0x6F47C0`). A field resource loader
+  checks its file-loader thread twice in one function with zero-timeout waits; the
+  scheduler yielded on such a poll, so the loader (priority 0x31) finished between the two
+  checks, one file slot was skipped and later read as null. A zero-timeout wait is a poll
+  and no longer reschedules (`Os::block`; test
+  `polling_a_wait_does_not_let_other_threads_run`). The house loads, Mom's dialogue runs,
+  the bottom screen shows PlayNav (AreaNav map) once the player has control, and the
+  player walks upstairs to the bedroom. Replays: `replays/01-house.txt` (VBlank 12700),
+  `replays/02-clock.txt` (VBlank 14900).
+- **Bottom screen during the cutscene:** black by the game's own choice. Top and bottom
+  render into one colour buffer and are copied out by separate display transfers; after
+  ~54 bottom-screen draws an immediate-mode full-screen quad (vertex colour black, alpha 1,
+  last TEV stage passes the primary colour) covers it. Draw, copy and present all work.
+- **Next stop: the clock (VBlank ~14775).** Pressing A at the bedroom clock ("You've got
+  to set the clock...") fades both screens to black and they stay black. Not a hang: VBlanks
+  advance at a steady 30 fps loop to at least 14980 with the same per-frame HLE calls as
+  before the fade (no file, service or thread activity). The field still submits ~83
+  draws per frame whose geometry lands off-screen. Find what state the clock scene waits
+  on (date/time values are the first suspect) or where its camera math goes wrong.
 - **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
   lighting runs.
 - **`--compare`:** **pending.** A 150M-block run (`E:\Temp\eonRS\run-cfg-compare`, binary
@@ -81,7 +104,8 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
 | Audio output | DSP voices advance and report status but decode no samples; output is silence. | Decode PCM8/PCM16/ADPCM, mix with gains, and feed the output to the live window. |
-| Bottom screen in Littleroot | Black during the move-in cutscene. | Check whether the game draws it there at all before treating it as a bug. |
+| Clock screen black | After the clock interaction both screens stay black; the frame loop runs normally. | See the boot frontier: find the state the scene waits on. |
+| Regression replays | `replays/` + opt-in `EONRS_REPLAYS=1` test boot the game with recorded input; they take minutes each. | Re-record a replay when an HLE timing change shifts it. |
 | Wireless-off answer | No verified result code for "wireless switch off" on `nwm::UDS` Initialize (3dbrew unreachable, Azahar has none). | Find the code on hardware or 3dbrew before using it. |
 | Renderer speed | Live play runs at 7-30% speed with the renderer on (~150 ms per VBlank). | Profile `eonrs-pica` (rasteriser, TEV, lighting); split rendering across threads. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |

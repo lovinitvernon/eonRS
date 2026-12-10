@@ -111,6 +111,9 @@ pub struct Pica {
     fixed_count: usize,
     immediate_input: [[f32; 4]; 16],
     immediate_index: usize,
+    /// An immediate-mode run just began (for `trace_draws`).
+    immediate_run_start: bool,
+    immediate_regs_due: bool,
     assembler: PrimitiveAssembler,
     pub stats: PicaStats,
     /// Debug probe (off by default): print the clip-space positions of this many
@@ -138,6 +141,8 @@ impl Default for Pica {
             fixed_count: 0,
             immediate_input: [[0.0, 0.0, 0.0, 1.0]; 16],
             immediate_index: 0,
+            immediate_run_start: false,
+            immediate_regs_due: false,
             assembler: PrimitiveAssembler::default(),
             stats: PicaStats::default(),
             probe_clipped: 0,
@@ -272,6 +277,8 @@ impl Pica {
                 self.fixed_count = 0;
                 self.immediate_index = 0;
                 if value & 0xF == 0xF {
+                    self.immediate_run_start = true;
+                    self.immediate_regs_due = true;
                     self.begin_geometry();
                 }
             }
@@ -327,6 +334,9 @@ impl Pica {
             inputs[regs::input_register(&self.regs, attr)] = *value;
         }
         let out = self.vs.run(&inputs);
+        if self.trace_draws && !self.skip_draws {
+            self.trace_immediate(&inputs[..=last], &out);
+        }
         let mut assembler = std::mem::take(&mut self.assembler);
         self.assemble(&out, &mut assembler, frame);
         self.assembler = assembler;
@@ -386,6 +396,31 @@ impl Pica {
     }
 
     /// `DRAWARRAYS` / `DRAWELEMENTS`.
+    /// `--trace-draws`: one immediate-mode vertex (inputs, outputs) with the fragment
+    /// state that decides what it writes: blend/logic op, the six combiner stages and the
+    /// colour buffer access.
+    fn trace_immediate(&mut self, inputs: &[Vec4], out: &[Vec4; 16]) {
+        let r = &self.regs;
+        if std::mem::take(&mut self.immediate_run_start) {
+            let tev: Vec<String> = (0..6).map(|i| {
+                let b = id::texenv(i) as usize;
+                format!("{:08X}/{:08X}/{:08X}/{:08X}/{:08X}", r[b], r[b + 1], r[b + 2], r[b + 3], r[b + 4])
+            }).collect();
+            eprintln!(
+                "pica immediate | fragment ops 0x100-0x107 {:08X?} | cb read {:X} write {:X} | tev {}",
+                &r[0x100..0x108],
+                r[id::COLORBUFFER_READ as usize], r[id::COLORBUFFER_WRITE as usize], tev.join(" ")
+            );
+        }
+        if self.immediate_regs_due {
+            self.immediate_regs_due = false;
+            let r = &self.regs;
+            let dump = |lo: usize, hi: usize| (lo..hi).filter(|&i| r[i] != 0).map(|i| format!("{i:03X}={:08X}", r[i])).collect::<Vec<_>>().join(" ");
+            eprintln!("pica immediate regs outmap {} | tex {}", dump(0x4F, 0x5F), dump(0x80, 0xBF));
+        }
+        eprintln!("pica immediate vertex in {inputs:?} out o0 {:?} o1 {:?} o2 {:?}", out[0], out[1], out[2]);
+    }
+
     fn trace_draw(&self, indexed: bool) {
         let r = &self.regs;
         let fb = regs::FramebufferConfig::from_regs(r);

@@ -151,6 +151,8 @@ pub struct BootConfig {
     /// Skip draws and frame dumps before this VBlank (`--render-from-vblank N`, testing
     /// aid; 0 = render everything).
     pub render_from_vblank: u64,
+    /// End the run once this VBlank is done (`--stop-at-vblank N`, for replays; 0 = never).
+    pub stop_at_vblank: u64,
     /// With `trace_hle`/`trace_calls`: print only from this VBlank on
     /// (`--trace-from-vblank`) and before `trace_until_vblank` (0 = no end).
     pub trace_from_vblank: u64,
@@ -161,6 +163,8 @@ pub struct BootConfig {
     pub frame_dump: Option<display::FrameDump>,
     /// Keep every change of the HID state (`eonrs-boot --input-record`).
     pub record_input: bool,
+    /// `--input-follow FILE`: script lines appended to FILE during the run are applied.
+    pub input_follow: Option<std::path::PathBuf>,
 }
 
 /// A live front end (`eonrs-boot --window`), called once per VBlank on the emulation
@@ -233,6 +237,8 @@ pub struct Os {
     /// `--render-from-vblank N`: draws before VBlank N are skipped and no frame is
     /// dumped before it.
     pub render_from_vblank: u64,
+    /// `--stop-at-vblank N`: halt after VBlank N (0 = never).
+    pub stop_at_vblank: u64,
     /// System tick of the next VBlank and the next DSP audio frame.
     pub next_vblank: u64,
     pub next_audio_frame: u64,
@@ -328,7 +334,11 @@ impl Os {
             pending: None,
             attempt: 0,
             deadlines: BTreeMap::new(),
-            hid: hid::Hid::new(cfg.input_script.clone(), cfg.record_input),
+            hid: {
+                let mut h = hid::Hid::new(cfg.input_script.clone(), cfg.record_input);
+                h.follow = cfg.input_follow.clone().map(hid::Follow::new);
+                h
+            },
             uds: services::Uds::default(),
             live: None,
             display: display::Display { dump: cfg.frame_dump.clone(), ..Default::default() },
@@ -343,6 +353,7 @@ impl Os {
             probe_clipped: cfg.probe_clipped,
             trace_draws: cfg.trace_draws,
             render_from_vblank: cfg.render_from_vblank,
+            stop_at_vblank: cfg.stop_at_vblank,
         }
     }
 
@@ -427,6 +438,13 @@ impl Os {
             while self.tick >= self.next_vblank {
                 if self.gsp.is_some() {
                     self.vblanks += 1;
+                    if self.vblanks == self.trace_from_vblank {
+                        // `--watch-mem` with `--trace-from-vblank`: log from the window's
+                        // start, so writes during boot do not fill the log.
+                        let pages = mem.pages();
+                        pages.watch_log.clear();
+                        pages.watch_hits = 0;
+                    }
                     #[cfg(feature = "pica-sw")]
                     if self.vblanks == self.trace_from_vblank.max(1) {
                         self.pica.probe_clipped = self.probe_clipped;
@@ -444,6 +462,9 @@ impl Os {
                     let live = self.live_vblank(mem);
                     self.hid_update(mem, live);
                     self.display_vblank(mem);
+                    if self.stop_at_vblank != 0 && self.vblanks >= self.stop_at_vblank {
+                        self.halt(format!("reached --stop-at-vblank {}", self.stop_at_vblank));
+                    }
                 }
                 self.next_vblank += TICKS_PER_VBLANK;
             }
@@ -601,9 +622,11 @@ impl Os {
                 self.pending = Some(SchedAction::Retry);
                 return None;
             }
-            if timeout_ns == 0 && others {
-                self.pending = Some(SchedAction::Yield);
-            }
+            // A zero timeout is a poll: the kernel answers at once and does not
+            // reschedule. Yielding here let lower-priority threads (file loaders) run in
+            // the middle of the caller's work, so a title saw "busy" from one poll and
+            // "done" from the next with nothing in between (ORAS skipped a file load
+            // that way and crashed entering the player's house).
             self.sched.clear_waiting();
             return Some((RESULT_TIMEOUT, 0));
         }

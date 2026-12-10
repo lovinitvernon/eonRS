@@ -210,9 +210,65 @@ pub struct Hid {
     /// `--input-record`: every change of the state written to the rings.
     pub record: Option<Vec<InputEvent>>,
     pub updates: u64,
+    /// `--input-follow FILE` (testing aid): lines appended to the file while the run goes
+    /// on join the script.
+    pub follow: Option<Follow>,
     prev_buttons: u32,
     pad_index: u32,
     touch_index: u32,
+}
+
+/// An input script that grows while the run goes on (`--input-follow`). Every
+/// [`Follow::EVERY`] VBlanks the new complete lines are parsed and added to the script
+/// (an event whose VBlank has passed starts at the next one), and the current VBlank is
+/// written to `<file>.vblank` so whoever appends knows where the run is. Creating
+/// `<file>.stop` ends the run (so `--input-record` and the report are still written).
+#[derive(Debug, Clone)]
+pub struct Follow {
+    pub path: std::path::PathBuf,
+    read: usize,
+}
+
+impl Follow {
+    pub const EVERY: u64 = 30;
+
+    pub fn new(path: std::path::PathBuf) -> Self {
+        Self { path, read: 0 }
+    }
+
+    fn sibling(&self, ext: &str) -> std::path::PathBuf {
+        let mut p = self.path.clone().into_os_string();
+        p.push(ext);
+        p.into()
+    }
+
+    pub fn stop_requested(&self) -> bool {
+        self.sibling(".stop").exists()
+    }
+
+    /// Events from lines appended since the last poll, none starting before `next` or
+    /// before `last` (the script's last event).
+    pub fn poll(&mut self, vblank: u64, last: u64) -> Result<Vec<InputEvent>, String> {
+        let _ = std::fs::write(self.sibling(".vblank"), format!("{vblank}\n"));
+        let Ok(text) = std::fs::read_to_string(&self.path) else { return Ok(Vec::new()) };
+        let Some(end) = text.rfind('\n').map(|e| e + 1) else { return Ok(Vec::new()) };
+        if end <= self.read {
+            return Ok(Vec::new());
+        }
+        let new = &text[self.read..end];
+        self.read = end;
+        let mut events = Vec::new();
+        let mut floor = last.max(vblank + 1);
+        for line in new.lines() {
+            let mut e = parse_input_script(line)?;
+            if let Some(mut e) = e.pop() {
+                e.frame = e.frame.max(floor);
+                floor = e.frame;
+                events.push(e);
+            }
+        }
+        Ok(events)
+    }
 }
 
 impl Hid {
@@ -271,6 +327,19 @@ impl Os {
     pub(super) fn hid_update(&mut self, mem: &mut GuestMemory, live: Option<InputState>) {
         if self.hid.shmem == 0 {
             return;
+        }
+        if self.vblanks % Follow::EVERY == 0 {
+            let last = self.hid.script.last().map_or(0, |e| e.frame);
+            let vblank = self.vblanks;
+            if let Some(f) = &mut self.hid.follow {
+                match f.poll(vblank, last) {
+                    Ok(events) => self.hid.script.extend(events),
+                    Err(e) => eprintln!("--input-follow: {e}"),
+                }
+                if f.stop_requested() {
+                    self.halt(format!("--input-follow stop file at VBlank {vblank}"));
+                }
+            }
         }
         let scripted = state_at(&self.hid.script, self.vblanks);
         let state = live.map_or(scripted, |l| l.merge(scripted));
@@ -335,6 +404,28 @@ mod tests {
         let e = 0x1000_00A8 + 0x20 + 8;
         assert_eq!((mem.read_u16(e), mem.read_u16(e + 2), mem.read_u32(e + 4)), (100, 50, 1));
         assert_eq!(mem.read_u32(0x1000_001C), 1 << 20);
+    }
+
+    #[test]
+    fn followed_script_lines_join_at_or_after_the_next_vblank() {
+        let dir = std::env::temp_dir().join(format!("eonrs-follow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("follow.txt");
+        std::fs::write(&path, "100 A\n").unwrap();
+        let mut f = Follow::new(path.clone());
+        let e = f.poll(150, 0).unwrap();
+        assert_eq!(e.iter().map(|e| e.frame).collect::<Vec<_>>(), [151], "a past VBlank starts next frame");
+        assert_eq!(std::fs::read_to_string(dir.join("follow.txt.vblank")).unwrap(), "150\n");
+        assert!(f.poll(180, 151).unwrap().is_empty(), "nothing new");
+        // A partial line waits for its newline; later lines keep their own VBlanks.
+        std::fs::write(&path, "100 A\n400 none\n500 UP").unwrap();
+        assert_eq!(f.poll(210, 151).unwrap().iter().map(|e| e.frame).collect::<Vec<_>>(), [400]);
+        std::fs::write(&path, "100 A\n400 none\n500 UP\n").unwrap();
+        assert_eq!(f.poll(240, 400).unwrap()[0].state.buttons, button::UP);
+        assert!(!f.stop_requested());
+        std::fs::write(dir.join("follow.txt.stop"), "").unwrap();
+        assert!(f.stop_requested());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+# Regression replays: <input script> <VBlank it must reach> # what it covers
+# Scripts are --input-record output (button timings only, no game data). Checked by
+# crates/eonrs-boot/tests/replays.rs when EONRS_REPLAYS is set.
+01-house.txt 12700  # boot, naming, truck, Littleroot cutscene, into the house (DSP playback; file-loader poll)
+02-clock.txt 14900  # house, upstairs, interact with the clock (screen stays black after the fade: open)
