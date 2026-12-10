@@ -149,8 +149,11 @@ where F: FnMut(u32, &mut CpuState, &mut GuestMemory) {
             else { on_external_call(target, cpu, mem); cpu.thumb = false; cpu.r[15] = next_pc; }
             return Ok(());
         }
-        // PLD (immediate / register): cache hint.
-        if (w & 0xFD70_F000) == 0xF550_F000 || (w & 0xFD70_F010) == 0xF750_F000 {
+        // PLD: cache hint. Immediate/literal `1111 0101 U101 Rn 1111 imm12`; register
+        // `1111 0111 U101 Rn 1111 imm5 type 0 Rm` (bit 4 clear). Each form keeps bit 25 in
+        // its mask (the old shared mask dropped it, so the register test never matched
+        // and the immediate test also took register forms with bit 4 set).
+        if (w & 0xFF70_F000) == 0xF550_F000 || (w & 0xFF70_F010) == 0xF750_F000 {
             cpu.r[15] = next_pc;
             return Ok(());
         }

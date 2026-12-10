@@ -59,6 +59,33 @@ impl Ipc {
 }
 
 /// Handle-copy descriptor for `n` handles.
+/// `nwm::UDS` constants (libctru `uds.h`, Azahar `nwm_uds.h` and `result.h`).
+mod uds {
+    /// NetworkStatus values.
+    pub const NOT_CONNECTED: u32 = 3;
+    pub const HOST: u32 = 6;
+    /// Channel a host network uses when it names none.
+    pub const DEFAULT_CHANNEL: u32 = 11;
+    /// Size of the RecvBeaconBroadcastData reply header (what an empty scan reports).
+    pub const BEACON_REPLY_HEADER: u32 = 0xC;
+    /// Result codes: module UDS (68). Wrong status = description 490, summary InvalidState,
+    /// level Status; NotInitialized/NotFound as Azahar's GetNodeInformation reports them.
+    pub const WRONG_STATUS: u32 = 0xC8A1_11EA;
+    pub const NOT_INITIALIZED: u32 = 0xC941_13F8;
+    pub const NOT_FOUND: u32 = 0xC901_13FA;
+}
+
+/// `nwm::UDS` state for the process.
+#[derive(Debug, Clone, Default)]
+pub struct Uds {
+    pub initialized: bool,
+    /// NetworkStatus (0 before Initialize, then 3 not connected or 6 hosting).
+    pub status: u32,
+    /// Connection-status event handed out by Initialize.
+    pub event: Option<u32>,
+    pub max_nodes: u8,
+}
+
 fn copy_handles(n: u32) -> u32 {
     (n - 1) << 26
 }
@@ -222,6 +249,20 @@ fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
         ("dsp", 0x1F) => "GetHeadphoneStatus",
         ("dsp", 0x20) => "ForceHeadphoneOut",
         ("dsp", 0x21) => "GetIsDspOccupied",
+        ("nwm", 0x01) => "Initialize",
+        ("nwm", 0x03) => "Shutdown",
+        ("nwm", 0x07) => "UpdateNetworkAttribute",
+        ("nwm", 0x08) => "DestroyNetwork",
+        ("nwm", 0x0A) => "DisconnectNetwork",
+        ("nwm", 0x0B) => "GetConnectionStatus",
+        ("nwm", 0x0D) => "GetNodeInformation",
+        ("nwm", 0x0F) => "RecvBeaconBroadcastData",
+        ("nwm", 0x10) => "SetApplicationData",
+        ("nwm", 0x1A) => "GetChannel",
+        ("nwm", 0x1B) => "InitializeWithVersion",
+        ("nwm", 0x1D) => "BeginHostingNetwork",
+        ("nwm", 0x21) => "SetProbeResponseParam",
+        ("nwm", 0x22) => "ScanOnConnection",
         ("frd", 0x0001) => "HasLoggedIn",
         ("frd", 0x0002) => "IsOnline",
         ("frd", 0x0005) => "GetMyFriendKey",
@@ -936,10 +977,133 @@ impl Os {
                 }
             }
 
+            // ---- nwm::UDS: local wireless with no players nearby -----------------------------
+            ("nwm", _) => self.uds_call(cmd, ipc, mem, note),
+
             // ---- frd:u / boss:U: offline stubs ---------------------------------------------
             ("frd" | "boss", _) => self.offline_stub(&base, cmd, ipc, mem, note),
 
             _ => CallStatus::Unimplemented,
+        }
+    }
+
+    /// `nwm::UDS` as a console with wireless on and no other player in range. Layouts and
+    /// result codes follow libctru (`uds.c`, `uds.h`) and Azahar (`nwm_uds.cpp`, `.h`,
+    /// `result.h`); no code is taken from either. Provenance:
+    /// - https://github.com/devkitPro/libctru/blob/master/libctru/source/services/uds.c
+    /// - https://github.com/azahar-emu/azahar/blob/master/src/core/hle/service/nwm/nwm_uds.cpp
+    ///
+    /// Initialize hands out the connection-status event; scans find no beacons (a reply
+    /// header with size 0xC and no entries); hosting works (status 6, node 1, alone);
+    /// DestroyNetwork/DisconnectNetwork follow the host/not-host rules; Shutdown ends it.
+    /// Data commands (Bind, SendTo, PullPacket...) stay unimplemented: with no peers a
+    /// title has nothing to send them about.
+    fn uds_call(&mut self, cmd: u32, ipc: &Ipc, mem: &mut GuestMemory, note: &mut String) -> CallStatus {
+        use uds::*;
+        let ok = |mem: &mut GuestMemory| ipc.reply(mem, cmd, &[0], &[]);
+        let fail = |mem: &mut GuestMemory, code: u32| ipc.reply(mem, cmd, &[code], &[]);
+        match cmd {
+            0x01 | 0x1B => {
+                let ev = match self.uds.event {
+                    Some(h) => h,
+                    None => {
+                        let h = self.new_handle(KObj::Event { signaled: false, oneshot: true, name: "uds connection status".into() });
+                        self.uds.event = Some(h);
+                        h
+                    }
+                };
+                self.uds.initialized = true;
+                self.uds.status = NOT_CONNECTED;
+                *note = format!("initialized; connection-status event 0x{ev:X}");
+                ipc.reply(mem, cmd, &[0], &[copy_handles(1), ev]);
+            }
+            0x03 => {
+                self.uds.initialized = false;
+                self.uds.status = NOT_CONNECTED;
+                *note = "shut down".into();
+                ok(mem);
+            }
+            0x07 | 0x10 | 0x21 => ok(mem),
+            0x08 => {
+                if self.uds.status == HOST {
+                    self.uds.status = NOT_CONNECTED;
+                    self.uds_signal();
+                    *note = "network destroyed".into();
+                    ok(mem);
+                } else {
+                    *note = "not hosting: wrong status".into();
+                    fail(mem, WRONG_STATUS);
+                }
+            }
+            0x0A => {
+                if self.uds.status == HOST {
+                    *note = "host cannot disconnect: wrong status".into();
+                    fail(mem, WRONG_STATUS);
+                } else {
+                    self.uds.status = NOT_CONNECTED;
+                    self.uds_signal();
+                    ok(mem);
+                }
+            }
+            0x0B => {
+                let host = self.uds.status == HOST;
+                // ConnectionStatus (0x30 bytes): status, change reason, node id | changed
+                // nodes << 16, nodes[16] as u16 pairs, then total/max nodes and the bitmask.
+                let mut st = [0u32; 12];
+                st[0] = self.uds.status;
+                if host {
+                    st[2] = 1;
+                    st[3] = 1;
+                    st[11] = 1 | (u32::from(self.uds.max_nodes) << 8) | (1 << 16);
+                }
+                let mut words = vec![0];
+                words.extend_from_slice(&st);
+                *note = format!("status {}", self.uds.status);
+                ipc.reply(mem, cmd, &words, &[]);
+            }
+            0x0D => {
+                let node = ipc.r(mem, 1) & 0xFFFF;
+                let code = if !self.uds.initialized { NOT_INITIALIZED } else { NOT_FOUND };
+                *note = format!("node {node}: no such node");
+                fail(mem, code);
+            }
+            0x0F | 0x22 => {
+                // Output: header [max size, used size, entries] and nothing else.
+                let (max, desc_i) = (ipc.r(mem, 1), if cmd == 0x0F { 19 } else { 17 });
+                let (desc, out) = (ipc.r(mem, desc_i), ipc.r(mem, desc_i + 1));
+                if max >= 12 && mem.pages().is_range_mapped(out, 12) {
+                    mem.write_u32(out, max);
+                    mem.write_u32(out + 4, BEACON_REPLY_HEADER);
+                    mem.write_u32(out + 8, 0);
+                }
+                *note = format!("scan: no networks (output 0x{out:08X}+0x{max:X})");
+                ipc.reply(mem, cmd, &[0], &[desc, out]);
+            }
+            0x1A => {
+                let channel = if self.uds.status == HOST { DEFAULT_CHANNEL } else { 0 };
+                ipc.reply(mem, cmd, &[0, channel], &[]);
+            }
+            0x1D => {
+                // Network info in static buffer 1: max_nodes at 0x1D.
+                let info = ipc.r(mem, 3);
+                self.uds.max_nodes = if mem.pages().is_range_mapped(info, 0x108) { mem.read_u8(info + 0x1D) } else { 0 };
+                self.uds.status = HOST;
+                self.uds_signal();
+                *note = format!("hosting alone (max {} nodes)", self.uds.max_nodes);
+                ok(mem);
+            }
+            _ => {
+                *note = "unknown command: success, result word only".into();
+                ok(mem);
+                return CallStatus::Stubbed;
+            }
+        }
+        CallStatus::Handled
+    }
+
+    fn uds_signal(&mut self) {
+        if let Some(KObj::Event { signaled, .. }) = self.uds.event.and_then(|h| self.handles.get_mut(&h)) {
+            *signaled = true;
         }
     }
 

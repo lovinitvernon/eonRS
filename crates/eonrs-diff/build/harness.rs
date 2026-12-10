@@ -739,7 +739,8 @@ fn classify_arm_bytes(entry: u32, bytes: &[u8]) -> (bool, bool, bool, bool) {
                     has_call = true;
                 }
             }
-        } else if (w & 0x0FFF_FFD0) == 0x012F_FF30 {
+        } else if (w & 0x0FFF_FFF0) == 0x012F_FF30 {
+            // BLX (register): the old mask 0x0FFFFFD0 dropped bit 5, so this never matched.
             has_call = true;
         }
     }

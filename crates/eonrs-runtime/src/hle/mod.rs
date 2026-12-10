@@ -27,7 +27,7 @@ use sched::{Sched, SchedAction, ThreadStart};
 use crate::ro::{CroHelper, RoDiagnostics};
 use crate::{CpuState, GuestMemory, Halt, ModuleFns, RuntimeCtx};
 
-pub use services::Session;
+pub use services::{Session, Uds};
 
 /// Result code returned for a wait that timed out.
 pub const RESULT_TIMEOUT: u32 = 0x0940_1BFE;
@@ -250,6 +250,8 @@ pub struct Os {
     deadlines: BTreeMap<u32, u64>,
     /// `hid:USER` shared memory and input.
     pub hid: hid::Hid,
+    /// `nwm::UDS` local wireless state (a console with no players nearby).
+    pub uds: services::Uds,
     /// What the LCDs scan out, and frame dumping.
     pub display: display::Display,
     /// GPU registers written through `GSP::WriteHWRegs(WithMask)` (offset from 0x1EB00000).
@@ -327,6 +329,7 @@ impl Os {
             attempt: 0,
             deadlines: BTreeMap::new(),
             hid: hid::Hid::new(cfg.input_script.clone(), cfg.record_input),
+            uds: services::Uds::default(),
             live: None,
             display: display::Display { dump: cfg.frame_dump.clone(), ..Default::default() },
             gpu_regs: BTreeMap::new(),

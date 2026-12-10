@@ -57,10 +57,16 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 - **Past naming:** with touch taps the name is accepted (svcControlMemory MAP/UNMAP and an
   interworking-veneer entry fixed the two stops after naming). The player gets control in
   the moving truck at VBlank ~9000 and walks out to the right (`E:\Temp\eonRS\rec-walk.txt`,
-  recorded live). **Next stop:** the screen stays white after leaving the truck. The main
-  thread polls thread 325 (entry 0x001320E0) to exit; that thread loops on local wireless
-  calls (`nwm::UDS` 0x0008 DestroyNetwork, 0x000F scan, 0x0021, 0x001D BeginHostingNetwork,
-  then a sleep), all unimplemented and answered with a bare success, and never exits.
+  recorded live). **Next stop:** the screen stays white after leaving the truck (from
+  VBlank ~9480) and Littleroot never loads. `nwm::UDS` now answers as a console with no
+  players nearby and `frd:u` as offline, but that was not the blocker: the main thread
+  polls the local-wireless thread (id 325) with a zero timeout every frame from VBlank 8683
+  on, long before the truck, and that thread's stop byte (object +0x28) is never set. Its
+  host/scan cycle is the game's normal background loop. After the exit every other thread
+  idles (workers on their job arbiters, GSP/DSP/APT on their events) and no file is read,
+  so the game waits on something it polls in memory. Suspect: audio. The HLE DSP
+  acknowledges source buffers but never plays them (play position stays 0, the queue never
+  advances), so a sound or music fade the exit waits for would never finish.
 - **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
   lighting runs.
 - **`--compare`:** **pending.** A 150M-block run (`E:\Temp\eonRS\run-cfg-compare`, binary
@@ -74,7 +80,8 @@ second (`E:\Temp\eonRS\input-gs-title2.txt`).
 | Lighting shadows | Fragment lighting is implemented; shadow attenuation (shadow textures) is not, and has not been counted. | Implement with shadow textures when counted. |
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
-| Local wireless after the truck | After walking out of the truck the main thread waits for the local-wireless thread (id 325) to exit; it keeps cycling DestroyNetwork / scan / BeginHostingNetwork through unimplemented `nwm::UDS` calls. | Implement `nwm::UDS` replies as a console with no peers reports them (3dbrew NWM_UDS), so the thread sees its stop condition; replay `rec-walk.txt`. |
+| White screen after the truck | After walking out of the truck no map loads; every thread but main idles. Not local wireless (now answered as no players nearby; the poll on thread 325 is routine). | Model DSP source playback (advance play position by the source's rate each audio frame, step through the buffer queue, report buffers finished), then replay `rec-walk.txt`. Confirm by watching the source status words the main thread reads. |
+| Wireless-off answer | No verified result code for "wireless switch off" on `nwm::UDS` Initialize (3dbrew unreachable, Azahar has none). | Find the code on hardware or 3dbrew before using it. |
 | Renderer speed | Live play runs at 7-30% speed with the renderer on (~150 ms per VBlank). | Profile `eonrs-pica` (rasteriser, TEV, lighting); split rendering across threads. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
 | CFG stubs | Blocks 0x00030001, 0x000B0001-3, 0x000C0000/1 still answer zeros. | Fill from documented defaults when a title reads a value it uses. |

@@ -640,3 +640,39 @@ fn a_sleeping_thread_does_not_move_the_clock_for_the_others() {
     // Then nothing else could run, so time skipped to the deadline.
     assert!(end - start >= 268_000_000, "slept {} ticks", end - start);
 }
+
+#[test]
+fn local_wireless_answers_as_a_console_with_no_players_nearby() {
+    let (mut cpu, mut mem, mut rt) = setup(None);
+    let srv = connect_srv(&mut cpu, &mut mem, &mut rt);
+    let uds = get_service(&mut cpu, &mut mem, &mut rt, srv, "nwm::UDS");
+    // InitializeWithVersion hands out the connection-status event.
+    let mut init = vec![0x001B_0302, 0x14000];
+    init.extend([0u32; 10]);
+    init.extend([0x400, 0, 0]);
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &init);
+    assert_eq!((reply(&mem, 0), reply(&mem, 1), reply(&mem, 2)), (0x001B_0042, 0, 0));
+    assert_ne!(reply(&mem, 3), 0, "event handle");
+    // Not connected (status 3).
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &[0x000B_0000]);
+    assert_eq!((reply(&mem, 0), reply(&mem, 1), reply(&mem, 2)), (0x000B_0340, 0, 3));
+    // A scan finds nothing: header max size, size 0xC, no entries.
+    let out = 0x0800_0400;
+    let mut scan = vec![0x000F_0404, 0x100];
+    scan.extend([0u32; 13]);
+    scan.extend([0, 0, 0, 0, (0x100 << 4) | 0xC, out]);
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &scan);
+    assert_eq!(reply(&mem, 1), 0);
+    assert_eq!((mem.read_u32(out), mem.read_u32(out + 4), mem.read_u32(out + 8)), (0x100, 0xC, 0));
+    // DestroyNetwork without a network: wrong status. Hosting, then destroying, works.
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &[0x0008_0000]);
+    assert_eq!(reply(&mem, 1), 0xC8A1_11EA);
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &[0x001D_0044, 0, 0, 0x0800_0200, 0, 0]);
+    assert_eq!(reply(&mem, 1), 0);
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &[0x000B_0000]);
+    assert_eq!(reply(&mem, 2), 6, "hosting");
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &[0x0008_0000]);
+    assert_eq!(reply(&mem, 1), 0);
+    ipc(&mut cpu, &mut mem, &mut rt, uds, &[0x0003_0000]);
+    assert_eq!(reply(&mem, 1), 0);
+}

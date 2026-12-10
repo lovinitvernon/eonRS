@@ -530,7 +530,9 @@ pub fn decode_arm(pc_addr: u32, w: u32) -> ArmInsn {
             return ArmInsn::ClearExclusive;
         }
         // PLD [rn, #+/-imm12] / PLD [rn, +/-rm, shift]: a cache hint, no architectural effect.
-        if w & 0xFD70_F000 == 0xF550_F000 || w & 0xFD70_F010 == 0xF750_F000 {
+        // PLD immediate/literal (`1111 0101 U101 Rn 1111 imm12`) or register (`1111 0111
+        // U101 Rn 1111 imm5 type 0 Rm`); each mask keeps bit 25 so the forms stay apart.
+        if w & 0xFF70_F000 == 0xF550_F000 || w & 0xFF70_F010 == 0xF750_F000 {
             return ArmInsn::Hint { cond: 14 };
         }
         return ArmInsn::Unknown(w);

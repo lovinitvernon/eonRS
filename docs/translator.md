@@ -930,3 +930,24 @@ pace the run to 60 Hz; a run more than 250 ms behind is not caught up. The windo
 circle pad (ring entry position, CPAD direction bits 28-31 past 40% deflection) and
 `--input-record`, which keeps every change of the merged state and writes it back in the
 script format.
+
+### Local wireless and friends offline (2026-12-09)
+
+`nwm::UDS` answers as a console with wireless on and no player in range
+(`services.rs`, `uds_call`): Initialize/InitializeWithVersion succeed and hand out the
+connection-status event; RecvBeaconBroadcastData/ScanOnConnection write an empty reply
+header (max size, size 0xC, no entries); BeginHostingNetwork makes the title a lone host
+(status 6, node 1); DestroyNetwork when not hosting and DisconnectNetwork as host return
+0xC8A111EA (UDS module 68, wrong status 490, InvalidState, Status); GetConnectionStatus
+returns the 0x30-byte status (3 = not connected); GetNodeInformation finds no node;
+Shutdown ends the session. Layouts and codes follow libctru (`uds.c`, `uds.h`) and Azahar
+(`nwm_uds.cpp`, `nwm_uds.h`, `result.h`); no code taken. Unknown command 0x0023 gets the
+result word and is logged as stubbed. `frd:u` stays the offline handler: not logged in,
+not online, no friends, zero keys.
+
+ORAS's local-wireless thread hosts and scans in a loop (SetProbeResponseParam,
+BeginHostingNetwork, sleep, DestroyNetwork, one to three scans) whatever the replies are;
+it stops only when its object's stop byte (+0x28) is set. The main thread polls it with a
+zero-timeout wait every frame, which is routine, not a hang.
+
+`--trace-entry` now also prints the innermost ten guest callers.
