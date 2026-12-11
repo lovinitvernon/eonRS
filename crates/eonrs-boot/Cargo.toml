@@ -14,9 +14,15 @@ lifted = ["eonrs-game/lifted"]
 # Render GPU command lists in software (see crates/eonrs-pica), so `--dump-frames` shows
 # what the title draws. Off by default.
 pica-sw = ["eonrs-runtime/pica-sw"]
+# `--gpu`: shade on the GPU (crates/eonrs-gpu, wgpu) instead of in software. Off by
+# default; `window` includes it so live builds can choose with the flag.
+gpu = ["pica-sw", "eonrs-runtime/gpu"]
 # `--window`: play live in a window (winit + softbuffer, gamepads through gilrs). Needs the
 # software renderer for frames. Off by default so fault-hunting builds stay lean.
-window = ["pica-sw", "dep:winit", "dep:softbuffer", "dep:gilrs"]
+window = ["pica-sw", "gpu", "dep:winit", "dep:softbuffer", "dep:gilrs"]
+# Developer tools, never in player builds: `--dev-record` (each `--window` session writes a
+# timestamped replay to replays/auto/, F5 marks a checkpoint) and `--verify-checkpoints`.
+dev = ["window"]
 
 [dependencies]
 eonrs-cpu = { path = "../eonrs-cpu" }

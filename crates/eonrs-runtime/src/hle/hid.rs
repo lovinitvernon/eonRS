@@ -223,6 +223,11 @@ pub struct Hid {
 /// (an event whose VBlank has passed starts at the next one), and the current VBlank is
 /// written to `<file>.vblank` so whoever appends knows where the run is. Creating
 /// `<file>.stop` ends the run (so `--input-record` and the report are still written).
+///
+/// Stepping: while `<file>.until` holds a VBlank number the run has reached, the run
+/// waits; on reaching it, it writes both screens to `<file>.png` and the VBlank to
+/// `<file>.vblank`. Lines appended while it waits start at the next VBlank or later, as
+/// written, so a driver that writes inputs before raising `until` gets them exactly.
 #[derive(Debug, Clone)]
 pub struct Follow {
     pub path: std::path::PathBuf,
@@ -244,6 +249,22 @@ impl Follow {
 
     pub fn stop_requested(&self) -> bool {
         self.sibling(".stop").exists()
+    }
+
+    /// The VBlank in `<file>.until`, if the file exists and holds a number.
+    pub fn until(&self) -> Option<u64> {
+        std::fs::read_to_string(self.sibling(".until")).ok()?.trim().parse().ok()
+    }
+
+    /// Paused at `vblank`: write the screens (when there are any) and where the run is.
+    pub fn write_snapshot(&self, vblank: u64, png: Option<Vec<u8>>) {
+        if let Some(png) = png {
+            let tmp = self.sibling(".png.tmp");
+            if std::fs::write(&tmp, png).is_ok() {
+                let _ = std::fs::rename(&tmp, self.sibling(".png"));
+            }
+        }
+        let _ = std::fs::write(self.sibling(".vblank"), format!("{vblank}\n"));
     }
 
     /// Events from lines appended since the last poll, none starting before `next` or
@@ -322,6 +343,40 @@ impl Hid {
 }
 
 impl Os {
+    /// `--input-follow` stepping: wait here while `<file>.until` says the run has gone far
+    /// enough, taking appended lines as they come (see [`Follow`]).
+    fn follow_wait(&mut self, mem: &mut GuestMemory) {
+        let vblank = self.vblanks;
+        let Some(f) = &self.hid.follow else { return };
+        if f.until().is_none_or(|u| vblank < u) {
+            return;
+        }
+        let png = {
+            let screens = self.display.screens;
+            let top = screens[0].and_then(|s| super::display::decode_screen(mem, &s, super::display::TOP_WIDTH));
+            let bottom = screens[1].and_then(|s| super::display::decode_screen(mem, &s, super::display::BOTTOM_WIDTH));
+            (top.is_some() || bottom.is_some())
+                .then(|| crate::png::encode_rgba(super::display::TOP_WIDTH, 480, &super::display::compose(top.as_deref(), bottom.as_deref())))
+        };
+        f.write_snapshot(vblank, png);
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let last = self.hid.script.last().map_or(0, |e| e.frame);
+            let Some(f) = &mut self.hid.follow else { return };
+            match f.poll(vblank, last) {
+                Ok(events) => self.hid.script.extend(events),
+                Err(e) => eprintln!("--input-follow: {e}"),
+            }
+            let f = self.hid.follow.as_ref().expect("follow");
+            if f.stop_requested() {
+                self.halt(format!("--input-follow stop file at VBlank {vblank}"));
+            }
+            if f.until().is_none_or(|u| vblank < u) {
+                return;
+            }
+        }
+    }
+
     /// Per-VBlank HID update (after `GetIPCHandles` handed out the shared memory).
     /// `live` is the window's input for this VBlank, merged over the script's.
     pub(super) fn hid_update(&mut self, mem: &mut GuestMemory, live: Option<InputState>) {
@@ -341,6 +396,7 @@ impl Os {
                 }
             }
         }
+        self.follow_wait(mem);
         let scripted = state_at(&self.hid.script, self.vblanks);
         let state = live.map_or(scripted, |l| l.merge(scripted));
         if let Some(rec) = &mut self.hid.record {

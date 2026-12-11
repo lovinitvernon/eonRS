@@ -6,7 +6,7 @@
 //! coordinates are `(ndc + 1) * half_size + corner`; depth is `z / w * DEPTHMAP_SCALE +
 //! DEPTHMAP_OFFSET`. Pixels are sampled at their centres with a top-left fill rule.
 
-use crate::fragment::{write_fragment, Fate};
+use crate::fragment::{write_fragment, Band, Fate};
 use crate::regs::{f24, id, s10, FramebufferConfig, PrimitiveMode};
 use crate::shader::Vec4;
 use crate::tev::{self, Inputs};
@@ -172,7 +172,8 @@ fn clip(tri: &[OutputVertex; 3]) -> Vec<OutputVertex> {
 }
 
 /// A vertex in window space with attributes pre-divided by w.
-struct Screen {
+#[derive(Clone, Copy)]
+pub(crate) struct Screen {
     x: f32,
     y: f32,
     z: f32,
@@ -184,28 +185,245 @@ fn edge(a: &Screen, b: &Screen, x: f32, y: f32) -> f32 {
     (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
 }
 
-/// Rasterize one triangle. Returns the number of fragments written.
-pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mut Frame) -> u64 {
-    if pica.skip_draws {
-        return 0;
+/// What every triangle of one draw shares: the registers and everything derived from
+/// them (render target, texture units, lighting, scissor). Registers do not change while
+/// a batch is open: any register write other than immediate-mode vertex data flushes it.
+pub(crate) struct DrawState {
+    regs: Box<[u32; crate::regs::COUNT]>,
+    pub(crate) fb: FramebufferConfig,
+    units: [Option<(Unit, std::sync::Arc<texture::Texture>)>; 3],
+    tex0_type: u32,
+    tex2_coords: usize,
+    lit: bool,
+    lighting: Option<crate::lighting::Setup>,
+    tev: tev::Config,
+    scissor: (u32, u32, u32, u32, u32),
+    /// Unsupported features this draw uses, counted once per triangle as before batching.
+    unsupported: Vec<&'static str>,
+    viewport: (f32, f32, f32, f32),
+    depth_map: (f32, f32),
+    cull: u32,
+}
+
+/// A triangle ready to rasterize: counter-clockwise, with its pixel bounding box.
+pub(crate) struct Tri {
+    v: [Screen; 3],
+    area: f32,
+    pub(crate) min_x: u32,
+    pub(crate) max_x: u32,
+    pub(crate) min_y: u32,
+    pub(crate) max_y: u32,
+}
+
+/// One vertex of a batch as another renderer (`eonrs-gpu`) takes it: window position
+/// (pixels, y up), depth after the depth map (not clamped), 1/w for perspective-correct
+/// interpolation, and every output attribute the fragment stages read (not divided by w).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BatchVertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub inv_w: f32,
+    /// Vertex colour as the shader wrote it (the fragment stage takes |c| clamped to 1).
+    pub color: [f32; 4],
+    pub tc0: [f32; 2],
+    pub tc1: [f32; 2],
+    /// Texture 2 coordinates: `TC2`, or `TC1` when `TEXUNIT_CONFIG` bit 13 says so.
+    pub tc2: [f32; 2],
+    /// Texture 0 q (projective coordinates when texture 0 is a projection texture).
+    pub tc0_w: f32,
+    /// Normal quaternion (fragment lighting), already on the shorter arc per triangle.
+    pub quat: [f32; 4],
+    /// View vector (fragment lighting).
+    pub view: [f32; 3],
+}
+
+/// A batch as another renderer sees it: the render target, the registers every triangle
+/// shares, the texture units in use (decoded), the lighting setup and LUTs, and three
+/// vertices per triangle, counter-clockwise, already clipped and culled.
+pub struct BatchView<'a> {
+    pub fb: FramebufferConfig,
+    pub regs: &'a [u32],
+    pub units: [Option<(Unit, &'a std::sync::Arc<texture::Texture>)>; 3],
+    /// Texture 0 is a projection texture: divide its coordinates by `tc0_w`.
+    pub tex0_projective: bool,
+    pub lighting: Option<&'a crate::lighting::Setup>,
+    pub luts: &'a crate::lighting::Luts,
+    pub vertices: Vec<BatchVertex>,
+}
+
+/// Another renderer for batches (`eonrs-gpu`, see `Pica::sink`). As an observer
+/// ([`BatchSink::replaces_shading`] false) it sees every batch before the software
+/// renderer shades it. As a replacement it shades batches itself and owns the render
+/// targets: it must keep guest memory in step at the calls below, since the software
+/// targets are then never loaded.
+pub trait BatchSink: Send {
+    /// Draw one batch. `true` when it was drawn here, so software shading is skipped.
+    fn batch(&mut self, batch: &BatchView, mem: &mut dyn crate::GpuMem) -> bool;
+    /// Whether this sink shades in place of the software renderer.
+    fn replaces_shading(&self) -> bool {
+        false
     }
+    /// A command list starts: guest memory may have changed since the last one.
+    fn begin_list(&mut self) {}
+    /// A command list ended.
+    fn end_list(&mut self, _mem: &mut dyn crate::GpuMem) {}
+    /// Something is about to read or write `[addr, addr + len)` (physical) in guest
+    /// memory: write back what the sink rendered there.
+    fn sync_for_read(&mut self, _mem: &mut dyn crate::GpuMem, _addr: u32, _len: u32) {}
+    /// `RENDERBUFFER_FLUSH`/`INVALIDATE`: write every rendered target back.
+    fn flush(&mut self, _mem: &mut dyn crate::GpuMem) {}
+    /// Ranges written back to guest memory since the last call.
+    fn take_written(&mut self) -> Vec<(u32, u32)> {
+        Vec::new()
+    }
+    /// Counters for the boot report.
+    fn stats(&self) -> SinkStats {
+        SinkStats::default()
+    }
+}
+
+/// What a [`BatchSink`] reports.
+#[derive(Debug, Default, Clone)]
+pub struct SinkStats {
+    /// Which renderer (e.g. the GPU adapter).
+    pub name: String,
+    pub batches: u64,
+    /// Batch features the sink does not translate, with use counts (in batches).
+    pub unsupported: std::collections::BTreeMap<&'static str, u64>,
+    /// Free-form counters (uploads, write-backs, pipelines...), in a stable order.
+    pub counters: Vec<(&'static str, u64)>,
+    /// Host time spent waiting for the device (write-backs).
+    pub wait: std::time::Duration,
+}
+
+pub(crate) fn export<'a>(state: &'a DrawState, tris: &[Tri], luts: &'a crate::lighting::Luts) -> BatchView<'a> {
+    let tc2 = state.tex2_coords;
+    let vertex = |s: &Screen| {
+        let w = 1.0 / s.inv_w;
+        let a = |i: usize| s.attr[i] * w;
+        BatchVertex {
+            x: s.x,
+            y: s.y,
+            z: s.z,
+            inv_w: s.inv_w,
+            color: [a(sem::COLOR), a(sem::COLOR + 1), a(sem::COLOR + 2), a(sem::COLOR + 3)],
+            tc0: [a(sem::TC0), a(sem::TC0 + 1)],
+            tc1: [a(sem::TC1), a(sem::TC1 + 1)],
+            tc2: [a(tc2), a(tc2 + 1)],
+            tc0_w: a(sem::TC0_W),
+            quat: [a(sem::QUAT), a(sem::QUAT + 1), a(sem::QUAT + 2), a(sem::QUAT + 3)],
+            view: [a(sem::VIEW), a(sem::VIEW + 1), a(sem::VIEW + 2)],
+        }
+    };
+    BatchView {
+        fb: state.fb,
+        regs: &state.regs[..],
+        units: std::array::from_fn(|n| state.units[n].as_ref().map(|(u, t)| (*u, t))),
+        tex0_projective: state.tex0_type == 3,
+        lighting: state.lighting.as_ref(),
+        luts,
+        vertices: tris.iter().flat_map(|t| t.v.iter().map(vertex)).collect(),
+    }
+}
+
+/// Fragments a band shaded, by fate.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct FragCounts {
+    pub(crate) written: u64,
+    pub(crate) scissor: u64,
+    pub(crate) alpha_test: u64,
+    pub(crate) stencil_test: u64,
+    pub(crate) depth_test: u64,
+    pub(crate) masked: u64,
+}
+
+impl FragCounts {
+    pub(crate) fn add(&mut self, o: &Self) {
+        self.written += o.written;
+        self.scissor += o.scissor;
+        self.alpha_test += o.alpha_test;
+        self.stencil_test += o.stencil_test;
+        self.depth_test += o.depth_test;
+        self.masked += o.masked;
+    }
+}
+
+/// Start a batch for the current registers: bind the render target, make textures see
+/// what earlier draws rendered, look textures up. `None` when the draw cannot write
+/// anything (no or oversized colour buffer).
+pub(crate) fn begin_batch(pica: &mut Pica, frame: &mut Frame) -> Option<DrawState> {
     let regs = pica.regs;
     let fb = FramebufferConfig::from_regs(&regs);
     if fb.width == 0 || fb.height == 0 || fb.width > 1024 || fb.height > 1024 {
-        return 0;
+        return None;
     }
+    let mut unsupported = Vec::new();
     if fb.block32 {
-        pica.unsupported("32x32 block render target");
+        unsupported.push("32x32 block render target");
     }
-    let (has_color, _) = frame.targets.bind(&fb, frame.mem);
-    if !has_color {
-        pica.unsupported("unmapped colour buffer");
-        return 0;
+    let replaced = pica.sink.as_ref().is_some_and(|s| s.replaces_shading());
+    // A sink that shades in place of this renderer owns the targets: nothing to load.
+    if !replaced {
+        let (has_color, _) = frame.targets.bind(&fb, frame.mem);
+        if !has_color {
+            pica.unsupported("unmapped colour buffer");
+            return None;
+        }
     }
     let lit = regs[id::LIGHTING_ENABLE as usize] & 1 != 0;
+    let tex_config = regs[id::TEXUNIT_CONFIG as usize];
+    if tex_config >> 10 & 1 != 0 {
+        unsupported.push("procedural texture (unit 3)");
+    }
+    let lighting = lit.then(|| crate::lighting::Setup::from_regs(&regs));
+    if lighting.as_ref().is_some_and(|l| l.shadow) {
+        unsupported.push("lighting shadow attenuation");
+    }
+    if regs[id::TEXENV_UPDATE_BUFFER as usize] & 7 != 0 {
+        unsupported.push("fog/gas");
+    }
+    let tex0_type = (regs[0x083] >> 28) & 7;
+    if tex_config & 1 != 0 && !matches!(tex0_type, 0 | 3) {
+        unsupported.push("cube/shadow texture");
+    }
+    // Textures read what earlier draws rendered: write back targets they overlap first.
+    for n in (0..3).filter(|n| tex_config >> n & 1 != 0) {
+        let u = Unit::from_regs(&regs, n);
+        let len = u.width * u.height * texture::bits_per_texel(u.format) / 8;
+        match pica.sink.as_mut().filter(|s| s.replaces_shading()) {
+            Some(sink) => sink.sync_for_read(frame.mem, u.addr, len),
+            None => frame.targets.sync_for_read(frame.mem, u.addr, len),
+        }
+    }
+    pica.evict_written(frame);
+    let units = std::array::from_fn(|n| {
+        if tex_config >> n & 1 == 0 {
+            return None;
+        }
+        let u = Unit::from_regs(&regs, n);
+        pica.textures.get(frame.mem, u.addr, u.width, u.height, u.format).map(|t| (u, t))
+    });
+    let tex2_coords = if tex_config >> 13 & 1 != 0 { sem::TC1 } else { sem::TC2 };
+    // Scissor (inclusive corners; mode 3 keeps the inside, mode 1 the outside).
+    let (p1, p2) = (regs[id::SCISSORTEST_POS1 as usize], regs[id::SCISSORTEST_POS2 as usize]);
+    let scissor = (regs[id::SCISSORTEST_MODE as usize] & 3, p1 & 0x3FF, (p1 >> 16) & 0x3FF, p2 & 0x3FF, (p2 >> 16) & 0x3FF);
+    let xy = regs[id::VIEWPORT_XY as usize];
+    let viewport = (f24(&regs, id::VIEWPORT_WIDTH), f24(&regs, id::VIEWPORT_HEIGHT), s10(xy) as f32, s10(xy >> 16) as f32);
+    let depth_map = (f24(&regs, id::DEPTHMAP_SCALE), f24(&regs, id::DEPTHMAP_OFFSET));
+    let cull = regs[id::FACECULLING_CONFIG as usize] & 3;
+    let tev = tev::Config::from_regs(&regs);
+    Some(DrawState { regs: Box::new(regs), fb, units, tex0_type, tex2_coords, lit, lighting, tev, scissor, unsupported, viewport, depth_map, cull })
+}
+
+/// Clip, project and cull one triangle; the pieces that survive go to `out`.
+pub(crate) fn setup_triangle(pica: &mut Pica, state: &DrawState, tri: &[OutputVertex; 3], out: &mut Vec<Tri>) {
+    for &what in &state.unsupported {
+        pica.unsupported(what);
+    }
     // Quaternions q and -q are the same rotation; interpolate along the shorter arc.
     let mut tri = *tri;
-    if lit {
+    if state.lit {
         let q = |v: &OutputVertex| [v.attr[sem::QUAT], v.attr[sem::QUAT + 1], v.attr[sem::QUAT + 2], v.attr[sem::QUAT + 3]];
         let q0 = q(&tri[0]);
         for v in &mut tri[1..] {
@@ -230,12 +448,10 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
             );
         }
         pica.stats.dropped.clipped_triangles += 1;
-        return 0;
+        return;
     }
-    let (sx, sy) = (f24(&regs, id::VIEWPORT_WIDTH), f24(&regs, id::VIEWPORT_HEIGHT));
-    let xy = regs[id::VIEWPORT_XY as usize];
-    let (cx, cy) = (s10(xy) as f32, s10(xy >> 16) as f32);
-    let (dscale, doffset) = (f24(&regs, id::DEPTHMAP_SCALE), f24(&regs, id::DEPTHMAP_OFFSET));
+    let (sx, sy, cx, cy) = state.viewport;
+    let (dscale, doffset) = state.depth_map;
     let screen: Vec<Screen> = poly
         .iter()
         .map(|v| {
@@ -253,62 +469,15 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
 
     // Face culling on the original triangle's winding (clipping keeps it).
     let area = edge(&screen[0], &screen[1], screen[2].x, screen[2].y);
-    let cull = regs[id::FACECULLING_CONFIG as usize] & 3;
+    let cull = state.cull;
     if (cull == 1 && area > 0.0) || (cull == 2 && area < 0.0) || area == 0.0 {
         pica.stats.dropped.culled_triangles += 1;
-        return 0;
+        return;
     }
-
-    // Texture units.
-    let tex_config = regs[id::TEXUNIT_CONFIG as usize];
-    if tex_config >> 10 & 1 != 0 {
-        pica.unsupported("procedural texture (unit 3)");
-    }
-    let lighting = lit.then(|| crate::lighting::Setup::from_regs(&regs));
-    if lighting.as_ref().is_some_and(|l| l.shadow) {
-        pica.unsupported("lighting shadow attenuation");
-    }
-    if regs[id::TEXENV_UPDATE_BUFFER as usize] & 7 != 0 {
-        pica.unsupported("fog/gas");
-    }
-    let tex0_type = (regs[0x083] >> 28) & 7;
-    if tex_config & 1 != 0 && !matches!(tex0_type, 0 | 3) {
-        pica.unsupported("cube/shadow texture");
-    }
-    // Textures read what earlier draws rendered: write back targets they overlap first.
-    for n in (0..3).filter(|n| tex_config >> n & 1 != 0) {
-        let u = Unit::from_regs(&regs, n);
-        frame.targets.sync_for_read(frame.mem, u.addr, u.width * u.height * texture::bits_per_texel(u.format) / 8);
-    }
-    for (a, l) in frame.targets.take_written() {
-        frame.textures.evict(a, l);
-    }
-    let units: [Option<(Unit, std::rc::Rc<texture::Texture>)>; 3] = std::array::from_fn(|n| {
-        if tex_config >> n & 1 == 0 {
-            return None;
-        }
-        let u = Unit::from_regs(&regs, n);
-        frame.textures.get(frame.mem, u.addr, u.width, u.height, u.format).map(|t| (u, t))
-    });
-    let tex2_coords = if tex_config >> 13 & 1 != 0 { sem::TC1 } else { sem::TC2 };
-
-    // Scissor (inclusive corners; mode 3 keeps the inside, mode 1 the outside).
-    let scissor_mode = regs[id::SCISSORTEST_MODE as usize] & 3;
-    let (p1, p2) = (regs[id::SCISSORTEST_POS1 as usize], regs[id::SCISSORTEST_POS2 as usize]);
-    let (sx0, sy0, sx1, sy1) = (p1 & 0x3FF, (p1 >> 16) & 0x3FF, p2 & 0x3FF, (p2 >> 16) & 0x3FF);
-    let scissored = |x: u32, y: u32| {
-        let inside = x >= sx0 && x <= sx1 && y >= sy0 && y <= sy1;
-        match scissor_mode {
-            3 => !inside,
-            1 => inside,
-            _ => false,
-        }
-    };
-
-    let mut written = 0;
+    let fb = &state.fb;
     for k in 1..screen.len() - 1 {
-        let (mut a, mut b, c) = (&screen[0], &screen[k], &screen[k + 1]);
-        let mut area = edge(a, b, c.x, c.y);
+        let (mut a, mut b, c) = (screen[0], screen[k], screen[k + 1]);
+        let mut area = edge(&a, &b, c.x, c.y);
         if area == 0.0 {
             continue;
         }
@@ -320,12 +489,38 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
         let max_x = (a.x.max(b.x).max(c.x).ceil() as i64).clamp(0, i64::from(fb.width)) as u32;
         let min_y = a.y.min(b.y).min(c.y).floor().max(0.0) as u32;
         let max_y = (a.y.max(b.y).max(c.y).ceil() as i64).clamp(0, i64::from(fb.height)) as u32;
+        if min_x >= max_x || min_y >= max_y {
+            continue;
+        }
+        out.push(Tri { v: [a, b, c], area, min_x, max_x, min_y, max_y });
+    }
+}
+
+/// Shade the triangles `tris` (in order) where they cover the band's rows.
+pub(crate) fn rasterize<'t>(state: &DrawState, luts: &crate::lighting::Luts, tris: impl Iterator<Item = &'t Tri>, band: &mut Band) -> FragCounts {
+    let regs = &state.regs[..];
+    let fb = &state.fb;
+    let (scissor_mode, sx0, sy0, sx1, sy1) = state.scissor;
+    let scissored = |x: u32, y: u32| {
+        let inside = x >= sx0 && x <= sx1 && y >= sy0 && y <= sy1;
+        match scissor_mode {
+            3 => !inside,
+            1 => inside,
+            _ => false,
+        }
+    };
+    let coords = [sem::TC0, sem::TC1, state.tex2_coords];
+    let mut n = FragCounts::default();
+    for t in tris {
+        let [a, b, c] = &t.v;
+        let area = t.area;
+        let (y_lo, y_hi) = (t.min_y.max(band.y0), t.max_y.min(band.y1));
         // Top-left rule: an edge owns the pixels exactly on it only if it is a top or left
         // edge (in this counter-clockwise orientation).
         let owns = |p: &Screen, q: &Screen| (q.y < p.y) || (q.y == p.y && q.x > p.x);
         let (own_bc, own_ca, own_ab) = (owns(b, c), owns(c, a), owns(a, b));
-        for y in min_y..max_y {
-            for x in min_x..max_x {
+        for y in y_lo..y_hi {
+            for x in t.min_x..t.max_x {
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                 let w0 = edge(b, c, px, py);
                 let w1 = edge(c, a, px, py);
@@ -335,7 +530,7 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
                     continue;
                 }
                 if scissored(x, y) {
-                    pica.stats.dropped.scissor += 1;
+                    n.scissor += 1;
                     continue;
                 }
                 let (l0, l1, l2) = (w0 / area, w1 / area, w2 / area);
@@ -344,42 +539,40 @@ pub(crate) fn draw_triangle(pica: &mut Pica, tri: &[OutputVertex; 3], frame: &mu
                 let depth = l0 * a.z + l1 * b.z + l2 * c.z;
                 let to8 = |v: f32| (v.abs().min(1.0) * 255.0 + 0.5) as u8;
                 let primary = [to8(attr(sem::COLOR)), to8(attr(sem::COLOR + 1)), to8(attr(sem::COLOR + 2)), to8(attr(sem::COLOR + 3))];
-                let coords = [sem::TC0, sem::TC1, tex2_coords];
                 let mut textures = [[0u8; 4]; 4];
-                for (n, unit) in units.iter().enumerate() {
-                    if let Some((u, t)) = unit {
-                        let (mut s, mut tt) = (attr(coords[n]), attr(coords[n] + 1));
-                        if n == 0 && tex0_type == 3 {
+                for (k, unit) in state.units.iter().enumerate() {
+                    if let Some((u, tex)) = unit {
+                        let (mut s, mut tt) = (attr(coords[k]), attr(coords[k] + 1));
+                        if k == 0 && state.tex0_type == 3 {
                             let q = attr(sem::TC0_W);
                             if q != 0.0 {
                                 s /= q;
                                 tt /= q;
                             }
                         }
-                        textures[n] = texture::sample(u, t, s, tt);
+                        textures[k] = texture::sample(u, tex, s, tt);
                     }
                 }
-                let (frag_primary, frag_secondary) = match &lighting {
+                let (frag_primary, frag_secondary) = match &state.lighting {
                     Some(l) => {
                         let quat = [attr(sem::QUAT), attr(sem::QUAT + 1), attr(sem::QUAT + 2), attr(sem::QUAT + 3)];
                         let view = [attr(sem::VIEW), attr(sem::VIEW + 1), attr(sem::VIEW + 2)];
-                        l.shade(&pica.luts, quat, view, textures[l.bump_unit])
+                        l.shade(luts, quat, view, textures[l.bump_unit])
                     }
                     None => ([0; 4], [0; 4]),
                 };
-                let color = tev::run(&regs, &Inputs { primary, frag_primary, frag_secondary, textures });
-                let d = &mut pica.stats.dropped;
-                match write_fragment(&regs, &fb, &mut frame.targets, x, y, depth, color) {
-                    Fate::Written => written += 1,
-                    Fate::AlphaTest => d.alpha_test += 1,
-                    Fate::StencilTest => d.stencil_test += 1,
-                    Fate::DepthTest => d.depth_test += 1,
-                    Fate::Masked => d.masked += 1,
+                let color = tev::run_config(&state.tev, &Inputs { primary, frag_primary, frag_secondary, textures });
+                match write_fragment(regs, fb, band, x, y, depth, color) {
+                    Fate::Written => n.written += 1,
+                    Fate::AlphaTest => n.alpha_test += 1,
+                    Fate::StencilTest => n.stencil_test += 1,
+                    Fate::DepthTest => n.depth_test += 1,
+                    Fate::Masked => n.masked += 1,
                 }
             }
         }
     }
-    written
+    n
 }
 
 #[cfg(test)]

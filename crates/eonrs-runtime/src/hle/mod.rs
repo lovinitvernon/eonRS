@@ -14,6 +14,7 @@ pub mod dsp;
 pub mod gpu;
 pub mod gsp;
 pub mod hid;
+pub mod profile;
 pub mod romfs;
 pub mod sched;
 mod services;
@@ -145,6 +146,18 @@ pub struct BootConfig {
     pub trace_hle: bool,
     /// Software renderer probe: print this many fully clipped triangles (`--probe-clipped N`).
     pub probe_clipped: u32,
+    /// Software renderer threads (`--render-threads N`; 0 = one per logical CPU).
+    pub render_threads: usize,
+    /// Shade on the GPU instead of in software (`--gpu`, feature `gpu`): `eonrs-gpu`
+    /// replaces software shading and keeps render targets on the GPU. If no GPU device
+    /// can be opened the software renderer stays (see `Os::renderer_note`).
+    pub gpu: bool,
+    /// With `gpu`: write render targets back at every `RENDERBUFFER_FLUSH` too
+    /// (`--gpu-sync-flush`), not only before GX commands and texture reads touch them.
+    pub gpu_sync_flush: bool,
+    /// Print where the emulation thread's time goes every N VBlanks
+    /// (`--profile-frames N`, 0 = off); see [`profile`].
+    pub profile_every: u32,
     /// Software renderer trace: print every draw's setup inside the trace window
     /// (`--trace-draws`).
     pub trace_draws: bool,
@@ -265,9 +278,23 @@ pub struct Os {
     /// Guest memory unmaps done by the HLE (free, failed CRO load, CRO unload). `--compare`
     /// skips calls during which this changes: its write journal cannot undo an unmap.
     pub unmaps: u64,
-    /// The software PICA200 renderer (feature `pica-sw`).
+    /// The software PICA200 renderer (feature `pica-sw`), with the GPU renderer as its
+    /// batch sink when `BootConfig::gpu` is set.
     #[cfg(feature = "pica-sw")]
     pub pica: Box<eonrs_pica::Pica>,
+    /// Which renderer shades, or why the requested one is not in use.
+    pub renderer_note: String,
+    /// `--profile-frames N`: the period and the totals at the start of it.
+    profile: Option<ProfilePeriod>,
+}
+
+struct ProfilePeriod {
+    every: u64,
+    from_vblank: u64,
+    at: std::time::Instant,
+    probes: profile::Snapshot,
+    /// Renderer stage totals at the start: vertex, geometry, raster, shade, GPU wait, vertex load.
+    stages: [std::time::Duration; 6],
 }
 
 /// Physical address to the title's virtual address, given its linear heap base.
@@ -291,7 +318,7 @@ impl Os {
             None => romfs::RomFsImage::default(),
         };
         let romfs_files = romfs.file_count();
-        Self {
+        let mut os = Self {
             handles: BTreeMap::new(),
             next_handle: 0x0001_0000,
             log: Vec::new(),
@@ -348,13 +375,35 @@ impl Os {
             pica: {
                 let mut pica = Box::<eonrs_pica::Pica>::default();
                 pica.vs.probe_uniforms = cfg.probe_clipped > 0;
+                if cfg.render_threads > 0 {
+                    pica.threads = cfg.render_threads;
+                }
                 pica
             },
+            renderer_note: String::new(),
+            profile: None,
             probe_clipped: cfg.probe_clipped,
             trace_draws: cfg.trace_draws,
             render_from_vblank: cfg.render_from_vblank,
             stop_at_vblank: cfg.stop_at_vblank,
+        };
+        #[cfg(feature = "pica-sw")]
+        os.init_renderer(cfg);
+        if cfg.profile_every > 0 {
+            profile::enable();
+            os.profile = Some(ProfilePeriod {
+                every: u64::from(cfg.profile_every),
+                from_vblank: 0,
+                at: std::time::Instant::now(),
+                probes: profile::Snapshot::now(),
+                stages: os.stage_totals(),
+            });
         }
+        #[cfg(not(feature = "pica-sw"))]
+        {
+            os.renderer_note = if cfg.gpu { "none (GPU requested but this build has no renderer)" } else { "none (build without `pica-sw`)" }.into();
+        }
+        os
     }
 
     pub fn new_handle(&mut self, obj: KObj) -> u32 {
@@ -462,6 +511,7 @@ impl Os {
                     let live = self.live_vblank(mem);
                     self.hid_update(mem, live);
                     self.display_vblank(mem);
+                    self.profile_vblank();
                     if self.stop_at_vblank != 0 && self.vblanks >= self.stop_at_vblank {
                         self.halt(format!("reached --stop-at-vblank {}", self.stop_at_vblank));
                     }
@@ -475,7 +525,9 @@ impl Os {
                 self.next_audio_frame += (behind - 1) * TICKS_PER_AUDIO_FRAME;
             }
             while self.tick >= self.next_audio_frame {
+                let t = profile::start();
                 self.dsp_audio_frame(mem);
+                profile::end(profile::Cat::Dsp, t);
                 self.next_audio_frame += TICKS_PER_AUDIO_FRAME;
             }
         }

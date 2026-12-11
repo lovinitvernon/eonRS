@@ -431,6 +431,20 @@ impl PageMap {
         (a | b) & WATCHED != 0 && a != UNMAPPED && b != UNMAPPED
     }
 
+    /// Copy `out.len()` bytes from `addr`, a page at a time. Faults like byte reads: at
+    /// the first byte of the first unmapped page.
+    pub fn read_bytes(&self, addr: u32, out: &mut [u8]) {
+        let mut a = addr;
+        let mut done = 0;
+        while done < out.len() {
+            let off = (a & 0xFFF) as usize;
+            let n = (out.len() - done).min(PAGE_SIZE as usize - off);
+            out[done..done + n].copy_from_slice(&self.frame(a, 1, false)[off..off + n]);
+            done += n;
+            a = a.wrapping_add(n as u32);
+        }
+    }
+
     #[inline]
     pub fn read_u8(&self, addr: u32) -> u8 {
         self.frame(addr, 1, false)[(addr & 0xFFF) as usize]
@@ -557,6 +571,22 @@ mod tests {
         m.journal_undo(start);
         assert_eq!(m.read_u32(0x2000_0800), 0x1122_3344);
         assert!(m.journal_since(start).is_empty());
+    }
+
+    #[test]
+    fn bulk_reads_cross_pages_and_fault_at_the_first_unmapped_byte() {
+        let mut m = PageMap::new();
+        m.map_new(0x0800_0000, 0x2000);
+        let data: Vec<u8> = (0..0x1800u32).map(|i| (i * 7) as u8).collect();
+        m.write_bytes(0x0800_0400, &data);
+        let mut out = vec![0u8; data.len()];
+        m.read_bytes(0x0800_0400, &mut out);
+        assert_eq!(out, data);
+        let r = std::panic::catch_unwind(|| {
+            let mut buf = [0u8; 0x20];
+            m.read_bytes(0x0800_1FF0, &mut buf);
+        });
+        assert!(matches!(r.unwrap_err().downcast_ref::<Halt>(), Some(Halt::Fault { addr: 0x0800_2000, write: false, .. })));
     }
 
     #[test]

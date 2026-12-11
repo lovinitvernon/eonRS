@@ -17,6 +17,9 @@
 //! - gamepad (positional, Nintendo layout): East = A, South = B, North = X, West = Y,
 //!   LB = L, RB = R, Start, Select/Back, D-pad, left stick = circle pad;
 //! - mouse: left button held on the bottom screen = touch.
+//!
+//! Developer builds (feature `dev`) with `--dev-record` show "REC" and the replay file in
+//! the title, and F5 marks a checkpoint (see [`crate::dev`]).
 
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
@@ -43,6 +46,16 @@ enum UiEvent {
     Stopped(String),
 }
 
+/// What the window shows besides the game.
+#[derive(Default)]
+pub struct Options {
+    /// Put in front of the statistics in the title (e.g. "REC 2026-12-10_183005Z.txt").
+    pub title_prefix: String,
+    /// `--dev-record`: F5 adds a checkpoint here (feature `dev`).
+    #[cfg(feature = "dev")]
+    pub checkpoints: Option<crate::dev::Checkpoints>,
+}
+
 /// State shared by the emulation thread and the window.
 #[derive(Default)]
 struct Shared {
@@ -53,6 +66,9 @@ struct Shared {
     vblank: u64,
     input: InputState,
     quit: bool,
+    /// F5 was pressed: mark a checkpoint at the next VBlank (feature `dev`).
+    #[cfg(feature = "dev")]
+    checkpoint_due: bool,
 }
 
 /// The per-VBlank hook: frame hand-over, input and real-time pacing.
@@ -61,13 +77,28 @@ pub struct Pacer {
     proxy: EventLoopProxy<UiEvent>,
     /// Real time at which VBlank `base_vblank` was due.
     base: Option<(Instant, u64)>,
+    #[cfg(feature = "dev")]
+    checkpoints: Option<(crate::dev::Checkpoints, crate::dev::FrameTracker)>,
 }
 
 impl Live for Pacer {
     fn vblank(&mut self, vblank: u64, frame: Option<Vec<u8>>) -> LiveInput {
         let new_frame = frame.is_some();
+        #[cfg(feature = "dev")]
+        if let Some((_, tracker)) = &mut self.checkpoints {
+            tracker.present(&frame);
+        }
         let (state, quit) = {
             let mut s = self.shared.lock().unwrap();
+            #[cfg(feature = "dev")]
+            if std::mem::take(&mut s.checkpoint_due) {
+                if let Some((list, tracker)) = &self.checkpoints {
+                    let c = crate::dev::Checkpoint { vblank, hash: tracker.hash() };
+                    let mut list = list.lock().unwrap();
+                    list.push(c);
+                    eprintln!("dev-record: checkpoint {} at VBlank {vblank}, frame {:016X}", list.len(), c.hash);
+                }
+            }
             if let Some(f) = frame {
                 s.frame = f.as_chunks::<4>().0.iter().map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])).collect();
                 s.frames += 1;
@@ -82,7 +113,9 @@ impl Live for Pacer {
         let (t0, v0) = *self.base.get_or_insert((now, vblank));
         let due = t0 + VBLANK * (vblank - v0) as u32;
         if due > now {
+            let t = eonrs_runtime::hle::profile::start();
             std::thread::sleep(due - now);
+            eonrs_runtime::hle::profile::end(eonrs_runtime::hle::profile::Cat::Pacing, t);
         } else if now - due > MAX_BEHIND {
             self.base = Some((now, vblank));
         }
@@ -138,6 +171,9 @@ fn key_circle(k: KeyCode) -> u8 {
 
 struct App {
     shared: Arc<Mutex<Shared>>,
+    title_prefix: String,
+    #[cfg(feature = "dev")]
+    recording: bool,
     window: Option<Arc<Window>>,
     surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
     keys: u32,
@@ -204,6 +240,7 @@ impl App {
         if surface.resize(w, h).is_err() {
             return;
         }
+        let t = eonrs_runtime::hle::profile::start();
         let Ok(mut buf) = surface.buffer_mut() else { return };
         buf.fill(0);
         let (_, ox, oy, dw, dh) = layout(w.get(), h.get());
@@ -220,12 +257,14 @@ impl App {
         }
         drop(s);
         let _ = buf.present();
+        eonrs_runtime::hle::profile::end(eonrs_runtime::hle::profile::Cat::Present, t);
     }
 
     fn update_title(&mut self) {
         let Some(window) = &self.window else { return };
         if let Some(why) = &self.stopped {
-            window.set_title(&format!("eonRS: stopped: {why}"));
+            let prefix = if self.title_prefix.is_empty() { String::new() } else { format!("{} | ", self.title_prefix) };
+            window.set_title(&format!("eonRS: {prefix}stopped: {why}"));
             return;
         }
         let dt = self.stat_at.elapsed().as_secs_f64();
@@ -238,7 +277,8 @@ impl App {
         };
         let fps = (frames - self.stat_frames) as f64 / dt;
         let speed = (vblank - self.stat_vblank) as f64 / dt / 60.0 * 100.0;
-        window.set_title(&format!("eonRS: {fps:.1} fps, {speed:.0}% speed, VBlank {vblank}"));
+        let prefix = if self.title_prefix.is_empty() { String::new() } else { format!("{} | ", self.title_prefix) };
+        window.set_title(&format!("eonRS: {prefix}{fps:.1} fps, {speed:.0}% speed, VBlank {vblank}"));
         eprintln!("live: {fps:.1} fps, {speed:.0}% speed, VBlank {vblank}");
         (self.stat_at, self.stat_frames, self.stat_vblank) = (Instant::now(), frames, vblank);
     }
@@ -284,6 +324,14 @@ impl ApplicationHandler<UiEvent> for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                #[cfg(feature = "dev")]
+                {
+                    let f5 = event.physical_key == PhysicalKey::Code(KeyCode::F5)
+                        || event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::F5);
+                    if self.recording && f5 && event.state == ElementState::Pressed && !event.repeat {
+                        self.shared.lock().unwrap().checkpoint_due = true;
+                    }
+                }
                 if let PhysicalKey::Code(k) = event.physical_key {
                     let down = event.state == ElementState::Pressed;
                     let (b, a) = (key_button(k), key_circle(k));
@@ -332,13 +380,19 @@ impl ApplicationHandler<UiEvent> for App {
 /// [`Pacer`] hook, and the window on this thread until it is closed. `boot` returns a
 /// one-line stop summary shown in the title. Closing the window stops the run at its next
 /// VBlank; this returns once the worker has finished (reports written).
-pub fn run<F>(boot: F) -> Result<(), String>
+pub fn run<F>(boot: F, options: Options) -> Result<(), String>
 where
     F: FnOnce(Box<dyn Live>) -> String + Send + 'static,
 {
     let event_loop = EventLoop::<UiEvent>::with_user_event().build().map_err(|e| e.to_string())?;
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let pacer = Pacer { shared: shared.clone(), proxy: event_loop.create_proxy(), base: None };
+    let pacer = Pacer {
+        shared: shared.clone(),
+        proxy: event_loop.create_proxy(),
+        base: None,
+        #[cfg(feature = "dev")]
+        checkpoints: options.checkpoints.clone().map(|c| (c, crate::dev::FrameTracker::default())),
+    };
     let done = event_loop.create_proxy();
     let worker = std::thread::Builder::new()
         .stack_size(1 << 30)
@@ -356,6 +410,9 @@ where
     };
     let mut app = App {
         shared,
+        title_prefix: options.title_prefix,
+        #[cfg(feature = "dev")]
+        recording: options.checkpoints.is_some(),
         window: None,
         surface: None,
         keys: 0,
