@@ -541,8 +541,17 @@ fn derive_entries(image: &GameImage, jobs: &[Job], jump_tables: &BTreeMap<String
 /// callback tables) whose atlas record was merged into the function before them. A data
 /// word counts as such a pointer when it addresses the inside of a record of the same ISA
 /// (odd = Thumb) right after an unconditional terminator (`pop {..pc}`, `bx lr`, `b`):
-/// that is where a merged second function starts. Pointers to record starts need nothing.
+/// that is where a merged second function starts. Padding NOPs (`mov r0, r0`, Thumb
+/// `mov r8, r8`) between the terminator and the target are skipped, and a target preceded
+/// only by padding back to the record start counts too (main:0x003397FC: the record
+/// starts with one `mov r0, r0`, the function after it, reached through a vtable at
+/// 0x005DC9D0). A target whose first instruction pushes `lr` (`push {.., lr}`,
+/// `str lr, [sp, #-4]!`) counts too, whatever precedes it: main:0x00339784 follows
+/// a function that ends `pop {r4-r6, lr}` and falls into it (vtable 0x005DC9D4).
+/// Pointers to record starts need nothing.
 fn data_pointer_targets(image: &GameImage, records: &[&Job]) -> Vec<(u32, bool)> {
+    const ARM_NOP: u32 = 0xE1A0_0000;
+    const THUMB_NOP: u16 = 0x46C0;
     use eonrs_lift::{decode_arm, decode_thumb, ArmInsn};
     let cb = &image.code_bin;
     let (text_lo, text_hi) = (cb.text.vaddr, cb.text_end_vaddr());
@@ -573,10 +582,23 @@ fn data_pointer_targets(image: &GameImage, records: &[&Job]) -> Vec<(u32, bool)>
             if r.addr == t || t >= r.addr + r.size || r.thumb != thumb {
                 continue;
             }
-            let after_terminator = if thumb {
-                thumb_terminator(t - 2)
+            let pushes_lr = if thumb {
+                half(t).is_some_and(|h| h & 0xFF00 == 0xB500)
             } else {
-                word(t - 4).is_some_and(|x| is_arm_terminator(decode_arm(t - 4, x)))
+                word(t).is_some_and(|w| w & 0xFFFF_4000 == 0xE92D_4000 || w == 0xE52D_E004)
+            };
+            let after_terminator = pushes_lr || if thumb {
+                let mut at = t - 2;
+                while at > r.addr && half(at) == Some(THUMB_NOP) {
+                    at -= 2;
+                }
+                (at == r.addr && half(at) == Some(THUMB_NOP)) || thumb_terminator(at)
+            } else {
+                let mut at = t - 4;
+                while at > r.addr && word(at) == Some(ARM_NOP) {
+                    at -= 4;
+                }
+                (at == r.addr && word(at) == Some(ARM_NOP)) || word(at).is_some_and(|x| is_arm_terminator(decode_arm(at, x)))
             };
             if after_terminator {
                 out.push((t, thumb));

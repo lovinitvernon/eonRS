@@ -1198,3 +1198,29 @@ VBlank) and a safe cache would have to compare the buffer bytes each draw anyway
 would save only the decode. Loads now all happen before the draw's first triangle opens a
 batch; a vertex buffer that overlaps a render target written back by that batch's texture
 sync would see the older bytes (not seen in this game).
+
+### Vtable targets behind padding and fall-through; touch checked (2026-12-10)
+
+The first battle (`replays/07-first-battle.txt`) stopped at VBlank 33999 on
+"unregistered call target main:0x003397FC", reached through a vtable word at 0x005DC9D0
+from DllBattle. The atlas record 0x003397F8-0x00339824 starts with one padding
+`mov r0, r0`; the function starts after it. `data_pointer_targets` (`eonrs-gen`) derives
+an entry for a `.rodata`/`.data` pointer into a record only when the word before the
+target is an unconditional terminator, so it skipped this one. It now skips padding NOPs
+(ARM `mov r0, r0`, Thumb `mov r8, r8`) before that check and accepts a target preceded
+only by padding back to the record start. With that, the run stopped on main:0x00339784
+(vtable 0x005DC9D4): the function in record 0x00339734 ends `pop {r4-r6, lr}` and falls
+through a NOP into it, so no terminator precedes it at all. A pointer target whose first
+instruction pushes `lr` (`push {.., lr}`, `str lr, [sp, #-4]!`, Thumb `push {.., lr}`)
+now counts as a function start too. `cargo lift`: 4 shards changed (these two entries plus
+three more pointer targets the rule found); the battle then runs to the end.
+
+Touch: the `01-house` naming taps (VBlank 6440-6560) type into the keyboard, and in
+battle FIGHT and the move are chosen by touch, so touch input reaches the game. A tap on
+the starter ball (265, 112) for 9 VBlanks did nothing; the D-pad works there. Not
+investigated further.
+
+The starter selection's top screen shows olive horizontal bars over the background;
+the software renderer draws them too (`--gpu` against software, VBlank 33500-33780: 0.012%
+of pixels differ by more than 8 levels), so they are not a GPU renderer difference.
+Whether they are the game's own design needs a reference capture.

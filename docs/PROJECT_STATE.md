@@ -41,7 +41,8 @@ Developer builds (`--features dev`, never player builds) add `--dev-record`: eac
 `--window` session writes `replays/auto/<UTC time>.txt`, F5 marks a checkpoint (VBlank +
 frame hash), and `--verify-checkpoints FILE` replays it headless and compares the frames;
 `dev-play.bat` builds and starts this. `--input-follow FILE` reads lines appended to FILE while the run goes (current VBlank in
-`FILE.vblank`; creating `FILE.stop` ends the run) and `--stop-at-vblank N` stops at a
+`FILE.vblank`; creating `FILE.stop` ends the run; while `FILE.until` holds a VBlank the
+run has reached it waits there and writes the screens to `FILE.png`) and `--stop-at-vblank N` stops at a
 VBlank. `crates/eonrs-diff/examples/ref_call.rs` runs one guest function under the
 reference interpreter on memory dumps.
 
@@ -118,8 +119,15 @@ second (`<work>\input-gs-title2.txt`).
   Birch's house next door (rival intro upstairs), back out, the north exit ("I think I hear
   someone screaming up ahead!") and onto Route 101, where Birch is chased by a Poochyena
   and his bag lies on the ground (VBlank ~32880). No faults or HLE gaps on the way.
-  Replays `03-outside` (20200), `04-may` (27740), `05-route101` (32880). Next: open the
-  bag, choose a starter, first battle.
+  Replays `03-outside` (20200), `04-may` (27740), `05-route101` (32880).
+- **First battle won (2026-12-10, `--gpu`):** Birch's bag, starter choice (Mudkip; D-pad,
+  the ball tap used was not taken), the wild Poochyena battle (FIGHT and Water Gun by
+  touch, two turns), back on Route 101 with Birch (VBlank 36850). The battle stopped at
+  first at VBlank 33999 on "unregistered call target main:0x003397FC", then
+  main:0x00339784: two vtable targets inside atlas records (fixed in `eonrs-gen`, see
+  "Vtable targets behind padding and fall-through" in [translator.md](translator.md)).
+  Replays `06-starter` (33780), `07-first-battle` (34540), `08-battle-won` (36850). Next:
+  Birch's lab, the rival battle on Route 103.
 - **Renderer time:** ~205 ms per VBlank (12x realtime) over the 82 s boot before Step 12.
   Truck scene (`01-house`, VBlanks 8900-9200, headless, 16 threads): 142 ms per VBlank
   before Step 12, 27.6 ms after (5.2x); frames byte-identical. Step 13 `--gpu`: 16.2 ms
@@ -136,7 +144,7 @@ second (`<work>\input-gs-title2.txt`).
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
 | Audio output | DSP voices advance and report status but decode no samples; output is silence. | Decode PCM8/PCM16/ADPCM, mix with gains, and feed the output to the live window. |
-| Regression replays | `replays/` (01-05, to Route 101) + opt-in `EONRS_REPLAYS=1` test boot the game with recorded input; with `--features pica-sw` the top screen at each stop must not be a single colour. 01-04 take ~16 min together. | Re-record a replay when an HLE timing change shifts it. |
+| Regression replays | `replays/` (01-08, to the first battle won) + opt-in `EONRS_REPLAYS=1` test boot the game with recorded input; with `--features pica-sw` the top screen at each stop must not be a single colour. 01-04 take ~16 min together. | Re-record a replay when an HLE timing change shifts it. |
 | Wireless-off answer | No verified result code for "wireless switch off" on `nwm::UDS` Initialize (3dbrew unreachable, Azahar has none). | Find the code on hardware or 3dbrew before using it. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
 | CFG stubs | Blocks 0x00030001, 0x000B0001-3, 0x000C0000/1 still answer zeros. | Fill from documented defaults when a title reads a value it uses. |
