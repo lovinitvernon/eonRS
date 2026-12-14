@@ -11,6 +11,7 @@ eonrs-boot, eonrs-diff, launcher. No third-party emulator runtime is used.
 - Don't copy these files into the repo.
 
 ## Read first
+- PROJECT.md: architecture overview, core rules, and doc-sync policy
 - docs/PROJECT_STATE.md: current milestone, boot frontier, open bugs
 - docs/CODEMAP.md: which crate owns what
 - the relevant docs/specs/ or docs/investigations/ file, if one exists
@@ -86,6 +87,16 @@ If two docs conflict, follow the more specific one and report the conflict.
   and the full workspace before handoff.
 - Never claim CI or a boot passed without the actual result. Unit tests are
   not a boot.
+
+## Keeping README and docs in sync
+- Whenever a task completes or changes an item in `README.md`'s **Where it's at**
+  table or **Up next** list, advances the boot frontier, or adds/changes a
+  user-facing feature (controls, graphics, audio, launcher, mods):
+  1. Update `README.md` (top status note, **Where it's at** row, **Up next**,
+     and any affected Features/Controls/Quick start text).
+  2. Add a concise bullet under `## Unreleased` in `CHANGELOG.md`.
+  3. Update `docs/PROJECT_STATE.md` (and `docs/CODEMAP.md` if ownership changed).
+- Do not leave `README.md` describing a milestone or limitation that has been resolved.
 
 ## Owner code words
 `status` (state + last 3 commits, no edits) · `check` (narrowest checks) ·

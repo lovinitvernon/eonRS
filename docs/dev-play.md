@@ -1,6 +1,6 @@
 # Dev play: play the game and record it
 
-`dev-play.bat` (in the repo root) opens the game in a window and records what you do, so
+You can record dev sessions either **from the launcher** (**Settings → Developer Tools** → **Dev Tools** tab / **Dev Launch (REC)** button) or by running `dev-play.bat` in the repo root. Both open the game in a window and record what you do, so
 the session can be played back later exactly as you played it. Developers use these
 recordings ("replays") to check that the game still gets as far after a code change.
 

@@ -33,7 +33,7 @@ feature `gpu` (which implies `pica-sw`), selected at run time by `eonrs-boot --g
 
 | Path | Owns |
 |---|---|
-| `launcher/` | .NET WPF player launcher (`Services/BridgeClient.cs` talks to `eonrs-cli`, `WorkPaths.cs` mirrors the loader's paths). |
+| `launcher/` | .NET WPF player launcher (`Services/BridgeClient.cs` talks to `eonrs-cli`, `Services/BootLauncher.cs` builds and launches `eonrs-boot` for Play and opt-in Developer Tools, `WorkPaths.cs` mirrors the loader's paths). |
 | `dev-play.bat` | Builds the developer binary (release, lifted, feature `dev`) and plays `--window --dev-record`; asks once for the game folder (`dev-play.local.ini`, gitignored). See `docs/dev-play.md`. |
 | `scripts/` | One-off verification scripts (Thumb atlas audit, `arm_ref` vs Unicorn) and release packaging. |
 | `config/` | Checked-in configuration. |
