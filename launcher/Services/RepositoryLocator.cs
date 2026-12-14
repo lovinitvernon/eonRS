@@ -4,7 +4,7 @@ namespace EonRS.Launcher.Services;
 
 public static class RepositoryLocator
 {
-    public static string FindRoot()
+    public static string? TryFindRoot()
     {
         foreach (var start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
         {
@@ -17,8 +17,11 @@ public static class RepositoryLocator
                 directory = directory.Parent;
             }
         }
-        throw new DirectoryNotFoundException("Cannot locate the eonRS repository (Cargo.toml).");
+        return null;
     }
+
+    public static string FindRoot() =>
+        TryFindRoot() ?? throw new DirectoryNotFoundException("Cannot locate the eonRS repository (Cargo.toml).");
 
     public static string? FindCliExecutable(string root)
     {
@@ -31,6 +34,21 @@ public static class RepositoryLocator
             Path.Combine(root, "target", "release", "eonrs-cli.exe"),
             Path.Combine(root, "target", "debug", "eonrs-cli.exe"),
         };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    public static string? FindBootExecutable(string? root)
+    {
+        var candidates = new List<string>
+        {
+            Path.Combine(AppContext.BaseDirectory, "eonrs-boot.exe"),
+        };
+        if (!string.IsNullOrEmpty(root))
+        {
+            var target = WorkPaths.CargoTargetDir(root);
+            candidates.Add(Path.Combine(target, "release", "eonrs-boot.exe"));
+            candidates.Add(Path.Combine(root, "target", "release", "eonrs-boot.exe"));
+        }
         return candidates.FirstOrDefault(File.Exists);
     }
 }

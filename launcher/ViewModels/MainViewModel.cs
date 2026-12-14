@@ -14,7 +14,11 @@ public sealed record ReleaseNoteCard(string Version, string Date, string Summary
 
 public sealed class MainViewModel : BindableBase, IAsyncDisposable
 {
+    private const string NoReplayLabel = "(None — start from boot)";
     private readonly BridgeClient _bridge = new();
+    private readonly BootLauncher _boot = new();
+    private readonly List<string> _devLogLines = [];
+    private IReadOnlyList<string> _devReplays = [NoReplayLabel];
     private string _selectedPage = "home";
     private string _selectedEdition = SettingsStore.SelectedEdition;
     private string _baseGamePath = SettingsStore.BaseGamePath;
@@ -28,6 +32,15 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     private string _windowMode = SettingsStore.WindowMode;
     private string _presentationFilter = SettingsStore.PresentationFilter;
     private bool _experimentalWidescreen = SettingsStore.ExperimentalWidescreen;
+    private bool _useGpuRenderer = SettingsStore.UseGpuRenderer;
+    private bool _developerToolsEnabled = SettingsStore.DeveloperToolsEnabled;
+    private bool _devRecordSession = SettingsStore.DevRecordSession;
+    private bool _devBuildBeforeLaunch = SettingsStore.DevBuildBeforeLaunch;
+    private string _devInputScript = SettingsStore.DevInputScript;
+    private string _devRenderFromVblank = SettingsStore.DevRenderFromVblank;
+    private string _devExtraArgs = SettingsStore.DevExtraArgs;
+    private string _devOutputLog = "";
+    private bool _isGameRunning;
 
     private bool _isDumpValid;
     private bool _isBusy;
@@ -65,6 +78,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         SelectUpdatesCommand = new RelayCommand(() => SelectedPage = "updates");
         SelectSettingsCommand = new RelayCommand(() => SelectedPage = "settings");
         SelectModsCommand = new RelayCommand(() => SelectedPage = "mods");
+        SelectDevCommand = new RelayCommand(() => SelectedPage = "dev");
         OpenModsFolderCommand = new RelayCommand(OpenModsFolder);
         RefreshModsCommand = new RelayCommand(() => _ = IsBrowseView ? RefreshHubAsync() : RefreshModsAsync());
         ShowInstalledModsCommand = new RelayCommand(() => IsBrowseView = false);
@@ -88,6 +102,18 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         BrowseDumpFolderCommand = new RelayCommand(BrowseDumpFolder);
         ValidateDumpCommand = new RelayCommand(() => _ = ValidateDumpAsync(), () => !IsBusy);
         PlayCommand = new RelayCommand(() => _ = PlayAsync(), () => !IsBusy);
+        DevLaunchCommand = new RelayCommand(() => _ = LaunchGameAsync(devMode: true), () => !IsBusy);
+        BuildDevCommand = new RelayCommand(() => _ = BuildDevAsync(), () => !IsBusy && HasRepoRoot);
+        VerifyReplayCommand = new RelayCommand(() => _ = VerifyReplayAsync(), () => !IsBusy && !string.IsNullOrWhiteSpace(DevInputScript));
+        StopGameCommand = new RelayCommand(() => _boot.StopActive(), () => IsGameRunning);
+        RefreshReplaysCommand = new RelayCommand(RefreshDevReplays);
+        BrowseDevInputScriptCommand = new RelayCommand(BrowseDevInputScript);
+        ClearDevInputScriptCommand = new RelayCommand(() => DevInputScript = "");
+        ClearDevLogCommand = new RelayCommand(ClearDevLog);
+        OpenReplaysFolderCommand = new RelayCommand(() => OpenFolder(Path.Combine(RepositoryLocator.TryFindRoot() ?? AppContext.BaseDirectory, "replays")));
+        OpenAutoReplaysFolderCommand = new RelayCommand(() => OpenFolder(Path.Combine(RepositoryLocator.TryFindRoot() ?? AppContext.BaseDirectory, "replays", "auto")));
+        OpenBootReportFolderCommand = new RelayCommand(() => OpenFolder(Path.Combine(WorkPaths.WorkDir, "boot-report")));
+        RefreshDevReplays();
     }
 
     public ICommand SelectHomeCommand { get; }
@@ -95,6 +121,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public ICommand SelectUpdatesCommand { get; }
     public ICommand SelectSettingsCommand { get; }
     public ICommand SelectModsCommand { get; }
+    public ICommand SelectDevCommand { get; }
     public ICommand OpenModsFolderCommand { get; }
     public ICommand RefreshModsCommand { get; }
     public ICommand ShowInstalledModsCommand { get; }
@@ -112,6 +139,23 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public ICommand BrowseDumpFolderCommand { get; }
     public ICommand ValidateDumpCommand { get; }
     public ICommand PlayCommand { get; }
+    public ICommand DevLaunchCommand { get; }
+    public ICommand BuildDevCommand { get; }
+    public ICommand VerifyReplayCommand { get; }
+    public ICommand StopGameCommand { get; }
+    public ICommand RefreshReplaysCommand { get; }
+    public ICommand BrowseDevInputScriptCommand { get; }
+    public ICommand ClearDevInputScriptCommand { get; }
+    public ICommand ClearDevLogCommand { get; }
+    public ICommand OpenReplaysFolderCommand { get; }
+    public ICommand OpenAutoReplaysFolderCommand { get; }
+    public ICommand OpenBootReportFolderCommand { get; }
+
+    public IReadOnlyList<string> DevReplays
+    {
+        get => _devReplays;
+        private set => SetProperty(ref _devReplays, value);
+    }
 
     public ObservableCollection<ReleaseNoteCard> Releases { get; } = [];
     public ObservableCollection<ModItemViewModel> Mods { get; } = [];
@@ -137,8 +181,11 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
                 RaisePropertyChanged(nameof(IsUpdatesSelected));
                 RaisePropertyChanged(nameof(IsSettingsSelected));
                 RaisePropertyChanged(nameof(IsModsSelected));
+                RaisePropertyChanged(nameof(IsDevSelected));
                 if (value == "mods")
                     _ = RefreshModsAsync();
+                else if (value == "dev")
+                    RefreshDevReplays();
                 RaisePropertyChanged(nameof(IsInnerPage));
             }
         }
@@ -168,6 +215,11 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     {
         get => _selectedPage == "mods";
         set { if (value) SelectedPage = "mods"; }
+    }
+    public bool IsDevSelected
+    {
+        get => _selectedPage == "dev";
+        set { if (value) SelectedPage = "dev"; }
     }
     public bool IsInnerPage => _selectedPage != "home";
 
@@ -270,6 +322,97 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         get => _experimentalWidescreen;
         set { if (SetProperty(ref _experimentalWidescreen, value)) SettingsStore.ExperimentalWidescreen = value; }
     }
+    public bool UseGpuRenderer
+    {
+        get => _useGpuRenderer;
+        set { if (SetProperty(ref _useGpuRenderer, value)) SettingsStore.UseGpuRenderer = value; }
+    }
+    public bool DeveloperToolsEnabled
+    {
+        get => _developerToolsEnabled;
+        set
+        {
+            if (SetProperty(ref _developerToolsEnabled, value))
+            {
+                SettingsStore.DeveloperToolsEnabled = value;
+                if (!value && _selectedPage == "dev")
+                    SelectedPage = "settings";
+            }
+        }
+    }
+    public bool DevRecordSession
+    {
+        get => _devRecordSession;
+        set
+        {
+            if (SetProperty(ref _devRecordSession, value))
+            {
+                SettingsStore.DevRecordSession = value;
+                RaisePropertyChanged(nameof(DevLaunchButtonLabel));
+            }
+        }
+    }
+    public bool DevBuildBeforeLaunch
+    {
+        get => _devBuildBeforeLaunch;
+        set { if (SetProperty(ref _devBuildBeforeLaunch, value)) SettingsStore.DevBuildBeforeLaunch = value; }
+    }
+    public string SelectedDevReplay
+    {
+        get => string.IsNullOrWhiteSpace(_devInputScript) ? NoReplayLabel : _devInputScript;
+        set
+        {
+            if (value is null)
+                return;
+            var next = string.IsNullOrWhiteSpace(value) || value == NoReplayLabel ? "" : value.Trim();
+            DevInputScript = next;
+            RaisePropertyChanged();
+        }
+    }
+    public string DevInputScript
+    {
+        get => _devInputScript;
+        set
+        {
+            if (SetProperty(ref _devInputScript, value?.Trim() ?? ""))
+            {
+                SettingsStore.DevInputScript = _devInputScript;
+                if (!string.IsNullOrEmpty(_devInputScript) && !_devReplays.Contains(_devInputScript))
+                    DevReplays = [.. _devReplays, _devInputScript];
+                RaisePropertyChanged(nameof(SelectedDevReplay));
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+    }
+    public string DevRenderFromVblank
+    {
+        get => _devRenderFromVblank;
+        set { if (SetProperty(ref _devRenderFromVblank, value?.Trim() ?? "")) SettingsStore.DevRenderFromVblank = _devRenderFromVblank; }
+    }
+    public string DevExtraArgs
+    {
+        get => _devExtraArgs;
+        set { if (SetProperty(ref _devExtraArgs, value?.Trim() ?? "")) SettingsStore.DevExtraArgs = _devExtraArgs; }
+    }
+    public string DevOutputLog
+    {
+        get => _devOutputLog;
+        private set => SetProperty(ref _devOutputLog, value);
+    }
+    public bool IsGameRunning
+    {
+        get => _isGameRunning;
+        private set
+        {
+            if (SetProperty(ref _isGameRunning, value))
+                CommandManager.InvalidateRequerySuggested();
+        }
+    }
+    public string DevLaunchButtonLabel => _devRecordSession ? "Dev Launch (REC)" : "Dev Launch";
+    public bool HasRepoRoot => RepositoryLocator.TryFindRoot() is not null;
+    public string DevRepoNote => HasRepoRoot
+        ? "Repository detected — eonrs-boot can be built automatically with --features dev."
+        : "No Cargo repository detected — using prebuilt eonrs-boot.exe next to the launcher.";
 
     public bool IsDumpValid
     {
@@ -285,7 +428,11 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public bool IsBusy
     {
         get => _isBusy;
-        private set => SetProperty(ref _isBusy, value);
+        private set
+        {
+            if (SetProperty(ref _isBusy, value))
+                CommandManager.InvalidateRequerySuggested();
+        }
     }
 
     public string StatusHeadline
@@ -735,6 +882,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
                 }
             }
 
+            TryAutoDetectDumpFolder();
             await RefreshStatusAsync();
             await RefreshSystemFontStatusAsync();
             await RefreshModsAsync();
@@ -754,7 +902,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             var st = await _bridge.RequestAsync("status", new { dump_dir = _dumpFolder });
             IsDumpValid = st.TryGetProperty("dump_valid", out var dv) && dv.GetBoolean();
             var summary = st.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "" : "";
-            StatusHeadline = IsDumpValid ? "Dump verified · Step 4 ARM lifter ready" : "Dump required";
+            StatusHeadline = IsDumpValid ? "Ready to play" : "Dump required";
             StatusDetail = summary;
         }
         catch (Exception ex)
@@ -856,47 +1004,228 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         }
     }
 
-    private async Task PlayAsync()
+    private void TryAutoDetectDumpFolder()
+    {
+        if (!string.IsNullOrWhiteSpace(_dumpFolder))
+            return;
+        var candidate = Path.Combine(SettingsStore.EffectiveDataFolder, "as-v1.4");
+        if (File.Exists(Path.Combine(candidate, "exefs", "code.bin")) || File.Exists(Path.Combine(candidate, "code.bin")))
+            DumpFolder = candidate;
+    }
+
+    private void RefreshDevReplays()
+    {
+        var list = new List<string> { NoReplayLabel };
+        list.AddRange(BootLauncher.DiscoverReplays(RepositoryLocator.TryFindRoot()));
+        if (!string.IsNullOrWhiteSpace(_devInputScript) && !list.Contains(_devInputScript))
+            list.Add(_devInputScript);
+        DevReplays = list;
+        RaisePropertyChanged(nameof(SelectedDevReplay));
+    }
+
+    private void BrowseDevInputScript()
+    {
+        var root = RepositoryLocator.TryFindRoot();
+        var replaysDir = root is not null ? Path.Combine(root, "replays") : null;
+        var dialog = new OpenFileDialog
+        {
+            Title = "Select a replay / input script (.txt)",
+            Filter = "Replay scripts (*.txt)|*.txt|All Files (*.*)|*.*",
+            InitialDirectory = replaysDir is not null && Directory.Exists(replaysDir) ? replaysDir : "",
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            var path = dialog.FileName;
+            if (root is not null && path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                path = Path.GetRelativePath(root, path);
+            DevInputScript = path;
+        }
+    }
+
+    private void AppendDevLog(string line)
+    {
+        void Apply()
+        {
+            _devLogLines.Add(line);
+            if (_devLogLines.Count > 400)
+                _devLogLines.RemoveRange(0, _devLogLines.Count - 400);
+            DevOutputLog = string.Join(Environment.NewLine, _devLogLines);
+        }
+        var disp = Application.Current?.Dispatcher;
+        if (disp is null || disp.CheckAccess())
+            Apply();
+        else
+            disp.BeginInvoke(Apply);
+    }
+
+    private void ClearDevLog()
+    {
+        _devLogLines.Clear();
+        DevOutputLog = "";
+    }
+
+    private void OpenFolder(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusHeadline = "Could not open folder";
+            StatusDetail = ex.Message;
+        }
+    }
+
+    private Task PlayAsync() => LaunchGameAsync(devMode: false);
+
+    private async Task LaunchGameAsync(bool devMode)
     {
         if (!IsDumpValid)
         {
             SelectedPage = "setup";
             return;
         }
+
+        ulong? renderFrom = null;
+        if (devMode && !string.IsNullOrWhiteSpace(_devRenderFromVblank))
+        {
+            if (!ulong.TryParse(_devRenderFromVblank, out var parsed))
+            {
+                StatusHeadline = "Invalid VBlank";
+                StatusDetail = $"Render from VBlank must be a non-negative integer (got '{_devRenderFromVblank}').";
+                return;
+            }
+            renderFrom = parsed;
+        }
+
         IsBusy = true;
+        IsGameRunning = true;
         try
         {
-            await _bridge.RequestAsync("launch", new
+            var opts = new BootLaunchOptions(
+                DumpDir: _dumpFolder,
+                UseGpu: _useGpuRenderer,
+                DevMode: devMode,
+                DevRecord: devMode && _devRecordSession,
+                BuildBeforeLaunch: devMode && _devBuildBeforeLaunch,
+                InputScript: devMode ? _devInputScript : null,
+                RenderFromVblank: renderFrom,
+                ExtraArgs: devMode ? _devExtraArgs : null);
+
+            var res = await _boot.LaunchAsync(
+                opts,
+                AppendDevLog,
+                phase =>
+                {
+                    Application.Current?.Dispatcher.BeginInvoke(() =>
+                    {
+                        StatusHeadline = phase;
+                        StatusDetail = opts.DevRecord
+                            ? "Press F5 in-game to mark a checkpoint. Close the window to save the replay."
+                            : opts.UseGpu ? "GPU renderer (--gpu)" : "Software renderer";
+                    });
+                });
+
+            if (devMode && _devRecordSession)
+                RefreshDevReplays();
+
+            if (res.ExitCode == 0)
             {
-                edition = _selectedEdition,
-                dump_dir = _dumpFolder,
-                scale = _resolutionScale.TrimEnd('x'),
-                screen_layout = _screenLayout,
-                filter = _presentationFilter.ToLowerInvariant(),
-                widescreen = _experimentalWidescreen,
-                settings_path = SettingsStore.FilePath,
-                mods_dir = ModsDirOverride ?? SettingsStore.EffectiveModsFolder,
-                prepared_dir = _dumpFolder,
-            });
-        }
-        catch (BridgeBackendException ex)
-        {
-            StatusHeadline = "Runtime not built yet";
-            StatusDetail = ex.Message;
+                StatusHeadline = res.SavedReplayLine is not null ? "Session saved" : "Ready to play";
+                StatusDetail = res.SavedReplayLine ?? "eonrs-boot exited cleanly.";
+            }
+            else
+            {
+                StatusHeadline = $"eonrs-boot exited ({res.ExitCode})";
+                StatusDetail = res.ErrorSummary ?? "See the Dev Tools output log for details.";
+            }
         }
         catch (Exception ex)
         {
             StatusHeadline = "Launch failed";
             StatusDetail = ex.Message;
+            AppendDevLog($"error: {ex.Message}");
         }
         finally
         {
+            IsGameRunning = false;
+            IsBusy = false;
+        }
+    }
+
+    private async Task BuildDevAsync()
+    {
+        IsBusy = true;
+        IsGameRunning = true;
+        StatusHeadline = "Building eonrs-boot (dev)…";
+        StatusDetail = "Running cargo build --release -p eonrs-boot --features dev";
+        try
+        {
+            var code = await _boot.BuildAsync(devFeatures: true, AppendDevLog);
+            if (code == 0)
+            {
+                StatusHeadline = "Build succeeded";
+                StatusDetail = "eonrs-boot (dev) is ready to launch.";
+            }
+            else
+            {
+                StatusHeadline = $"Build failed ({code})";
+                StatusDetail = "Check the Dev Tools output log for compiler errors.";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusHeadline = "Build failed";
+            StatusDetail = ex.Message;
+            AppendDevLog($"error: {ex.Message}");
+        }
+        finally
+        {
+            IsGameRunning = false;
+            IsBusy = false;
+        }
+    }
+
+    private async Task VerifyReplayAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_devInputScript))
+            return;
+        IsBusy = true;
+        IsGameRunning = true;
+        try
+        {
+            var res = await _boot.VerifyCheckpointsAsync(
+                _devInputScript,
+                _dumpFolder,
+                _useGpuRenderer,
+                _devBuildBeforeLaunch,
+                AppendDevLog,
+                phase => Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    StatusHeadline = phase;
+                    StatusDetail = _devInputScript;
+                }));
+            StatusHeadline = res.ExitCode == 0 ? "Checkpoints verified" : $"Verification failed ({res.ExitCode})";
+            StatusDetail = res.ErrorSummary ?? _devInputScript;
+        }
+        catch (Exception ex)
+        {
+            StatusHeadline = "Verification failed";
+            StatusDetail = ex.Message;
+            AppendDevLog($"error: {ex.Message}");
+        }
+        finally
+        {
+            IsGameRunning = false;
             IsBusy = false;
         }
     }
 
     public ValueTask DisposeAsync()
     {
+        _boot.Dispose();
         _hub.Dispose();
         return _bridge.DisposeAsync();
     }
