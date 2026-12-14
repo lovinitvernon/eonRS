@@ -1,8 +1,7 @@
 <p align="center">
-  <img src="launcher/Assets/eonrs_title.png" alt="eonRS" width="128">
+  <img src="launcher/Assets/eonrs_title.png" alt="eonRS" width="500">
 </p>
 
-<h1 align="center">eonRS</h1>
 
 <p align="center">
   <b>Pokémon Omega Ruby &amp; Alpha Sapphire (v1.4), statically recompiled to run natively on PC in Rust — no emulator in the way.</b>
