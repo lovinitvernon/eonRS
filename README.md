@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="launcher/Assets/eon-icon.png" alt="eonRS" width="128">
+  <img src="launcher/Assets/eonrs_title.png" alt="eonRS" width="128">
 </p>
 
 <h1 align="center">eonRS</h1>
