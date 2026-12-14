@@ -6,6 +6,8 @@ Detailed engineering history lives in [docs/translator.md](docs/translator.md) a
 ## Unreleased
 
 ### Added
+- **Optional 3DS system font (RomFS `CFNT` fallback)**:
+  - `eonrs-loader` / `eonrs-boot` now automatically extract and use the game's own RomFS `CFNT` font (`romfs/a/1/6/7`) when no 3DS `shared_font.bin` is installed, so players no longer need to dump the console's system font to boot and play. Supplying a 3DS system font remains an optional override in **Settings → System font (optional)** or `--font`.
 - **Launcher — Developer Tools & direct `eonrs-boot` launch**:
   - **Play** now launches `eonrs-boot` directly (`--window` + optional `--gpu`) and auto-detects `<work>\data\as-v1.4` on startup when no dump folder is configured yet.
   - Added a **GPU Renderer (`--gpu`)** toggle (on by default) and an opt-in **Developer Tools** toggle (off by default) in **Settings**.

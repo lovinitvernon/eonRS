@@ -478,7 +478,19 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
             }
             Err(e) => (None, format!("`{}` rejected: {e}", p.display())),
         },
-        None => (None, "none (prepare one with the launcher's System font setting)".into()),
+        None => match eonrs_loader::sysfont::find_romfs_fallback_font(&load.romfs_dir) {
+            Some((p, b)) => {
+                let note = format!(
+                    "RomFS fallback `{}` (0x{:X}-byte font, {} sections, {} glyph sheets; optional 3DS system font not installed)",
+                    p.display(),
+                    b.font_size,
+                    b.sections,
+                    b.glyph_sheets
+                );
+                (Some(b.block), note)
+            }
+            None => (None, "none (no 3DS system font installed and no RomFS fallback font found)".into()),
+        },
     };
     let cfg = BootConfig {
         romfs_dir: Some(load.romfs_dir.clone()),

@@ -137,12 +137,22 @@ pub struct FrameDump {
     last_vblank: Option<u64>,
     last_hash: u64,
     /// GPU counters at the previous dump; each dump logs the change to `frames.tsv`.
+    #[cfg(feature = "pica-sw")]
     counters: Vec<u64>,
 }
 
 impl FrameDump {
     pub fn new(dir: PathBuf, limit: u32, every: u64) -> Self {
-        Self { dir, limit, every: every.max(1), written: Vec::new(), last_vblank: None, last_hash: 0, counters: Vec::new() }
+        Self {
+            dir,
+            limit,
+            every: every.max(1),
+            written: Vec::new(),
+            last_vblank: None,
+            last_hash: 0,
+            #[cfg(feature = "pica-sw")]
+            counters: Vec::new(),
+        }
     }
 }
 
