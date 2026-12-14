@@ -326,7 +326,7 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
             Ok(match state {
                 Ok(b) => json!({ "installed": true, "path": path.display().to_string(), "font_bytes": b.font_size,
                     "summary": format!("System font installed ({:.1} MB, {} glyph sheets).", b.font_size as f64 / (1024.0 * 1024.0), b.glyph_sheets) }),
-                Err(_) if !path.exists() => json!({ "installed": false, "summary": "No system font installed yet." }),
+                Err(_) if !path.exists() => json!({ "installed": false, "summary": "Optional — not installed. eonRS automatically uses the game's built-in RomFS font." }),
                 Err(e) => json!({ "installed": false, "summary": format!("The installed system font is unusable: {e}") }),
             })
         }

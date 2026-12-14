@@ -32,6 +32,8 @@ pub enum FontSource {
     Bcfnt,
     /// A dumped shared font block (`shared_font.bin`: 0x80-byte header + font).
     BlockDump,
+    /// A `CFNT` extracted automatically from the game's own RomFS when no system font is installed.
+    RomfsFallback,
 }
 
 /// A shared font block ready to hand to a title, with the facts checked while building it.
@@ -511,6 +513,44 @@ pub fn find_prepared_font(game_dir: &std::path::Path) -> Option<std::path::PathB
     shared.is_file().then_some(shared)
 }
 
+/// Extract the first valid little-endian `CFNT` embedded in a binary archive (such as a
+/// game's RomFS font GARC) and wrap it as a [`SharedFontBlock`] marked [`FontSource::RomfsFallback`].
+pub fn extract_embedded_cfnt(data: &[u8]) -> Option<SharedFontBlock> {
+    const SIG: &[u8; 8] = b"CFNT\xFF\xFE\x14\x00";
+    let mut pos = 0;
+    while pos + SIG.len() <= data.len() {
+        let rel = data[pos..].windows(SIG.len()).position(|w| w == SIG)?;
+        let idx = pos + rel;
+        if let Some(file_size) = u32_at(data, idx + 0xC).map(|n| n as usize) {
+            if file_size >= CFNT_HEADER_SIZE && idx.saturating_add(file_size) <= data.len() {
+                if let Ok(mut built) = build_shared_font_block(&data[idx..idx + file_size]) {
+                    built.source = FontSource::RomfsFallback;
+                    return Some(built);
+                }
+            }
+        }
+        pos = idx + 4;
+    }
+    None
+}
+
+/// Look for a usable `CFNT` inside the prepared game's RomFS so players do not need to dump
+/// the 3DS system shared font. Checks known RomFS font archives (e.g. `a/1/6/7` for ORAS).
+pub fn find_romfs_fallback_font(
+    romfs_dir: &std::path::Path,
+) -> Option<(std::path::PathBuf, SharedFontBlock)> {
+    const CANDIDATES: &[&str] = &["a/1/6/7"];
+    for rel in CANDIDATES {
+        let path = romfs_dir.join(rel);
+        if let Ok(data) = std::fs::read(&path) {
+            if let Some(built) = extract_embedded_cfnt(&data) {
+                return Some((path, built));
+            }
+        }
+    }
+    None
+}
+
 /// Validate the player's font file and store the built block (header + font, offsets not
 /// relocated) as `<data_dir>/system/shared_font.bin`. Returns the written path.
 pub fn install_shared_font(
@@ -548,6 +588,27 @@ mod install_tests {
         assert_eq!(again.block, built.block);
         std::fs::write(&src, b"junk").unwrap();
         assert!(super::install_shared_font(&src, &tmp.join("data")).is_err());
+        std::fs::remove_dir_all(tmp).ok();
+    }
+
+    #[test]
+    fn extracts_romfs_fallback_cfnt() {
+        let tmp = std::env::temp_dir().join(format!("eonrs-romfs-font-{}", std::process::id()));
+        let romfs = tmp.join("romfs");
+        let archive = romfs.join("a").join("1").join("6").join("7");
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        let mut blob = vec![0xAAu8; 0xEC];
+        blob.extend_from_slice(&super::sample_font());
+        blob.extend_from_slice(&[0x55u8; 0x40]);
+        std::fs::write(&archive, &blob).unwrap();
+
+        let (path, built) = super::find_romfs_fallback_font(&romfs).expect("fallback font found");
+        assert_eq!(path, archive);
+        assert_eq!(built.source, super::FontSource::RomfsFallback);
+        let mut relocated = built.block.clone();
+        super::relocate_shared_font(&mut relocated, 0x1800_0080).unwrap();
+        super::check_pointers(&relocated, 0x1800_0080).unwrap();
+
         std::fs::remove_dir_all(tmp).ok();
     }
 }

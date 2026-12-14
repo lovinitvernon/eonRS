@@ -76,7 +76,7 @@
 
 ## Quick start
 
-1. **Get your game files:** dump your own decrypted base game (`.3ds`, `.cci`, or `.cia`) and the v1.4 update (`.cia`) from your 3DS using [GodMode9](https://github.com/d0k3/GodMode9). Optionally dump your console's shared font (`cbf_std.bcfnt.lz` or `shared_font.bin`).
+1. **Get your game files:** dump your own decrypted base game (`.3ds`, `.cci`, or `.cia`) and the v1.4 update (`.cia`) from your 3DS using [GodMode9](https://github.com/d0k3/GodMode9). A 3DS system font dump (`cbf_std.bcfnt.lz` or `shared_font.bin`) is optional — if omitted, eonRS automatically uses the `CFNT` font from the game's own RomFS.
 2. **Prepare the game:** open `EonRS.Launcher.exe` (from the [latest release](https://github.com/lovinitvernon/eonRS/releases/latest) or built from source), go to **Setup**, pick your base game and v1.4 update, and click **Prepare Game**.
 3. **Play:** press **Play** in the bottom bar.
    - Want to record replays or test builds from source? Turn on **Settings → Developer Tools** to unlock the **Dev Tools** tab and quick **Dev Launch (REC)** button (see [docs/dev-play.md](docs/dev-play.md)).
@@ -123,7 +123,7 @@ Nothing proprietary is ever written into the repository. Working data defaults t
 
 | What | Where |
 |---|---|
-| Prepared game data & shared font | `<work>\data` (`as-v1.4`, `system\shared_font.bin`; override with `EONRS_DATA_DIR`) |
+| Prepared game data & optional shared font | `<work>\data` (`as-v1.4`, optional `system\shared_font.bin`; override with `EONRS_DATA_DIR`) |
 | Generated lifted Rust shards | `<work>\gen` (override with `EONRS_GEN_DIR`) |
 | Boot reports & diagnostics | `<work>\boot-report` |
 | Launcher settings | `%LOCALAPPDATA%\eonRS\Launcher\settings.json` |
