@@ -17,6 +17,13 @@ public static class SettingsStore
         public string WindowMode { get; set; } = "Windowed";
         public string PresentationFilter { get; set; } = "Linear";
         public bool ExperimentalWidescreen { get; set; }
+        public bool UseGpuRenderer { get; set; } = true;
+        public bool DeveloperToolsEnabled { get; set; }
+        public bool DevRecordSession { get; set; } = true;
+        public bool DevBuildBeforeLaunch { get; set; } = true;
+        public string DevInputScript { get; set; } = "";
+        public string DevRenderFromVblank { get; set; } = "";
+        public string DevExtraArgs { get; set; } = "";
         public string ThemeId { get; set; } = "duo";
         // Mods: the eonrs-cli bridge also writes EnabledMods and ModOrder (set_mod_enabled,
         // set_mod_order); call Reload() after those requests so Save() keeps its values.
@@ -89,6 +96,41 @@ public static class SettingsStore
     {
         get => _settings.ExperimentalWidescreen;
         set { _settings.ExperimentalWidescreen = value; Save(); }
+    }
+    public static bool UseGpuRenderer
+    {
+        get => _settings.UseGpuRenderer;
+        set { _settings.UseGpuRenderer = value; Save(); }
+    }
+    public static bool DeveloperToolsEnabled
+    {
+        get => _settings.DeveloperToolsEnabled;
+        set { _settings.DeveloperToolsEnabled = value; Save(); }
+    }
+    public static bool DevRecordSession
+    {
+        get => _settings.DevRecordSession;
+        set { _settings.DevRecordSession = value; Save(); }
+    }
+    public static bool DevBuildBeforeLaunch
+    {
+        get => _settings.DevBuildBeforeLaunch;
+        set { _settings.DevBuildBeforeLaunch = value; Save(); }
+    }
+    public static string DevInputScript
+    {
+        get => _settings.DevInputScript;
+        set { _settings.DevInputScript = value?.Trim() ?? ""; Save(); }
+    }
+    public static string DevRenderFromVblank
+    {
+        get => _settings.DevRenderFromVblank;
+        set { _settings.DevRenderFromVblank = value?.Trim() ?? ""; Save(); }
+    }
+    public static string DevExtraArgs
+    {
+        get => _settings.DevExtraArgs;
+        set { _settings.DevExtraArgs = value?.Trim() ?? ""; Save(); }
     }
     public static string ThemeId
     {

@@ -190,7 +190,9 @@ impl RuntimeCtx {
                 panic!("unhandled SVC #0x{imm:02X}");
             };
             os.attempt = attempt;
+            let t = hle::profile::start();
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| os.svc(imm, cpu, mem, self)));
+            hle::profile::end_svc(imm, t);
             let action = os.pending.take();
             let sched = std::sync::Arc::clone(&os.sched);
             self.os = Some(os);

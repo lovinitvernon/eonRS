@@ -72,6 +72,8 @@ struct State {
     stop: Option<StopInfo>,
     idle: u64,
     switches: u64,
+    /// When the baton was last handed on (`--profile-frames` only).
+    handed_at: Option<std::time::Instant>,
 }
 
 pub struct Sched {
@@ -216,9 +218,13 @@ impl Sched {
         if let Some(s) = st.threads.get_mut(&next) {
             s.switches_in += 1;
         }
+        st.handed_at = super::profile::start();
         self.cv.notify_all();
         while st.current != me && st.payload.is_none() {
             st = self.cv.wait(st).unwrap_or_else(|e| e.into_inner());
+        }
+        if st.current == me {
+            super::profile::end(super::profile::Cat::ThreadWake, st.handed_at.take());
         }
         if let Some(p) = st.payload.take() {
             // Re-raise the other thread's stop here, with its backtrace.
@@ -260,6 +266,7 @@ impl Sched {
             Some(next) => {
                 st.current = next;
                 st.switches += 1;
+                st.handed_at = super::profile::start();
                 self.cv.notify_all();
             }
             None => {

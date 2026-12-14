@@ -70,6 +70,10 @@ pub struct PicaStats {
     pub dropped: Dropped,
     /// Features a draw used that this renderer does not implement, with use counts.
     pub unsupported: BTreeMap<&'static str, u64>,
+    /// Triangle batches shaded (one per draw or immediate-mode run), and how many of
+    /// them were split across threads.
+    pub batches: u64,
+    pub parallel_batches: u64,
 }
 
 /// Triangles and fragments a draw produced but did not write, by cause.
@@ -91,9 +95,15 @@ pub struct Dropped {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StageTimes {
     pub total: Duration,
+    /// Vertex loading and the vertex shader.
     pub vertex: Duration,
+    /// The part of `vertex` spent loading attributes from memory.
+    pub vertex_load: Duration,
     pub geometry: Duration,
     pub raster: Duration,
+    /// The part of `raster` spent shading batches (fragments; on the thread pool when a
+    /// batch is split), the rest is triangle setup on the calling thread.
+    pub shade: Duration,
     /// The slowest single command list.
     pub max_list: Duration,
 }
@@ -127,6 +137,20 @@ pub struct Pica {
     /// Debug option (off by default): run command lists for their register state but
     /// draw nothing, to reach a late point of a boot fast (`--render-from-vblank`).
     pub skip_draws: bool,
+    /// Decoded textures, kept across command lists (checked against memory per list).
+    pub textures: TextureCache,
+    /// Triangles of the current draw waiting to be shaded together.
+    batch: Option<(raster::DrawState, Vec<raster::Tri>)>,
+    /// Threads that shade a batch (1 = shade on the calling thread). Defaults to the
+    /// number of logical CPUs.
+    pub threads: usize,
+    pool: Option<rayon::ThreadPool>,
+    /// Another renderer for batches (`eonrs-gpu`, feature `wgpu`): an observer that sees
+    /// every batch before it is shaded here, or (when it [replaces shading]) the renderer
+    /// that shades them and owns the render targets. `None` by default.
+    ///
+    /// [replaces shading]: raster::BatchSink::replaces_shading
+    pub sink: Option<Box<dyn raster::BatchSink>>,
 }
 
 impl Default for Pica {
@@ -149,6 +173,11 @@ impl Default for Pica {
             luts: lighting::Luts::default(),
             trace_draws: false,
             skip_draws: false,
+            textures: TextureCache::default(),
+            batch: None,
+            threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
+            pool: None,
+            sink: None,
         }
     }
 }
@@ -165,12 +194,20 @@ enum Flow {
 /// Guard against command buffers that jump to each other forever.
 const MAX_JUMPS: u64 = 1 << 16;
 
-/// Work state that lives for one command list: cached render targets and decoded textures.
+/// Work state that lives for one command list: the render targets loaded from memory.
 pub(crate) struct Frame<'m> {
     pub(crate) mem: &'m mut dyn GpuMem,
     pub(crate) targets: Targets,
-    pub(crate) textures: TextureCache,
 }
+
+/// A batch whose triangles' bounding boxes cover fewer pixels than this is shaded on the
+/// calling thread: splitting it would cost more than it saves.
+const PARALLEL_MIN_PIXELS: u64 = 4096;
+
+/// A draw with fewer distinct vertices than this runs its vertex shader on the calling
+/// thread; larger ones go to the renderer pool in chunks of at least `VERTEX_CHUNK`.
+const PARALLEL_MIN_VERTICES: usize = 128;
+const VERTEX_CHUNK: usize = 32;
 
 impl Pica {
     pub fn new() -> Self {
@@ -182,12 +219,42 @@ impl Pica {
         *self.stats.unsupported.entry(what).or_default() += 1;
     }
 
+    /// Guest memory at `[addr, addr + len)` (physical) is about to be read or written
+    /// outside a command list (a display transfer, DMA, memory fill or texture copy):
+    /// write back what a replacing sink rendered there. Nothing to do for the software
+    /// renderer, whose targets are written back at the end of every list.
+    pub fn sync_for_read(&mut self, mem: &mut dyn GpuMem, addr: u32, len: u32) {
+        let Some(sink) = self.sink.as_mut().filter(|s| s.replaces_shading()) else { return };
+        let start = Instant::now();
+        sink.sync_for_read(mem, addr, len);
+        for (a, l) in sink.take_written() {
+            self.textures.evict(a, l);
+        }
+        self.stats.time.total += start.elapsed();
+    }
+
+    /// Decoded textures that overlap render targets just written back are stale.
+    pub(crate) fn evict_written(&mut self, frame: &mut Frame) {
+        for (a, l) in frame.targets.take_written() {
+            self.textures.evict(a, l);
+        }
+        if let Some(sink) = &mut self.sink {
+            for (a, l) in sink.take_written() {
+                self.textures.evict(a, l);
+            }
+        }
+    }
+
     /// Run a command list (its words, as read from guest memory). Rendering lands in
     /// guest memory by the time this returns.
     pub fn run_command_list(&mut self, words: &[u32], mem: &mut dyn GpuMem) {
         self.stats.command_lists += 1;
         let start = Instant::now();
-        let mut frame = Frame { mem, targets: Targets::default(), textures: TextureCache::default() };
+        self.textures.begin_list();
+        if let Some(sink) = &mut self.sink {
+            sink.begin_list();
+        }
+        let mut frame = Frame { mem, targets: Targets::default() };
         // A jump replaces the list being run (the Citra/Azahar convention; GBATEK says only
         // that execution starts at the buffer's address); a buffer returns by jumping back.
         let mut list: std::borrow::Cow<[u32]> = std::borrow::Cow::Borrowed(words);
@@ -237,7 +304,11 @@ impl Pica {
             }
         }
         self.stats.cmdbuf_jumps += jumps;
+        self.flush_batch(&mut frame);
         frame.targets.flush(frame.mem);
+        if let Some(sink) = &mut self.sink {
+            sink.end_list(frame.mem);
+        }
         let took = start.elapsed();
         self.stats.time.total += took;
         self.stats.time.max_list = self.stats.time.max_list.max(took);
@@ -256,6 +327,10 @@ impl Pica {
 
     /// Write one register with a byte-enable mask and run what the write triggers.
     fn write_reg(&mut self, reg: u32, value: u32, mask: u32, frame: &mut Frame) -> Flow {
+        // A batch shares one register state: any write but immediate-mode vertex data ends it.
+        if self.batch.is_some() && !(id::FIXEDATTRIB_DATA0..=id::FIXEDATTRIB_DATA2).contains(&reg) {
+            self.flush_batch(frame);
+        }
         let Some(slot) = self.regs.get_mut(reg as usize) else { return Flow::Next };
         let bytes: u32 = (0..4).filter(|b| mask >> b & 1 != 0).map(|b| 0xFFu32 << (8 * b)).sum();
         *slot = (*slot & !bytes) | (value & bytes);
@@ -265,7 +340,10 @@ impl Pica {
             id::CMDBUF_JUMP0 | id::CMDBUF_JUMP1 => return Flow::Jump(reg - id::CMDBUF_JUMP0),
             id::RENDERBUFFER_INVALIDATE | id::RENDERBUFFER_FLUSH => {
                 frame.targets.flush(frame.mem);
-                frame.textures.clear();
+                if let Some(sink) = self.sink.as_mut().filter(|s| s.replaces_shading()) {
+                    sink.flush(frame.mem);
+                }
+                self.textures.clear();
             }
             id::LIGHTING_LUT_DATA0..=id::LIGHTING_LUT_DATA7 => {
                 let index = &mut self.regs[id::LIGHTING_LUT_INDEX as usize];
@@ -475,6 +553,10 @@ impl Pica {
         let index_addr = loader.base.wrapping_add(index_cfg & 0x0FFF_FFFF);
         let wide = index_cfg >> 31 != 0;
         let mut assembler = PrimitiveAssembler::default();
+        if !gs && self.probe_clipped == 0 {
+            self.draw_vertices(indexed, &loader, frame, &mut assembler);
+            return;
+        }
         let mut cache: std::collections::HashMap<u32, [Vec4; 16]> = std::collections::HashMap::new();
         for n in 0..count.min(0x10_0000) {
             let index = if indexed {
@@ -511,13 +593,172 @@ impl Pica {
             };
             self.assemble(&out, &mut assembler, frame);
         }
+        self.flush_batch(frame);
     }
 
+    /// The draw's vertices without a geometry shader: read the indices, load each distinct
+    /// vertex once (in first-use order), run the vertex shader on them (in parallel on the
+    /// renderer pool when there are enough), then assemble in index order. The shader
+    /// keeps no state between vertices, so the outputs are the same as running them one by
+    /// one. An unmapped index buffer stops the draw after the vertices before it, leaving
+    /// the batch open, as a vertex-by-vertex loop would.
+    fn draw_vertices(&mut self, indexed: bool, loader: &vertex::Loader, frame: &mut Frame, assembler: &mut PrimitiveAssembler) {
+        let count = self.regs[id::NUMVERTICES as usize].min(0x10_0000);
+        let first = self.regs[id::VERTEX_OFFSET as usize];
+        let index_cfg = self.regs[id::INDEXBUFFER_CONFIG as usize];
+        let index_addr = loader.base.wrapping_add(index_cfg & 0x0FFF_FFFF);
+        let wide = index_cfg >> 31 != 0;
+        let start = Instant::now();
+        let mut slots: Vec<u32> = Vec::with_capacity(count as usize);
+        let mut distinct: Vec<u32> = Vec::new();
+        let mut seen: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        let mut unmapped = false;
+        if indexed {
+            let size = if wide { 2 } else { 1 };
+            let mut raw = vec![0u8; (count * size) as usize];
+            // Whole buffer at once when it is mapped, else index by index up to the gap.
+            let whole = frame.mem.read(index_addr, &mut raw);
+            for n in 0..count {
+                let at = (n * size) as usize;
+                if !whole && !frame.mem.read(index_addr + n * size, &mut raw[at..at + size as usize]) {
+                    unmapped = true;
+                    break;
+                }
+                let index = if wide { u32::from(u16::from_le_bytes([raw[at], raw[at + 1]])) } else { u32::from(raw[at]) };
+                let next = distinct.len() as u32;
+                let slot = *seen.entry(index).or_insert(next);
+                if slot == next {
+                    distinct.push(index);
+                }
+                slots.push(slot);
+            }
+        } else {
+            distinct.extend((0..count).map(|n| first.wrapping_add(n)));
+            slots.extend(0..count);
+        }
+        let load = Instant::now();
+        let inputs: Vec<[Vec4; 16]> = distinct.iter().map(|&i| loader.load(i, &self.regs, frame.mem)).collect();
+        self.stats.time.vertex_load += load.elapsed();
+        let outputs: Vec<[Vec4; 16]> = if self.threads > 1 && inputs.len() >= PARALLEL_MIN_VERTICES {
+            if self.pool.as_ref().is_none_or(|p| p.current_num_threads() != self.threads) {
+                self.pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads).thread_name(|i| format!("pica-raster-{i}")).build().ok();
+            }
+            let vs = &self.vs;
+            match &self.pool {
+                Some(pool) => pool.install(|| {
+                    use rayon::prelude::*;
+                    inputs.par_iter().with_min_len(VERTEX_CHUNK).map(|i| vs.run(i)).collect()
+                }),
+                None => inputs.iter().map(|i| vs.run(i)).collect(),
+            }
+        } else {
+            inputs.iter().map(|i| self.vs.run(i)).collect()
+        };
+        self.stats.time.vertex += start.elapsed();
+        for &slot in &slots {
+            self.assemble(&outputs[slot as usize], assembler, frame);
+        }
+        if unmapped {
+            self.unsupported("unmapped index buffer");
+            return;
+        }
+        self.flush_batch(frame);
+    }
+
+    /// Set up one triangle and add it to the open batch (opened for the current
+    /// registers if there is none).
     fn draw_triangle(&mut self, tri: &[OutputVertex; 3], frame: &mut Frame) {
         self.stats.triangles += 1;
+        if self.skip_draws {
+            return;
+        }
         let start = Instant::now();
-        let fragments = raster::draw_triangle(self, tri, frame);
+        let (state, mut tris) = match self.batch.take() {
+            Some(b) => b,
+            None => match raster::begin_batch(self, frame) {
+                Some(state) => (state, Vec::new()),
+                None => {
+                    self.stats.time.raster += start.elapsed();
+                    return;
+                }
+            },
+        };
+        raster::setup_triangle(self, &state, tri, &mut tris);
+        self.batch = Some((state, tris));
         self.stats.time.raster += start.elapsed();
-        self.stats.fragments += fragments;
+    }
+
+    /// Shade the open batch into the render targets: on this thread when it is small,
+    /// else split into bands of 8-pixel tile rows shaded in parallel. Bands own disjoint
+    /// rows and keep the triangles' order, so the result is the same either way.
+    fn flush_batch(&mut self, frame: &mut Frame) {
+        let Some((state, tris)) = self.batch.take() else { return };
+        if tris.is_empty() {
+            return;
+        }
+        let start = Instant::now();
+        self.stats.batches += 1;
+        if let Some(sink) = &mut self.sink {
+            if sink.batch(&raster::export(&state, &tris, &self.luts), frame.mem) {
+                let took = start.elapsed();
+                self.stats.time.raster += took;
+                self.stats.time.shade += took;
+                return;
+            }
+        }
+        let pixels: u64 = tris.iter().map(|t| u64::from(t.max_x - t.min_x) * u64::from(t.max_y - t.min_y)).sum();
+        let fb = state.fb;
+        let mut counts = raster::FragCounts::default();
+        let (mut color_dirty, mut depth_dirty) = (false, false);
+        if self.threads <= 1 || pixels < PARALLEL_MIN_PIXELS {
+            let mut bands = frame.targets.bands(&fb, u32::MAX);
+            for band in &mut bands {
+                counts.add(&raster::rasterize(&state, &self.luts, tris.iter(), band));
+                let (c, d) = band.dirty();
+                (color_dirty, depth_dirty) = (color_dirty | c, depth_dirty | d);
+            }
+        } else {
+            self.stats.parallel_batches += 1;
+            if self.pool.as_ref().is_none_or(|p| p.current_num_threads() != self.threads) {
+                    self.pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads).thread_name(|i| format!("pica-raster-{i}")).build().ok();
+            }
+            let mut bands = frame.targets.bands(&fb, 1);
+            // Bin the triangles: each band gets the ones whose rows it holds, in order.
+            let mut bins: Vec<Vec<u32>> = vec![Vec::new(); bands.len()];
+            for (i, t) in tris.iter().enumerate() {
+                for (band, bin) in bands.iter().zip(&mut bins) {
+                    if t.min_y < band.y1 && t.max_y > band.y0 {
+                        bin.push(i as u32);
+                    }
+                }
+            }
+            let (luts, state, tris) = (&self.luts, &state, &tris);
+            let shade = |(band, bin): (&mut fragment::Band, &Vec<u32>)| {
+                let n = raster::rasterize(state, luts, bin.iter().map(|&i| &tris[i as usize]), band);
+                (n, band.dirty())
+            };
+            let results: Vec<_> = match &self.pool {
+                Some(pool) => pool.install(|| {
+                    use rayon::prelude::*;
+                    bands.par_iter_mut().zip(bins.par_iter()).map(shade).collect()
+                }),
+                None => bands.iter_mut().zip(bins.iter()).map(shade).collect(),
+            };
+            for (n, (c, d)) in results {
+                counts.add(&n);
+                (color_dirty, depth_dirty) = (color_dirty | c, depth_dirty | d);
+            }
+        }
+        frame.targets.mark_dirty(color_dirty, depth_dirty);
+        self.stats.fragments += counts.written;
+        let d = &mut self.stats.dropped;
+        d.scissor += counts.scissor;
+        d.alpha_test += counts.alpha_test;
+        d.stencil_test += counts.stencil_test;
+        d.depth_test += counts.depth_test;
+        d.masked += counts.masked;
+        let took = start.elapsed();
+        self.stats.time.raster += took;
+        self.stats.time.shade += took;
     }
 }

@@ -13,7 +13,18 @@ the boot renders Language Select, the title logo and the opening dialogue. See "
 PICA200 renderer (Step 11)" in [translator.md](translator.md). Step 11b adds geometry
 shaders (point, fixed and variable input modes, EMIT/SETEMIT) and geometry primitive mode,
 plus renderer stage timings and drop counters in the boot report; see "Geometry shaders
-and renderer diagnostics (Step 11b)". Step 11c follows command buffer jumps (0x238-0x23D) and fills CFG block 0x00050005 (stereo camera settings), which brought the 3D title and intro scenes; see "Command buffer jumps and the stereo camera block (Step 11c)". Step 11d adds fragment lighting, render-target/texture coherency, `--trace-draws`, fixes switch cases the atlas split off (lifted fault at VBlank 6250) and pins the `diff_arm_200` case set; see "Fragment lighting, render target coherency, switch case extension (Step 11d)". Step 11 also pins the
+and renderer diagnostics (Step 11b)". Step 11c follows command buffer jumps (0x238-0x23D) and fills CFG block 0x00050005 (stereo camera settings), which brought the 3D title and intro scenes; see "Command buffer jumps and the stereo camera block (Step 11c)". Step 11d adds fragment lighting, render-target/texture coherency, `--trace-draws`, fixes switch cases the atlas split off (lifted fault at VBlank 6250) and pins the `diff_arm_200` case set; see "Fragment lighting, render target coherency, switch case extension (Step 11d)". Step 12 makes the
+renderer fast enough for live play in most scenes: a draw's triangles are shaded as one
+batch split into row bands across threads (byte-identical to one thread), decoded textures
+are kept across command lists, guest bulk reads copy a page at a time; a wgpu renderer is
+started in `crates/eonrs-gpu` (feature `wgpu`, not wired in) and developer builds record
+every live session (`dev-play.bat`, [dev-play.md](dev-play.md)); see "Renderer speed:
+threaded shading, texture cache, dev recording (Step 12)". Step 13 wires
+`crates/eonrs-gpu` in behind `--gpu` (off by default): fragments are shaded on the GPU
+(TEV stages 0-5, textures 0-2, stencil, fragment lighting) into GPU-resident render
+targets written back to guest memory at GX commands and texture reads; the truck runs at
+16.2 ms per VBlank (software 26.2) and 21-23 fps live; see "GPU renderer behind `--gpu`
+(Step 13)". Step 11 also pins the
 `diff_vfp_50` cases, fixes misaligned ARM lift records and makes `--compare` skip calls
 that span a CRO unmap.
 
@@ -25,8 +36,13 @@ arrows=circle pad), gamepads (positional, left stick=circle pad) and the mouse o
 bottom screen (touch). `--input-record FILE` saves the merged input in the input-script
 format (`<vblank> <buttons> [touch x y] [circle x y]`), so a session replays with
 `--input-script FILE`. `--render-from-vblank N` also works live, to skip to a scene. Headless sessions:
-`--input-follow FILE` reads lines appended to FILE while the run goes (current VBlank in
-`FILE.vblank`; creating `FILE.stop` ends the run) and `--stop-at-vblank N` stops at a
+`--render-threads N` sets the renderer's threads (default: logical CPUs).
+Developer builds (`--features dev`, never player builds) add `--dev-record`: each
+`--window` session writes `replays/auto/<UTC time>.txt`, F5 marks a checkpoint (VBlank +
+frame hash), and `--verify-checkpoints FILE` replays it headless and compares the frames;
+`dev-play.bat` builds and starts this. `--input-follow FILE` reads lines appended to FILE while the run goes (current VBlank in
+`FILE.vblank`; creating `FILE.stop` ends the run; while `FILE.until` holds a VBlank the
+run has reached it waits there and writes the screens to `FILE.png`) and `--stop-at-vblank N` stops at a
 VBlank. `crates/eonrs-diff/examples/ref_call.rs` runs one guest function under the
 reference interpreter on memory dumps.
 
@@ -53,6 +69,16 @@ second (`<work>\input-gs-title2.txt`).
   naming keyboard (DllStrInput), where the A-every-second script keeps entering "!" and
   the game answers "You can't enter that name". No lift fault before that. Earlier
   lifted frames (to VBlank 4890) matched `--interp` byte for byte.
+- **Live after Step 12 (2026-12-10):** the truck (`01-house` replayed, draws from VBlank
+  8900) plays at 14-18 fps, 46-60% speed (before: 3-4 fps, 10-13%). From power-on with the renderer
+  on: Language Select ~30 fps at ~50% speed, the opening and title 3D 10-19 fps at 33-63%
+  (not yet measured before/after with a sampler; the early 2D screens being at 50% is
+  unexplained). A session recorded live with `--dev-record` replays to the same frame
+  at each checkpoint (`--verify-checkpoints`: 2 of 2; a tampered hash fails).
+- **Live with `--gpu` (Step 13, 2026-12-10, RTX 3060):** the truck plays at 21-23 fps,
+  70-76% speed; Littleroot after it (VBlank 9454+) 14-15 fps, 46-50%. Frames against
+  software (8900-9500): 0.039% of pixels differ by more than 8 levels (triangle edges),
+  25% by any amount (mostly 1-2 levels of blend rounding).
 - **Live (`--window`, lifted, 2026-12-09):** with draws skipped
   (`--render-from-vblank 8900`) the boot holds 100% speed and ~30 fps (the game presents
   every other VBlank) up to the truck. With the renderer on: 3-6 fps at 7-10% speed on the
@@ -93,10 +119,19 @@ second (`<work>\input-gs-title2.txt`).
   Birch's house next door (rival intro upstairs), back out, the north exit ("I think I hear
   someone screaming up ahead!") and onto Route 101, where Birch is chased by a Poochyena
   and his bag lies on the ground (VBlank ~32880). No faults or HLE gaps on the way.
-  Replays `03-outside` (20200), `04-may` (27740), `05-route101` (32880). Next: open the
-  bag, choose a starter, first battle.
-- **Renderer time:** ~205 ms per VBlank (12x realtime) now that 3D scenes draw and
-  lighting runs.
+  Replays `03-outside` (20200), `04-may` (27740), `05-route101` (32880).
+- **First battle won (2026-12-10, `--gpu`):** Birch's bag, starter choice (Mudkip; D-pad,
+  the ball tap used was not taken), the wild Poochyena battle (FIGHT and Water Gun by
+  touch, two turns), back on Route 101 with Birch (VBlank 36850). The battle stopped at
+  first at VBlank 33999 on "unregistered call target main:0x003397FC", then
+  main:0x00339784: two vtable targets inside atlas records (fixed in `eonrs-gen`, see
+  "Vtable targets behind padding and fall-through" in [translator.md](translator.md)).
+  Replays `06-starter` (33780), `07-first-battle` (34540), `08-battle-won` (36850). Next:
+  Birch's lab, the rival battle on Route 103.
+- **Renderer time:** ~205 ms per VBlank (12x realtime) over the 82 s boot before Step 12.
+  Truck scene (`01-house`, VBlanks 8900-9200, headless, 16 threads): 142 ms per VBlank
+  before Step 12, 27.6 ms after (5.2x); frames byte-identical. Step 13 `--gpu`: 16.2 ms
+  (software 26.2 ms on the same binary).
 - **`--compare`:** **pending.** A 150M-block run (`<work>\run-cfg-compare`, binary
   `eonrs-boot-compare.exe`, built before lighting) was left running; at VBlank ~271 after
   1 h 15 min. Check its report next session.
@@ -109,12 +144,13 @@ second (`<work>\input-gs-title2.txt`).
 | Opening scene black | Before the title the game draws 3D (since the command buffer jump fix) but presented frames stay black. | Check after lighting; then compare framebuffer addresses and display transfers. |
 | Intro device screen | The intro shows Birch on an in-world handheld's screen (render-to-texture, `--trace-draws`). Inside it a pink/blue pattern covers the left and black the right. | Compare with a reference capture before changing anything. |
 | Audio output | DSP voices advance and report status but decode no samples; output is silence. | Decode PCM8/PCM16/ADPCM, mix with gains, and feed the output to the live window. |
-| Regression replays | `replays/` (01-05, to Route 101) + opt-in `EONRS_REPLAYS=1` test boot the game with recorded input; with `--features pica-sw` the top screen at each stop must not be a single colour. 01-04 take ~16 min together. | Re-record a replay when an HLE timing change shifts it. |
+| Regression replays | `replays/` (01-08, to the first battle won) + opt-in `EONRS_REPLAYS=1` test boot the game with recorded input; with `--features pica-sw` the top screen at each stop must not be a single colour. 01-04 take ~16 min together. | Re-record a replay when an HLE timing change shifts it. |
 | Wireless-off answer | No verified result code for "wireless switch off" on `nwm::UDS` Initialize (3dbrew unreachable, Azahar has none). | Find the code on hardware or 3dbrew before using it. |
 | `OpenFileDirectly` 0x2345678A | Returns not-found for title 0004009B:00010402 (shared archive); the game continues. | Check what the title expects when it is absent. |
 | CFG stubs | Blocks 0x00030001, 0x000B0001-3, 0x000C0000/1 still answer zeros. | Fill from documented defaults when a title reads a value it uses. |
 | Other GPU features | Fog/gas, procedural textures, cube/shadow textures, mipmaps and 32x32 block targets are not implemented; none counted in 82 s of boot. | Implement when the report counts one. |
-| Renderer speed | Live play runs at 7-30% speed with the renderer on. ~205 ms per VBlank over the 82 s run (12x realtime) now that 3D scenes draw; 93% in triangle setup + fragments; slowest list ~1 s. Not profiled with a sampler. | Profile the fragment loop (attribute interpolation for all 24 semantics, per-fragment register decoding in TEV/`write_fragment`, bilinear sampling); then split rendering across threads or the Vulkan path. |
+| Renderer speed | Step 12: shading on all cores, truck 27.6 ms per VBlank. Step 13 `--gpu`: 16.2 ms, live 21-23 fps (70-76%); Littleroot 14-15 fps. GX memory fills no longer copy byte by byte: live truck 28 fps (94%), Littleroot 22 fps (73%); see `--profile-frames`. Vertex shader per draw on all cores: truck 30 fps (100%), Littleroot 28 fps (94%). Left on the CPU: vertex loading + shaders 1.0 s, triangle setup, list overhead, surface checks 0.5 s and write-back re-tiling 0.3 s per 301 VBlanks. | Littleroot: triangle setup and GPU target write-back are next; check surfaces by write tracking instead of comparing bytes. |
+| GPU renderer | Step 13: `--gpu` shades on the GPU (TEV 0-5, textures 0-2, stencil, lighting); nothing untranslated in the truck. Write-back on GX commands and texture reads; `RENDERBUFFER_FLUSH` write-back is opt-in (`--gpu-sync-flush`, 840k flushes per 301 VBlanks). Small differences from software (blend rounding, edge coverage). | Watch for stale pixels from CPU reads of drawn targets (try `--gpu-sync-flush`); measure other scenes; consider making it the `--window` default once more scenes are checked. |
 | `UnloadCRO` | Unlists and unmaps only; imports others took from the module are not unlinked, and the buffer is not un-rebased. | Implement when a reload of the same CRO or a stale import shows up. |
 | `--compare` and unmaps | A lifted call that spans a CRO unmap is skipped (the reference would fault in the unmapped module); counted as "with an unmap". `UnloadCRO` clears the module base so a CRO loaded at the same address resolves correctly. | Fine as long as the count stays small. |
 | Lift gaps | Untranslated sites and failed records are listed in the boot report. Odd-size ARM records are rounded to whole instructions; switch cases past a record's end are lifted (extension fallback) or registered as derived entries. | Fix when a run reaches one; use a build without `pica-sw` for fault hunting. |

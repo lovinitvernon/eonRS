@@ -7,3 +7,6 @@
 03-outside.txt 20200  # clock, Mom upstairs, TV event downstairs, out of the front door (Littleroot)
 04-may.txt 27740  # Birch's house next door, upstairs rival intro and dialogue, free in her room
 05-route101.txt 32880  # back downstairs and out, north exit (kid: "someone screaming"), Route 101: Birch chased, bag on the ground
+06-starter.txt 33780  # Birch's bag on Route 101, starter choice (D-pad), Mudkip "Choose this Pokemon?" (YES/NO)
+07-first-battle.txt 34540  # Mudkip chosen, first battle: wild Poochyena, battle menu (needs the 0x003397FC/0x00339784 entries)
+08-battle-won.txt 36850  # FIGHT and Water Gun by touch, two turns, battle won, back on Route 101 with Birch ("Oh?")

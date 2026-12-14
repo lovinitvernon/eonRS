@@ -10,6 +10,7 @@
 //! Formats from GBATEK "3DS GPU Texture Formats".
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::regs::id;
 use crate::GpuMem;
@@ -23,26 +24,90 @@ pub struct Texture {
     pub texels: Vec<Rgba>,
 }
 
+/// Decoded textures kept across command lists. Guest code can rewrite a texture between
+/// lists, so the first use of an entry in each list reads the raw bytes again and
+/// compares them with the bytes it was decoded from: a match reuses the decode (a read and
+/// a compare instead of a full decode), a change decodes anew. Inside a list the GPU is
+/// the only writer, and render-target write-backs that overlap an entry ([`evict`]) make
+/// it check again.
+///
+/// [`evict`]: TextureCache::evict
 #[derive(Default)]
 pub struct TextureCache {
-    decoded: HashMap<(u32, u32, u32, u32), Option<std::rc::Rc<Texture>>>,
+    entries: HashMap<(u32, u32, u32, u32), CacheEntry>,
+    /// Bumped per command list (and by [`TextureCache::clear`]): an entry checked in an
+    /// older epoch is verified against memory before use.
+    epoch: u64,
+    raw_bytes: usize,
+    /// Uses served without decoding, and decodes (first use or changed bytes).
+    pub reuses: u64,
+    pub decodes: u64,
 }
 
+struct CacheEntry {
+    raw: Vec<u8>,
+    texture: Option<Arc<Texture>>,
+    checked: u64,
+}
+
+/// Drop every entry once the raw copies exceed this.
+const CACHE_LIMIT: usize = 256 << 20;
+
 impl TextureCache {
+    /// A new command list starts: memory may have changed since the last one.
+    pub fn begin_list(&mut self) {
+        self.epoch += 1;
+    }
+
+    /// Check every entry against memory at its next use (`RENDERBUFFER_FLUSH`/`INVALIDATE`).
     pub fn clear(&mut self) {
-        self.decoded.clear();
+        self.epoch += 1;
     }
 
-    /// Forget decoded textures that overlap `[addr, addr + len)`.
+    /// Entries that overlap `[addr, addr + len)` (just written back by the GPU) are
+    /// checked against memory at their next use.
     pub fn evict(&mut self, addr: u32, len: u32) {
-        self.decoded.retain(|&(a, w, h, f), _| !crate::fragment::overlaps(a, w * h * bits_per_texel(f) / 8, addr, len));
+        for (&(a, w, h, f), e) in self.entries.iter_mut() {
+            if crate::fragment::overlaps(a, w * h * bits_per_texel(f) / 8, addr, len) {
+                e.checked = 0;
+            }
+        }
     }
 
-    pub fn get(&mut self, mem: &mut dyn GpuMem, addr: u32, width: u32, height: u32, format: u32) -> Option<std::rc::Rc<Texture>> {
-        self.decoded
-            .entry((addr, width, height, format))
-            .or_insert_with(|| decode(mem, addr, width, height, format).map(std::rc::Rc::new))
-            .clone()
+    pub fn get(&mut self, mem: &mut dyn GpuMem, addr: u32, width: u32, height: u32, format: u32) -> Option<Arc<Texture>> {
+        let key = (addr, width, height, format);
+        let epoch = self.epoch;
+        if let Some(e) = self.entries.get_mut(&key) {
+            if e.checked == epoch {
+                self.reuses += 1;
+                return e.texture.clone();
+            }
+        }
+        if width == 0 || height == 0 || width > 1024 || height > 1024 || format > 0xD {
+            return None;
+        }
+        let mut raw = vec![0u8; (width * height * bits_per_texel(format) / 8) as usize];
+        if !mem.read(addr, &mut raw) {
+            return None;
+        }
+        if let Some(e) = self.entries.get_mut(&key) {
+            if e.raw == raw {
+                e.checked = epoch;
+                self.reuses += 1;
+                return e.texture.clone();
+            }
+        }
+        self.decodes += 1;
+        let texture = decode_bytes(&raw, width, height, format).map(Arc::new);
+        if self.raw_bytes + raw.len() > CACHE_LIMIT {
+            self.entries.clear();
+            self.raw_bytes = 0;
+        }
+        self.raw_bytes += raw.len();
+        if let Some(old) = self.entries.insert(key, CacheEntry { raw, texture: texture.clone(), checked: epoch }) {
+            self.raw_bytes -= old.raw.len();
+        }
+        texture
     }
 }
 
@@ -150,6 +215,14 @@ pub fn decode(mem: &mut dyn GpuMem, addr: u32, width: u32, height: u32, format: 
     let size = (width * height * bits_per_texel(format) / 8) as usize;
     let mut data = vec![0u8; size];
     if !mem.read(addr, &mut data) {
+        return None;
+    }
+    decode_bytes(&data, width, height, format)
+}
+
+/// Decode a texture from its raw bytes (`width * height * bits_per_texel / 8` of them).
+pub fn decode_bytes(data: &[u8], width: u32, height: u32, format: u32) -> Option<Texture> {
+    if width == 0 || height == 0 || width > 1024 || height > 1024 || format > 0xD {
         return None;
     }
     let mut texels = vec![[0u8; 4]; (width * height) as usize];

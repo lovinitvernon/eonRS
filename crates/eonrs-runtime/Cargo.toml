@@ -8,8 +8,11 @@ description = "Core runtime state for lifted ARMv6K code: CpuState, GuestPtr, Gu
 [features]
 # Render PICA200 command lists with the software renderer (`eonrs-pica`).
 pica-sw = ["dep:eonrs-pica"]
+# `BootConfig::gpu`: shade on the GPU (`eonrs-gpu` on wgpu) instead of in software.
+gpu = ["pica-sw", "dep:eonrs-gpu", "eonrs-gpu/wgpu"]
 
 [dependencies]
 eonrs-pica = { path = "../eonrs-pica", optional = true }
+eonrs-gpu = { path = "../eonrs-gpu", optional = true }
 eonrs-cpu = { path = "../eonrs-cpu" }
 eonrs-loader = { path = "../eonrs-loader" }

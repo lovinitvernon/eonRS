@@ -985,3 +985,242 @@ Built with `--features pica-sw`, `tests/replays.rs` renders the last 30 VBlanks 
 replay and fails a top screen of one colour. `02-clock` now stops at 15460 (message on
 screen); new replays `03-outside` (20200), `04-may` (27740) and `05-route101` (32880)
 continue to Birch on Route 101.
+
+### Renderer speed: threaded shading, texture cache, dev recording (Step 12, 2026-12-10)
+
+Measured first (release, lifted, `01-house.txt` replay, draws from VBlank 8900 to 9200 in
+the truck, headless). Before: 42.6 s of renderer time for 301 VBlanks (142 ms each);
+triangle setup + fragments 38.9 s (91%), vertex load + vertex shader 1.1 s (2.6%), the rest
+command-list overhead. The fragment loop was the cost, so it was split across threads; the
+shader interpreter was left as it is (see "uncertainty" below).
+
+- **Batches.** A draw (or an immediate-mode run) no longer shades triangle by triangle.
+  `raster::begin_batch` snapshots what every triangle shares (registers, render target,
+  texture units, lighting setup, TEV registers decoded once), `setup_triangle` clips,
+  projects and culls into a list, and `Pica::flush_batch` shades the list. Any register
+  write other than `FIXEDATTRIB_DATA` (immediate-mode vertex data), the end of a draw and
+  the end of a list flush the batch, so a batch never sees two register states.
+- **Bands.** A batch whose triangle boxes cover 4096 pixels or more is shaded on a rayon
+  pool: the colour and depth buffers are split at stored 8-pixel tile rows
+  (`Targets::bands`, disjoint byte ranges), each band shades the triangles that touch its
+  rows, in order. Each pixel is still written by one thread in triangle order, so the
+  result is the same as one thread (test `threaded_shading_matches_one_thread_byte_for_byte`;
+  the truck frames above are byte-identical across the old build, 1 thread and 16).
+  `--render-threads N` sets the pool (default: logical CPUs; 1 = on the emulation thread).
+- **Texture cache across lists.** Decoded textures used to live for one command list. Now
+  `TextureCache` keeps them: the first use in each list reads the raw bytes and compares
+  them with the bytes they were decoded from (a read and a compare instead of a decode);
+  render-target write-backs that overlap an entry force that check again within a list.
+  Truck run: 43 decodes, 11507 reuses.
+- **Bulk guest reads.** `GuestMemory::read_bytes` copied byte by byte with a page lookup
+  each; it now copies a page at a time (`PageMap::read_bytes`), which every render-target
+  load, texture read and screen decode uses.
+
+After (same run): 1 thread 32.5 s (108 ms per VBlank, -24%); 16 threads 8.8 s
+(29.3 ms, 4.8x faster), of which setup + fragments 5.8 s and vertex 1.0 s.
+
+**GPU start (`crates/eonrs-gpu`).** `raster::BatchSink` receives every batch as
+window-space vertices (`BatchView`) before software shading; `eonrs-gpu` translates the
+batch registers to a wgpu pipeline (blend factors and equations, depth function and
+writes, colour mask, alpha test, TEV stage 0 as vertex colour, texture 0 or their product)
+and draws into one GPU colour/depth target per PICA colour address. Behind feature `wgpu`;
+`cargo test -p eonrs-gpu --features wgpu` draws a depth-tested scene both ways and compares
+(0 of 4096 pixels differ on an RTX 3060). Not wired into the runtime: GPU targets are not
+written back to guest memory, and TEV stages 1-5, lighting, stencil, logic ops and
+textures 1-2 are counted as unsupported.
+
+**Dev recording (feature `dev`).** `--dev-record` with `--window` records the merged input
+to `replays/auto/<UTC time>.txt`, shows `REC <file>` in the title and prints the path at
+exit. F5 marks a checkpoint: the VBlank and the FNV-1a hash of the last presented frame,
+appended as `# checkpoint <vblank> <hash>` comment lines (the file stays a valid input
+script). `--verify-checkpoints FILE` replays FILE headless through a `Live` front end that
+hashes the same frame at each checkpoint. Player builds compile neither the flags nor the
+key. `dev-play.bat` wraps it (see `docs/dev-play.md`).
+
+Uncertainty: the shader interpreter decodes each instruction's fields per vertex; with
+2-3% of renderer time in the vertex stage, caching decoded shaders was not worth the risk
+in this step. It becomes worth measuring once fragments move to the GPU.
+
+### GPU renderer behind `--gpu` (Step 13, 2026-12-10)
+
+`eonrs-boot --window --gpu` (or headless `--gpu`) shades on the GPU through
+`crates/eonrs-gpu` (wgpu, Vulkan on Windows). Off by default; builds with feature `window`
+(which now includes `gpu`) or `gpu`. `--gpu` in a build without the feature is an error. If
+no adapter is found the runtime falls back to the software renderer and says so in the
+report (`Renderer:` line).
+
+**Replace mode.** `raster::BatchSink` gained `replaces_shading()`. When the sink replaces
+shading, `eonrs-pica` still runs vertex loading, the vertex/geometry shaders, clipping and
+triangle setup, then hands the batch (`BatchView`: window-space vertices with colour, three
+texture coordinates, w0, quaternion and view vector; the registers; up to three decoded
+texture units; the lighting setup and LUTs) to the sink and skips software shading and
+its render-target loads. `begin_list`/`end_list` bracket each command list; `end_list`
+submits the queued GPU work.
+
+**Surfaces.** A render target lives on the GPU as a *surface* keyed by (address, width,
+height, colour format, depth format), with a copy of the guest bytes it was uploaded from
+or last written back to. At the first use in each command list the copy is compared with
+guest memory; if the CPU changed it, the surface is uploaded again (colour by
+`write_texture`, depth and stencil by a full-screen pass from an R32Uint texture plus 8
+stencil-bit passes, since wgpu cannot write the stencil aspect by copy). A drawn surface
+is marked dirty.
+
+**Write-back** (copy to buffer, map, re-tile into 8x8 Morton tiles top row first, write
+to guest memory, refresh the copy) happens when the guest needs the pixels:
+- GSP display transfer, texture copy, memory fill and DMA (`gsp.rs`, both ranges);
+- a texture read that overlaps a dirty surface (in `begin_batch`, before decode; written
+  textures are evicted from the texture cache);
+- a surface aliasing another one at the same address with another size or format.
+
+`RENDERBUFFER_FLUSH` (0x111) write-back is opt-in (`--gpu-sync-flush`). Deviation from
+the Step 13 brief: the game writes the flush register 840035 times in the 301-VBlank truck
+run (2.6 per draw), and syncing on each made the GPU path slower than software (49.5 ms
+per VBlank). Flushes are counted; the sync points above cover every guest consumer seen
+in this game. Not covered: a CPU read of a dirty target without one of these GX commands
+in between (not observed; `--gpu-sync-flush` is the fallback if a scene shows stale
+pixels).
+
+**Translation (`convert.rs`).** One WGSL shader is generated per `ShaderKey` (the six TEV
+stages, buffer update bits, which texture units are used, texture 0 projective, lighting
+on/off) and one pipeline per `PipelineKey` (shader, blend, depth compare and write,
+stencil, colour mask). Everything else is per draw in a 93-row uniform block (dynamic
+offset): TEV constants and buffer colour, alpha test, scissor, texture unit setup, lighting.
+- TEV stages 0-5 are computed on 8-bit integers like the software combiner (sources,
+  operands, all ten combine ops including DOT3, scales, buffer updates), so results match
+  bit for bit apart from interpolation.
+- Textures 0-2 are decoded by `eonrs-pica`'s `TextureCache` and uploaded as Rgba8Uint;
+  the shader samples by hand (`textureLoad`, the PICA wrap modes, border colour, bilinear
+  with the software renderer's weights), texture 0 projective included.
+- Stencil uses `Depth32FloatStencil8`; the compare is mirrored (PICA tests stored-op-ref,
+  wgpu ref-op-stored).
+- Fragment lighting is the software lighting ported to WGSL (up to 8 lights, all LUT
+  inputs, spot/distance attenuation, Fresnel, clamp highlights, bump and tangent maps); the
+  LUTs live in a storage buffer, re-uploaded when their write counter changes.
+- Depth is stored as integer x 2^-24 (exact in f32); the shader writes
+  `floor(clamp(z) * max) / 2^24` with z interpolated screen-linearly as PICA does, so
+  write-back to D16/D24/D24S8 is exact.
+- With blending off, colour output is quantised to the target format in the shader so
+  RGB565/RGBA5551/RGBA4 targets get the software renderer's values.
+- Logic op `Copy` only; blending with both constant colour and constant alpha factors
+  where they differ is counted.
+
+Anything not translated is counted per reason (`convert::Unsupported`) and the batch is
+drawn as close as possible; the report prints `GPU not translated: ...`. Reasons: logic op
+other than copy, blend with constant colour and constant alpha, stencil test without a
+stencil format, texture unit without a decodable texture, more than 8 lights. The truck
+run reports none.
+
+**Encoding.** Draws are queued and encoded at the end of the list with one vertex buffer
+and one uniform buffer; consecutive draws on the same surfaces share a render pass
+(truck: 8700 batches in 450 passes). Pipelines are compiled through a wgpu
+`PipelineCache` saved to `<work>\gpu-cache\wgpu_pipeline_cache_vulkan_<vendor>_<device>.bin`
+(pipeline creation 1.04 s cold without it, 44 ms with an empty cache file and 24 ms warm
+for 9 pipelines; the uncached compile showed as a ~0.9 s live stall).
+
+**Measurements (RTX 3060, Vulkan, `replays/01-house.txt`, release `--features window`).**
+- Truck, headless `--render-from-vblank 8900 --stop-at-vblank 9200`, renderer time from
+  the boot report: software 26.2 ms per VBlank on the same binary (27.6 ms in Step 12),
+  GPU **16.2 ms** (warm pipeline cache; 16.5 ms cold), slowest list 28 ms. Of the GPU
+  run: waiting for the GPU 0.8 s, write-back re-tiling 0.27 s, surface checks and uploads
+  0.49 s; 450 write-backs (300 for GX commands, 150 for texture reads), 451 uploads.
+  8900-9500: software 25.6 ms, GPU 17.3 ms (before the pipeline cache).
+- Live `--window --gpu`: truck 21-23 fps, 70-76% speed (software: 14-18 fps, 46-60%);
+  after the truck (VBlank 9454+, Littleroot) 14-15 fps, 46-50%. The window shows the
+  lit truck interior and Littleroot.
+- Frame differences against software, 118 frames dumped by both (`--dump-frames`,
+  8900-9500, matched by VBlank, compared per channel):
+  - more than 8 levels: 8893 of 22656000 pixels (0.039%); median 6 pixels per frame,
+    worst VBlank 9266 with 202; isolated triangle-edge pixels (coverage rule differs) and
+    one column at x=277 on the bottom screen (a sprite edge);
+  - any difference: 25.0% of pixels, largest 91 levels, 2 of 118 frames identical. Most
+    are off by 1-2 from blend rounding (the GPU blends in float with the target's
+    rounding, the software renderer in integers) and interpolation precision.
+- `cargo test -p eonrs-gpu --features wgpu` draws six scenes both ways (depth test,
+  textures plus six TEV stages into RGB565, stencil, lighting with a LUT, texture read of
+  a GPU target within a list, memory changed between lists) and compares decoded colour
+  within 2 levels (more for 4-6-bit formats) and depth within 0x1000, allowing 4% of
+  pixels to differ; actual: at most 7 colour and 13 depth pixels in one scene.
+
+Uncertainty: blend rounding is the main source of small differences; exact integer
+blending would need programmable blending (not in wgpu). GPU execution time itself is
+not measured (no timer queries); the report's GPU wait is CPU time spent blocked. The Step 12 hint that the
+vertex stage (1.0 s per 301 VBlanks) and list overhead are next still holds.
+
+### Live frame profile and the memory fill fix (2026-12-10)
+
+`--profile-frames N` (opt-in, any mode) prints where the emulation thread's wall time
+goes every N VBlanks: lifted game code (outside SVCs), HLE, guest thread hand-offs,
+renderer stages (vertex, geometry, triangle setup, batches, rest of the list), GPU target
+write-back before GX commands, screen decode, frame hand-over and pacing sleep, with the
+GPU wait and the window thread's present time beside them. A second line per period lists
+DSP audio frames and the SVCs, IPC requests and GX commands that took the most time
+(inclusive). Probes are relaxed atomics, off unless the flag is given
+(`crates/eonrs-runtime/src/hle/profile.rs`).
+
+Live `--window --gpu`, `01-house`, RTX 3060, ms per VBlank (the game presents every
+second VBlank):
+
+| | truck (8880-9420) | Littleroot (9420-9780) |
+|---|---|---|
+| total | 22.1 | 33.5 |
+| renderer (vertex / setup / batches / list rest) | 8.8 (3.0 / 1.9 / 2.1 / 1.8) | 16.7 (7.0 / 3.4 / 2.5 / 3.8) |
+| HLE without the renderer | 7.5 | 9.9 |
+| GPU target write-back for GX commands | 2.5 | 3.3 |
+| game code | 2.1 | 2.0 |
+| pacing / screen decode / thread wake | 0.6 / 0.5 / 0.2 | 0.9 / 0.5 / 0.2 |
+
+Nearly all HLE time was `GSP::TriggerCmdReqQueue` running GX MemoryFill: 5.5-10 ms per
+VBlank (8 ms even with draws skipped), because `gsp_fill` built its buffer byte by byte
+with a modulo per byte. It now builds one page of the pattern and copies it a page at a
+time (`fill_pattern`, unit-tested against a byte-by-byte fill). Frames of the whole
+`01-house` replay (VBlank 0-12700, 377 dumps, software and `--gpu`) are byte-identical
+before and after. After: truck 18.3 ms per VBlank, 28.2 fps (94%, up from 22.6 fps /
+75%); Littleroot 22.8 ms, 21.9 fps (73%, up from about 15 fps / 50%); HLE 1.8-2.2 ms.
+
+Also seen: the pacer sleeps 0.3-1 ms per VBlank even when the run is behind, because it
+paces each VBlank and cheap and expensive VBlanks alternate.
+
+**Vertex shader per draw on all cores.** Without a geometry shader, a draw now reads all
+its indices first, loads each distinct vertex once in first-use order (on the calling
+thread: guest memory access is not shared), runs the vertex shader on them on the
+renderer pool (`par_iter` in chunks of at least 32, draws of 128+ distinct vertices; the
+shader keeps no state between vertices, so outputs equal a serial run) and assembles in
+index order. An unmapped index buffer still stops the draw after the vertices before it.
+The boot report and `--profile-frames` show the load part separately. Headless truck
+(`--gpu`, 8900-9200): vertex 1.0 s -> 0.53 s (load 0.06 s), renderer 17.6 -> 13.9 ms per
+VBlank. `01-house` frames (377 dumps, software and `--gpu`) byte-identical. Live:
+truck 28.2 -> 29.8 fps (100%, paced, 4.4 ms per VBlank to spare); Littleroot 21.9 ->
+28.2 fps (94%), 17.8 ms per VBlank of which vertex 3.2, setup 3.1, batches 2.1, list rest
+2.1, GX write-back 3.0, game 1.9, HLE 1.7.
+
+Not done: caching vertex loads across frames. Loading is 0.06 s of the 0.53 s (0.2 ms per
+VBlank) and a safe cache would have to compare the buffer bytes each draw anyway, so it
+would save only the decode. Loads now all happen before the draw's first triangle opens a
+batch; a vertex buffer that overlaps a render target written back by that batch's texture
+sync would see the older bytes (not seen in this game).
+
+### Vtable targets behind padding and fall-through; touch checked (2026-12-10)
+
+The first battle (`replays/07-first-battle.txt`) stopped at VBlank 33999 on
+"unregistered call target main:0x003397FC", reached through a vtable word at 0x005DC9D0
+from DllBattle. The atlas record 0x003397F8-0x00339824 starts with one padding
+`mov r0, r0`; the function starts after it. `data_pointer_targets` (`eonrs-gen`) derives
+an entry for a `.rodata`/`.data` pointer into a record only when the word before the
+target is an unconditional terminator, so it skipped this one. It now skips padding NOPs
+(ARM `mov r0, r0`, Thumb `mov r8, r8`) before that check and accepts a target preceded
+only by padding back to the record start. With that, the run stopped on main:0x00339784
+(vtable 0x005DC9D4): the function in record 0x00339734 ends `pop {r4-r6, lr}` and falls
+through a NOP into it, so no terminator precedes it at all. A pointer target whose first
+instruction pushes `lr` (`push {.., lr}`, `str lr, [sp, #-4]!`, Thumb `push {.., lr}`)
+now counts as a function start too. `cargo lift`: 4 shards changed (these two entries plus
+three more pointer targets the rule found); the battle then runs to the end.
+
+Touch: the `01-house` naming taps (VBlank 6440-6560) type into the keyboard, and in
+battle FIGHT and the move are chosen by touch, so touch input reaches the game. A tap on
+the starter ball (265, 112) for 9 VBlanks did nothing; the D-pad works there. Not
+investigated further.
+
+The starter selection's top screen shows olive horizontal bars over the background;
+the software renderer draws them too (`--gpu` against software, VBlank 33500-33780: 0.012%
+of pixels differ by more than 8 levels), so they are not a GPU renderer difference.
+Whether they are the game's own design needs a reference capture.

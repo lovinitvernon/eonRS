@@ -200,6 +200,22 @@
                                 <TextBlock Text="Settings" VerticalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
+
+                        <RadioButton GroupName="SidebarNav" Style="{StaticResource SidebarNavButton}"
+                                     IsChecked="{Binding IsDevSelected}"
+                                     Visibility="{Binding DeveloperToolsEnabled, Converter={StaticResource BooleanVisibility}}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M 3,5 L 7,9 L 3,13 M 9,13 L 15,13"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      Width="15" Height="15" Stretch="Uniform" Margin="0,0,10,0" />
+                                <TextBlock Text="Dev Tools" VerticalAlignment="Center" />
+                                <Ellipse Width="7" Height="7" Fill="{DynamicResource Launcher.Danger}"
+                                         Margin="8,0,0,0" VerticalAlignment="Center"
+                                         ToolTip="Replay recording is enabled for Dev Launch"
+                                         Visibility="{Binding DevRecordSession, Converter={StaticResource BooleanVisibility}}" />
+                            </StackPanel>
+                        </RadioButton>
                     </StackPanel>
 
                     <!-- Bottom Sidebar: Atmosphere Switcher -->
@@ -738,6 +754,7 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Resolution Scale" VerticalAlignment="Center" Margin="0,8" />
@@ -752,8 +769,38 @@
                                 <TextBlock Grid.Row="3" Grid.Column="0" Text="Presentation Filter" VerticalAlignment="Center" Margin="0,8" />
                                 <ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding PresentationFilters}" SelectedItem="{Binding PresentationFilter}" Margin="0,6" />
 
-                                <TextBlock Grid.Row="4" Grid.Column="0" Text="Experimental Widescreen" VerticalAlignment="Center" Margin="0,8" />
-                                <CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding ExperimentalWidescreen}" VerticalAlignment="Center" Margin="0,8" />
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="GPU Renderer (--gpu)" VerticalAlignment="Center" Margin="0,8" />
+                                <CheckBox Grid.Row="4" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
+                                          IsChecked="{Binding UseGpuRenderer}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,8"
+                                          ToolTip="Shade PICA200 fragments on the GPU via wgpu (recommended for live play)" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Experimental Widescreen" VerticalAlignment="Center" Margin="0,8" />
+                                <CheckBox Grid.Row="5" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
+                                          IsChecked="{Binding ExperimentalWidescreen}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,8" />
+                            </Grid>
+                        </Border>
+
+                        <Border Background="{DynamicResource Launcher.CardGlass}"
+                                BorderBrush="{DynamicResource Launcher.Border}"
+                                BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,16,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Developer Tools" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Foreground="{DynamicResource Launcher.TextMuted}" FontSize="12" TextWrapping="Wrap"
+                                               Text="Enable the Dev Tools tab and quick Dev Launch button for replay recording (--dev-record, F5 checkpoints), replay playback/verification, auto-building eonrs-boot, and live console output." />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="Open Dev Tools" Command="{Binding SelectDevCommand}"
+                                            Padding="12,7" Margin="0,0,12,0"
+                                            Visibility="{Binding DeveloperToolsEnabled, Converter={StaticResource BooleanVisibility}}" />
+                                    <CheckBox Style="{StaticResource ToggleSwitch}"
+                                              IsChecked="{Binding DeveloperToolsEnabled}"
+                                              VerticalAlignment="Center" />
+                                </StackPanel>
                             </Grid>
                         </Border>
 
@@ -810,6 +857,164 @@
                 </ScrollViewer>
 
                 <!-- ========================================================= -->
+                <!-- PAGE 5: DEV TOOLS (when DeveloperToolsEnabled is true)    -->
+                <!-- ========================================================= -->
+                <ScrollViewer Grid.Row="0"
+                              Visibility="{Binding IsDevSelected, Converter={StaticResource BooleanVisibility}}"
+                              VerticalScrollBarVisibility="Auto" Padding="34,52,34,24">
+                    <StackPanel MaxWidth="820" HorizontalAlignment="Left">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock Text="Developer Tools" FontSize="24" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource BadgePill}" Margin="12,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="eonrs-boot --features dev" FontSize="11" FontFamily="Consolas" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding DevRepoNote}" Foreground="{DynamicResource Launcher.TextMuted}"
+                                   TextWrapping="Wrap" Margin="0,0,0,16" FontSize="12.5" />
+
+                        <!-- Dev Launch Options Card -->
+                        <Border Background="{DynamicResource Launcher.CardGlass}"
+                                BorderBrush="{DynamicResource Launcher.Border}"
+                                BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="Dev Launch" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12" />
+
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="230" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,6">
+                                        <TextBlock Text="Record session (--dev-record)" />
+                                        <TextBlock Text="Saves to replays/auto/; F5 marks a checkpoint" FontSize="11"
+                                                   Foreground="{DynamicResource Launcher.TextSubtle}" />
+                                    </StackPanel>
+                                    <CheckBox Grid.Row="0" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
+                                              IsChecked="{Binding DevRecordSession}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,6" />
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Use GPU renderer (--gpu)" VerticalAlignment="Center" Margin="0,8" />
+                                    <CheckBox Grid.Row="1" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
+                                              IsChecked="{Binding UseGpuRenderer}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,8" />
+
+                                    <StackPanel Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" Margin="0,6">
+                                        <TextBlock Text="Build before launch" />
+                                        <TextBlock Text="Runs cargo build --release --features dev" FontSize="11"
+                                                   Foreground="{DynamicResource Launcher.TextSubtle}" />
+                                    </StackPanel>
+                                    <CheckBox Grid.Row="2" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
+                                              IsChecked="{Binding DevBuildBeforeLaunch}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,6" />
+                                </Grid>
+
+                                <TextBlock Text="Replay / Input script (--input-script, optional)" FontSize="13" FontWeight="SemiBold" Margin="0,4,0,6" />
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0"
+                                              ItemsSource="{Binding DevReplays}"
+                                              SelectedItem="{Binding SelectedDevReplay}"
+                                              Margin="0,0,8,0"
+                                              ToolTip="Pick a saved replay to play back and take over from, or start from boot" />
+                                    <Button Grid.Column="1" Content="Browse…" Command="{Binding BrowseDevInputScriptCommand}"
+                                            Padding="12,7" Margin="0,0,6,0" />
+                                    <Button Grid.Column="2" Content="Clear" Command="{Binding ClearDevInputScriptCommand}"
+                                            Padding="10,7" Margin="0,0,6,0" />
+                                    <Button Grid.Column="3" Content="Refresh" Command="{Binding RefreshReplaysCommand}"
+                                            Padding="10,7" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="200" />
+                                        <ColumnDefinition Width="14" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Render from VBlank" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                        <TextBox Text="{Binding DevRenderFromVblank, UpdateSourceTrigger=PropertyChanged}"
+                                                 Padding="10,7"
+                                                 ToolTip="Optional VBlank to skip rendering until (e.g. 8900 to jump straight to the truck)" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Extra eonrs-boot arguments" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                        <TextBox Text="{Binding DevExtraArgs, UpdateSourceTrigger=PropertyChanged}"
+                                                 Padding="10,7"
+                                                 ToolTip="Additional CLI flags, e.g. --profile-frames 300 --render-threads 8" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <WrapPanel>
+                                    <Button Command="{Binding DevLaunchCommand}"
+                                            Padding="20,9" Margin="0,0,10,6"
+                                            FontWeight="Bold" Foreground="#FFFFFFFF"
+                                            Background="{DynamicResource Launcher.PlayGradient}"
+                                            BorderThickness="0" Cursor="Hand">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="8" Height="8" Fill="#FFFFFFFF" Margin="0,0,8,0" VerticalAlignment="Center"
+                                                     Visibility="{Binding DevRecordSession, Converter={StaticResource BooleanVisibility}}" />
+                                            <TextBlock Text="{Binding DevLaunchButtonLabel}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Content="Build eonrs-boot (dev)" Command="{Binding BuildDevCommand}"
+                                            Padding="14,9" Margin="0,0,10,6" />
+                                    <Button Content="Verify Checkpoints" Command="{Binding VerifyReplayCommand}"
+                                            Padding="14,9" Margin="0,0,10,6"
+                                            ToolTip="Replay the selected script headless and verify its F5 checkpoint hashes" />
+                                    <Button Content="Stop" Command="{Binding StopGameCommand}"
+                                            Padding="14,9" Margin="0,0,0,6"
+                                            Visibility="{Binding IsGameRunning, Converter={StaticResource BooleanVisibility}}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Quick Folders -->
+                        <WrapPanel Margin="0,0,0,16">
+                            <Button Content="Open replays/" Command="{Binding OpenReplaysFolderCommand}" Padding="13,7" Margin="0,0,8,0" />
+                            <Button Content="Open replays/auto/" Command="{Binding OpenAutoReplaysFolderCommand}" Padding="13,7" Margin="0,0,8,0" />
+                            <Button Content="Open boot-report/" Command="{Binding OpenBootReportFolderCommand}" Padding="13,7" />
+                        </WrapPanel>
+
+                        <!-- Live Output Console -->
+                        <Border Background="{DynamicResource Launcher.CardGlass}"
+                                BorderBrush="{DynamicResource Launcher.Border}"
+                                BorderThickness="1" CornerRadius="14" Padding="18">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Build &amp; Runtime Output" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Content="Clear" Command="{Binding ClearDevLogCommand}" Padding="10,5" FontSize="12" />
+                                </Grid>
+                                <TextBox Text="{Binding DevOutputLog, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         FontFamily="Consolas"
+                                         FontSize="11.5"
+                                         MinHeight="170"
+                                         MaxHeight="280"
+                                         Padding="10,8"
+                                         Background="{DynamicResource Launcher.SurfaceSunken}"
+                                         BorderBrush="{DynamicResource Launcher.Border}"
+                                         Foreground="{DynamicResource Launcher.TextMuted}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ========================================================= -->
                 <!-- DOCKED BOTTOM BAR: STATUS + PLAY ACTION                   -->
                 <!-- ========================================================= -->
                 <Border Grid.Row="1"
@@ -839,10 +1044,25 @@
 
                         <!-- Play & Quick Setup Buttons -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Stop"
+                                    Command="{Binding StopGameCommand}"
+                                    Padding="14,10" Margin="0,0,10,0"
+                                    Visibility="{Binding IsGameRunning, Converter={StaticResource BooleanVisibility}}" />
                             <Button Content="Configure Dump"
                                     Command="{Binding SelectSetupCommand}"
                                     Padding="16,10" Margin="0,0,10,0"
                                     Visibility="{Binding NeedsSetupAttention, Converter={StaticResource BooleanVisibility}}" />
+                            <Button Command="{Binding DevLaunchCommand}"
+                                    Padding="16,10" Margin="0,0,10,0"
+                                    Cursor="Hand"
+                                    ToolTip="Launch eonrs-boot with your Dev Tools settings"
+                                    Visibility="{Binding DeveloperToolsEnabled, Converter={StaticResource BooleanVisibility}}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="8" Height="8" Fill="{DynamicResource Launcher.Danger}" Margin="0,0,7,0" VerticalAlignment="Center"
+                                             Visibility="{Binding DevRecordSession, Converter={StaticResource BooleanVisibility}}" />
+                                    <TextBlock Text="{Binding DevLaunchButtonLabel}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                             <Button Command="{Binding PlayCommand}"
                                     Padding="28,11" MinWidth="148"
                                     FontSize="14.5" FontWeight="Bold"

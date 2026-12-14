@@ -39,12 +39,13 @@ pub mod lut {
     pub const COUNT: usize = 0x18;
 }
 
-/// The lighting LUTs: 24 tables of 256 entries, filled through `LIGHTING_LUT_DATA`.
-pub struct Luts(pub Box<[[u32; 256]; lut::COUNT]>);
+/// The lighting LUTs: 24 tables of 256 entries, filled through `LIGHTING_LUT_DATA`, and
+/// a count of writes (another renderer re-uploads the tables when it changes).
+pub struct Luts(pub Box<[[u32; 256]; lut::COUNT]>, pub u64);
 
 impl Default for Luts {
     fn default() -> Self {
-        Self(Box::new([[0; 256]; lut::COUNT]))
+        Self(Box::new([[0; 256]; lut::COUNT]), 0)
     }
 }
 
@@ -56,6 +57,7 @@ impl Luts {
         let i = (*index_reg & 0xFF) as usize;
         if let Some(t) = self.0.get_mut(table) {
             t[i] = value;
+            self.1 += 1;
         }
         *index_reg = (*index_reg & !0xFF) | ((*index_reg + 1) & 0xFF);
     }
@@ -70,7 +72,7 @@ impl Luts {
     }
 }
 
-type V3 = [f32; 3];
+pub type V3 = [f32; 3];
 
 fn dot(a: V3, b: V3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -136,43 +138,49 @@ fn color(v: u32) -> V3 {
 }
 
 /// LUT input selectors (`LIGHTING_LUTINPUT_SELECT`).
-#[derive(Clone, Copy)]
-struct Input {
-    select: u32,
-    abs: bool,
-    scale: f32,
+#[derive(Debug, Clone, Copy)]
+pub struct Input {
+    pub select: u32,
+    pub abs: bool,
+    pub scale: f32,
 }
 
-struct Light {
-    specular0: V3,
-    specular1: V3,
-    diffuse: V3,
-    ambient: V3,
-    vector: V3,
-    spot_dir: V3,
-    directional: bool,
-    two_sided: bool,
-    geo0: bool,
-    geo1: bool,
-    atten_bias: f32,
-    atten_scale: f32,
+#[derive(Debug)]
+pub struct Light {
+    pub specular0: V3,
+    pub specular1: V3,
+    pub diffuse: V3,
+    pub ambient: V3,
+    pub vector: V3,
+    pub spot_dir: V3,
+    pub directional: bool,
+    pub two_sided: bool,
+    pub geo0: bool,
+    pub geo1: bool,
+    pub atten_bias: f32,
+    pub atten_scale: f32,
     /// Index of this light's SP/DA tables.
-    id: usize,
-    spot: bool,
-    dist_atten: bool,
+    pub id: usize,
+    pub spot: bool,
+    pub dist_atten: bool,
 }
 
-/// The lighting state of one draw, decoded from the registers.
+/// The lighting state of one draw, decoded from the registers. Public so another
+/// renderer (`eonrs-gpu`) evaluates the same model.
+#[derive(Debug)]
 pub struct Setup {
-    lights: Vec<Light>,
-    global_ambient: V3,
-    fresnel: u32,
-    enabled: [bool; lut::COUNT],
-    inputs: [Input; 7],
-    clamp_highlights: bool,
-    bump_mode: u32,
+    pub lights: Vec<Light>,
+    pub global_ambient: V3,
+    /// Fresnel LUT replaces the primary (bit 0) and/or secondary (bit 1) alpha.
+    pub fresnel: u32,
+    /// LUTs in use, by LUT number.
+    pub enabled: [bool; lut::COUNT],
+    /// Inputs of D0, D1, SP, FR, RB, RG, RR.
+    pub inputs: [Input; 7],
+    pub clamp_highlights: bool,
+    pub bump_mode: u32,
     pub bump_unit: usize,
-    bump_renorm: bool,
+    pub bump_renorm: bool,
     /// CONFIG0 asks for shadow attenuation, which is not implemented.
     pub shadow: bool,
 }

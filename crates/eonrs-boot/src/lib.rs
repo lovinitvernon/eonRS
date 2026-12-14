@@ -1,6 +1,8 @@
 //! First boot: map the player's prepared ORAS files into a paged guest address space, start
 //! the lifted code at the entry point under the HLE kernel, and report how far it gets.
 
+#[cfg(feature = "dev")]
+pub mod dev;
 pub mod exec;
 #[cfg(feature = "window")]
 pub mod live;
@@ -56,6 +58,17 @@ pub struct DebugOptions {
     pub trace_until_vblank: u64,
     /// Print the first N fully clipped triangles (`--probe-clipped N`, `pica-sw` only).
     pub probe_clipped: u32,
+    /// Threads the software renderer shades with (`--render-threads N`; 0 = one per
+    /// logical CPU, 1 = on the emulation thread).
+    pub render_threads: usize,
+    /// Shade on the GPU instead of in software (`--gpu`, feature `gpu`).
+    pub gpu: bool,
+    /// With `gpu`: also write GPU render targets back at every `RENDERBUFFER_FLUSH`
+    /// (`--gpu-sync-flush`; slow, for checking that nothing reads them from the CPU).
+    pub gpu_sync_flush: bool,
+    /// Print where the emulation thread's time goes every N VBlanks
+    /// (`--profile-frames N`, 0 = off).
+    pub profile_every: u32,
     /// Print every draw's render target, viewport and texture setup inside the trace
     /// window (`--trace-draws`, `pica-sw` only).
     pub trace_draws: bool,
@@ -477,6 +490,10 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         trace_from_vblank: opts.debug.trace_from_vblank,
         trace_until_vblank: opts.debug.trace_until_vblank,
         probe_clipped: opts.debug.probe_clipped,
+        render_threads: opts.debug.render_threads,
+        gpu: opts.debug.gpu,
+        gpu_sync_flush: opts.debug.gpu_sync_flush,
+        profile_every: opts.debug.profile_every,
         trace_draws: opts.debug.trace_draws,
         render_from_vblank: opts.debug.render_from_vblank,
         stop_at_vblank: opts.debug.stop_at_vblank,
@@ -877,10 +894,12 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
     let missing: Vec<String> = st.unsupported.iter().map(|(k, v)| format!("{k} x{v}")).collect();
     let t = &st.time;
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-    let per_vblank = if os.vblanks == 0 { 0.0 } else { ms(t.total) / os.vblanks as f64 };
+    // Per rendered VBlank: VBlanks before `--render-from-vblank` skip their draws.
+    let rendered = os.vblanks.saturating_sub(os.render_from_vblank.saturating_sub(1));
+    let per_vblank = if rendered == 0 { 0.0 } else { ms(t.total) / rendered as f64 };
     format!(
         "{} command lists ({} buffer jumps), {} draws, {} triangles, {} fragments, {} immediate vertices; geometry shader: {} draws, {} invocations, {} triangles; not implemented: {}
-- Renderer time: {:.1} s total ({:.2} ms per VBlank, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.1} s, GS {:.1} s, triangle setup + fragments {:.1} s\n- Dropped: {:?}",
+- Renderer time: {:.1} s total ({:.2} ms per rendered VBlank over {rendered}, {:.1}x the 16.7 ms frame), slowest command list {:.1} ms; vertex load + VS {:.2} s (load {:.2} s), GS {:.1} s, triangle setup + fragments {:.1} s (shading {:.1} s)\n- Renderer threads: {}; {} triangle batches ({} split across threads); textures decoded {}, reused {}\n- Dropped: {:?}",
         st.command_lists,
         st.cmdbuf_jumps,
         st.draws,
@@ -896,9 +915,33 @@ fn gpu_summary(os: &eonrs_runtime::hle::Os) -> String {
         per_vblank / (1000.0 / 60.0),
         ms(t.max_list),
         t.vertex.as_secs_f64(),
+        t.vertex_load.as_secs_f64(),
         t.geometry.as_secs_f64(),
         t.raster.as_secs_f64(),
+        t.shade.as_secs_f64(),
+        os.pica.threads,
+        st.batches,
+        st.parallel_batches,
+        os.pica.textures.decodes,
+        os.pica.textures.reuses,
         st.dropped,
+    ) + &sink_summary(os)
+}
+
+/// The GPU renderer's part of the summary, when it shades (`--gpu`).
+#[cfg(feature = "pica-sw")]
+fn sink_summary(os: &eonrs_runtime::hle::Os) -> String {
+    let Some(sink) = &os.pica.sink else { return format!("\n- Renderer: {}", os.renderer_note) };
+    let s = sink.stats();
+    let missing: Vec<String> = s.unsupported.iter().map(|(k, v)| format!("{k} x{v}")).collect();
+    let counters: Vec<String> = s.counters.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    format!(
+        "\n- Renderer: {} (fragments are shaded on the GPU and not counted); {} batches drawn; GPU not translated: {}; {}; waiting for the GPU {:.1} s",
+        os.renderer_note,
+        s.batches,
+        if missing.is_empty() { "none".into() } else { missing.join(", ") },
+        counters.join(", "),
+        s.wait.as_secs_f64(),
     )
 }
 

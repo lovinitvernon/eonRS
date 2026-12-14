@@ -231,6 +231,7 @@ impl Os {
     /// Hand the live front end its frame and take its input for this VBlank.
     pub(super) fn live_vblank(&mut self, mem: &mut GuestMemory) -> Option<super::hid::InputState> {
         let mut live = self.live.take()?;
+        let t = super::profile::start();
         let frame = if std::mem::take(&mut self.display.live_dirty) {
             let screens = self.display.screens;
             let top = screens[0].and_then(|s| decode_screen(mem, &s, TOP_WIDTH));
@@ -239,7 +240,10 @@ impl Os {
         } else {
             None
         };
+        super::profile::end(super::profile::Cat::ScreenDecode, t);
+        let t = super::profile::start();
         let reply = live.vblank(self.vblanks, frame);
+        super::profile::end(super::profile::Cat::LiveHook, t);
         self.live = Some(live);
         if reply.quit {
             self.halt("live window closed".into());

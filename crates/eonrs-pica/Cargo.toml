@@ -6,3 +6,5 @@ license.workspace = true
 description = "Software PICA200 renderer: command lists, vertex loading, the vertex shader unit, rasterization, textures, TEV and per-fragment operations."
 
 [dependencies]
+# Shades triangle batches on a thread pool, split into bands of rows.
+rayon = "1"

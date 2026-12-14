@@ -23,4 +23,8 @@ Set `EONRS_REPLAYS` to a file-name prefix (`01`) to run one replay. A run takes 
 Recording: run `eonrs-boot --window --input-record FILE` and play, or extend an existing
 replay headless with `--input-script OLD --input-follow LIVE --input-record NEW` while
 appending lines to `LIVE` (the current VBlank is in `LIVE.vblank`; create `LIVE.stop` to
-end the run). Timing changes in the HLE can shift a replay; re-record it when it drifts.
+end the run). To drive it step by step, write a VBlank to `LIVE.until`: the run waits
+there, writes both screens to `LIVE.png`, and takes lines appended meanwhile from the next
+VBlank on exactly as written; raise `LIVE.until` to go on. Inputs written before the run
+reaches them are never shifted, so the recording replays the same. Timing changes in the
+HLE can shift a replay; re-record it when it drifts.

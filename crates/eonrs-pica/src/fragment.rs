@@ -105,6 +105,79 @@ impl Targets {
     }
 }
 
+/// One render-target buffer's bytes for a band of window rows: `base` is the offset of
+/// `bytes[0]` in the whole buffer.
+pub struct BandBuf<'a> {
+    bytes: &'a mut [u8],
+    base: usize,
+    dirty: bool,
+}
+
+impl BandBuf<'_> {
+    fn pixel(&mut self, off: usize, bpp: u32) -> Option<&mut [u8]> {
+        let off = off.checked_sub(self.base)?;
+        self.bytes.get_mut(off..off + bpp as usize)
+    }
+}
+
+/// The part of the colour and depth buffers that window rows `y0..y1` live in. Bands
+/// cover disjoint byte ranges, so threads can shade different bands at once.
+pub struct Band<'a> {
+    pub y0: u32,
+    pub y1: u32,
+    color: Option<BandBuf<'a>>,
+    depth: Option<BandBuf<'a>>,
+}
+
+impl Band<'_> {
+    /// (colour written, depth/stencil written).
+    pub fn dirty(&self) -> (bool, bool) {
+        (self.color.as_ref().is_some_and(|b| b.dirty), self.depth.as_ref().is_some_and(|b| b.dirty))
+    }
+}
+
+/// Split `bytes` (a buffer of `fb`'s size) at the byte offsets of stored tile rows.
+fn split_rows<'a>(bytes: Option<&'a mut [u8]>, row_bytes: usize, cuts: &[u32]) -> Vec<Option<BandBuf<'a>>> {
+    let Some(mut rest) = bytes else { return cuts.windows(2).map(|_| None).collect() };
+    let mut out = Vec::with_capacity(cuts.len());
+    let mut base = 0;
+    for w in cuts.windows(2) {
+        let len = ((w[1] - w[0]) as usize * row_bytes).min(rest.len());
+        let (head, tail) = std::mem::take(&mut rest).split_at_mut(len);
+        out.push(Some(BandBuf { bytes: head, base, dirty: false }));
+        base += len;
+        rest = tail;
+    }
+    out
+}
+
+impl Targets {
+    /// The loaded buffers as bands of `tile_rows` stored 8-pixel tile rows each (the last
+    /// band may be shorter). Stored rows run top-down, so the first band holds the top
+    /// window rows. Call [`Targets::mark_dirty`] with what the bands wrote.
+    pub fn bands(&mut self, fb: &FramebufferConfig, tile_rows: u32) -> Vec<Band<'_>> {
+        let total = fb.height.div_ceil(8);
+        let mut cuts: Vec<u32> = (0..total).step_by(tile_rows.max(1) as usize).collect();
+        cuts.push(total);
+        let cb = split_rows(self.color.as_mut().map(|b| &mut b.bytes[..]), (8 * fb.width * color_bpp(fb.color_format)) as usize, &cuts);
+        let db = split_rows(self.depth.as_mut().map(|b| &mut b.bytes[..]), (8 * fb.width * depth_bpp(fb.depth_format)) as usize, &cuts);
+        cuts.windows(2)
+            .zip(cb.into_iter().zip(db))
+            .map(|(w, (color, depth))| Band { y0: fb.height.saturating_sub(8 * w[1]), y1: fb.height - 8 * w[0], color, depth })
+            .collect()
+    }
+
+    /// Record that band shading changed the colour and/or depth buffer.
+    pub fn mark_dirty(&mut self, color: bool, depth: bool) {
+        if let (true, Some(b)) = (color, self.color.as_mut()) {
+            b.dirty = true;
+        }
+        if let (true, Some(b)) = (depth, self.depth.as_mut()) {
+            b.dirty = true;
+        }
+    }
+}
+
 /// Byte offset of window pixel (x, y). Window y grows upwards, but like textures the
 /// buffer is stored from the top row down, so the stored row is `height - 1 - y`.
 fn pixel_offset(fb: &FramebufferConfig, x: u32, y: u32, bpp: u32) -> usize {
@@ -244,7 +317,7 @@ pub enum Fate {
 }
 
 /// Run the fragment tests and write one fragment. `depth` is in [0, 1].
-pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Targets, x: u32, y: u32, depth: f32, color: Rgba) -> Fate {
+pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Band, x: u32, y: u32, depth: f32, color: Rgba) -> Fate {
     let alpha = regs[id::ALPHA_TEST as usize];
     if alpha & 1 != 0 && !test((alpha >> 4) & 7, u32::from(color[3]), (alpha >> 8) & 0xFF) {
         return Fate::AlphaTest;
@@ -257,7 +330,7 @@ pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Target
     if let Some(db) = targets.depth.as_mut() {
         let bpp = depth_bpp(fb.depth_format);
         let off = pixel_offset(fb, x, y, bpp);
-        let Some(px) = db.bytes.get_mut(off..off + bpp as usize) else { return Fate::Masked };
+        let Some(px) = db.pixel(off, bpp) else { return Fate::Masked };
         let max = if fb.depth_format == 0 { 0xFFFF } else { 0xFF_FFFF };
         let z = (depth.clamp(0.0, 1.0) * max as f32) as u32;
         let mut raw = [0u8; 4];
@@ -305,7 +378,7 @@ pub fn write_fragment(regs: &[u32], fb: &FramebufferConfig, targets: &mut Target
     let Some(cb) = targets.color.as_mut() else { return Fate::Masked };
     let bpp = color_bpp(fb.color_format);
     let off = pixel_offset(fb, x, y, bpp);
-    let Some(px) = cb.bytes.get_mut(off..off + bpp as usize) else { return Fate::Masked };
+    let Some(px) = cb.pixel(off, bpp) else { return Fate::Masked };
     let dst = decode_color(fb.color_format, px);
     let mut out = if regs[id::COLOR_OPERATION as usize] >> 8 & 1 != 0 {
         blend(regs, color, dst)
