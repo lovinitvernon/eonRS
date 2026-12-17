@@ -266,9 +266,6 @@ original,size,corrected,corrected_size,mode,evidence_address,evidence_word,reaso
 00281112,30,00281110,32,arm,0028110C,18109fe5,ARM instruction reached from prologue or reset control flow,7bbf261819dcb4f4e165c4be0dc5fc0a2a07fe196806d0b681fab01c24b32492
 00290008,32,00290008,32,arm,00290004,241080e4,ARM instruction reached from prologue or reset control flow,52230d050d2b54943d7f6619714030d51a1e39f455a12549f4c7eb2ee37768ba
 00290028,8,00290028,8,arm,00290024,104020e5,ARM instruction reached from prologue or reset control flow,82300f8cc634cdd7988be2d0da4c2a732add7fc3bca06903d399f7801d893e51
-00290068,10,00290068,12,arm,00290064,100040e2,ARM instruction reached from prologue or reset control flow,e01dd9c26331542975263b9405fd2624d063dd165e46c77d20d38293fe8d7077
-00290072,2,00290070,4,arm,0029006C,104020e5,ARM instruction reached from prologue or reset control flow,c82981ecc48caeecaf9cbd9da3b3810c2a17574df2ea072abfe4aa74609023ff
-00290074,4,00290074,4,arm,00290070,040040e2,ARM instruction reached from prologue or reset control flow,06875506f101dd62c4b8877e77b51fd2d0e58c09c6f1b165865949fe4ac6128d
 002900BC,16,002900BC,16,arm,002900B8,6fd8fbeb,ARM instruction reached from prologue or reset control flow,8ec7147185d87a0c11dc5d3f0f8d21e4fd60118fdb7bbfb82655fb9177a25f0f
 00291112,10,00291110,12,arm,0029110C,3040bde8,ARM instruction reached from prologue or reset control flow,83ce4506293a4df12c067e480b02fd919c005f672b9d975d3deeac2c59184dde
 002A0024,4,002A0024,4,arm,002A0020,1000000a,ARM instruction reached from prologue or reset control flow,3c499eb0ab6f4d0b5f9982a01919a5bf4f0d84e2cd919e28a68ba1f0718c4c03
@@ -285,9 +282,6 @@ original,size,corrected,corrected_size,mode,evidence_address,evidence_word,reaso
 002B006A,58,002B0068,60,arm,002B0064,2c26fbeb,ARM instruction reached from prologue or reset control flow,adba96b614291bb086943c00c82f838e27ae073dff64776ae4c49cef78e75aa4
 002B00B0,36,002B00B0,36,arm,002B00AC,000050e3,ARM instruction reached from prologue or reset control flow,8ac9103352c0934df4aeb698134eb5dcb4c06112e0dc5589c92440eb8216a8d3
 002B0712,158,002B0710,160,arm,002B070C,0600000a,ARM instruction reached from prologue or reset control flow,71d231237c22f73d8df0595064d105534c4fc4421cc65c7fc2621c7b8a2450db
-002C0026,2,002C0024,4,arm,002C0020,f000cde1,ARM instruction reached from prologue or reset control flow,90e7512ba90eab856a2402c702622d32d54bfe169da50e3b7437fc28b6d589a9
-002C0028,2,002C0028,4,arm,002C0024,b42ed4e1,ARM instruction reached from prologue or reset control flow,966231014ddf776bb585f5244666a94a1e70cbf2e315b88516c66895af1eedb2
-002C002A,2,002C0028,4,arm,002C0024,b42ed4e1,ARM instruction reached from prologue or reset control flow,fd03eb4f5ca0900e47c36c8cd00f8c622af73c8b6814ac7389395ac8b2ed4851
 002D000C,16,002D000C,16,arm,002D0008,02005181,ARM instruction reached from prologue or reset control flow,943a623c39766c594f12c95037c10507a6001a914e4802c9f6e5a2052a78ed71
 002D001C,12,002D001C,12,arm,002D0018,b010d001,ARM instruction reached from prologue or reset control flow,4f9b1f61d2427c3484626e6cdf0acfc7a3a2de2a209376141a00cac4e391e0bc
 002D0028,2,002D0028,4,arm,002D0024,b19fbf06,ARM instruction reached from prologue or reset control flow,9e6282e4f25e370ce617e21d6fe265e88b9e7b8682cf00059b9d128d9381f09d
@@ -298,13 +292,6 @@ original,size,corrected,corrected_size,mode,evidence_address,evidence_word,reaso
 002D0066,4,002D0064,8,arm,002D0060,0b10a0e1,ARM instruction reached from prologue or reset control flow,bd4f60945f94d0564c57caa095350752a2963c8972106d931e5397369a921ffe
 002D006A,2,002D0068,4,arm,002D0064,04008de2,ARM instruction reached from prologue or reset control flow,e28bd0c5031a0251aec170eaf004630e79e526cd61024192c143f528f83e903f
 002D006C,604,002D006C,604,arm,002D0068,00408de5,ARM instruction reached from prologue or reset control flow,9e1c041d99571dc88752c7532788f39844574969688109333735e3e7fe0ed027
-002E0024,4,002E0024,4,arm,002E0020,4c109de5,ARM instruction reached from prologue or reset control flow,c53b6812322408746ea8491c3504110dc63e6c4a8a2726d4d308ff6a3b578e49
-002E0028,8,002E0028,8,arm,002E0024,012082e0,ARM instruction reached from prologue or reset control flow,ad3a7873e85e8bd777bab9f5ca55dcb8ed846d0207b0203669fc3fcd18cb97da
-002E0030,2,002E0030,4,arm,002E002C,5c2080e5,ARM instruction reached from prologue or reset control flow,2e8646699a09ccbf73a50181082328f732edaa167874fa662e609514a7d71845
-002E0032,2,002E0030,4,arm,002E002C,5c2080e5,ARM instruction reached from prologue or reset control flow,1acbda3a0739203fd71cbe3c29b5e1a59be8a100a0d5bc8e1b01596d4fe69c18
-002E0034,2,002E0034,4,arm,002E0030,051081e0,ARM instruction reached from prologue or reset control flow,7a3eab94806fcde7a9805c608abdc67dcfc1af3bdb83af86e30d8eab3852b289
-002E0036,22,002E0034,24,arm,002E0030,051081e0,ARM instruction reached from prologue or reset control flow,a57a1da150a7435cb6aea8dd9635b9401c2e83ba48ac42342f383ceb64fc9841
-002E0064,4,002E0064,4,arm,002E0064,00c0a0e3,ARM MOV-IP in STR-R4-SP prologue body at 002E0058,ce323d05fb68c47afe090cd18496507e74e9150f3853174bfaecb4e5d948a182
 002F000E,2,002F000C,4,arm,002F0008,000094e5,ARM instruction reached from prologue or reset control flow,b9574cb8afffbd359e7fa00af95697c81b2f4dcfe231a8e0a72f11b62f240fc3
 002F0010,8,002F0010,8,arm,002F000C,010015e3,ARM instruction reached from prologue or reset control flow,3838cc757da90e12782a9435d9464c7a8fc36f3dd7a5ec143beb4bbaf01f3122
 002F0018,2,002F0018,4,arm,002F0014,c50080e0,ARM instruction reached from prologue or reset control flow,0298d122906dcfc10892cb53a73992fc5b9f493ea4c9badb27b791b4127a7fe7
@@ -333,7 +320,7 @@ original,size,corrected,corrected_size,mode,evidence_address,evidence_word,reaso
 00310010,16,00310010,16,arm,0031000C,1c2082e2,ARM instruction reached from prologue or reset control flow,8eb9fd8ac89b3499374aa9bfd6b71544fba4d140da75f843670dd6a8a2ba80dc
 00310020,8,00310020,8,arm,0031001C,000090e5,ARM instruction reached from prologue or reset control flow,07929a0492a712999911c00a3c2c7b324b3998df00697ecc8de45d88ae2febb6
 0031002C,4,0031002C,4,arm,00310028,002090e5,ARM instruction reached from prologue or reset control flow,8742b09e40eb6248d019aa401b739428a9e1e9c572ac8fc89de42a05dfe6be2a
-00310030,4,00310030,4,arm,0031002C,000ad1ed,ARM instruction reached from prologue or reset control flow,7c71f0329265125ff482a8e2cdcacdccf2ee884421ce84192270bf443228bb87
+00310030,12,00310030,12,arm,0031002C,000ad1ed,ARM instruction reached from prologue or reset control flow,994b86565bf875b3d23c8baff188f6b39fa5c772da9844276fb86ec00ccee952
 0031003C,52,0031003C,52,arm,00310038,041a92ed,ARM instruction reached from prologue or reset control flow,95c975c678ec224cfe7f62f0e5e124bc9a7c37aa77f24930a13f76b128c71e54
 00310070,4,00310070,4,arm,00310070,f05f2de9,ARM instruction reached from prologue or reset control flow,9421f9efced3482691095541210a0b4e07fa899a6e0ec0074f8fb194eeadf605
 0031305E,186,0031305C,188,arm,00313058,2600000a,ARM instruction reached from prologue or reset control flow,e8621440b025a2eb1dc75b1dd3e8bf890887f3a1212e42e7c7045cc710c99b28
