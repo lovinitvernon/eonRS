@@ -35,7 +35,7 @@ feature `gpu` (which implies `pica-sw`), selected at run time by `eonrs-boot --g
 |---|---|
 | `launcher/` | .NET WPF player launcher (`Services/BridgeClient.cs` talks to `eonrs-cli`, `Services/BootLauncher.cs` builds and launches `eonrs-boot` for Play and opt-in Developer Tools, `WorkPaths.cs` mirrors the loader's paths). |
 | `dev-play.bat` | Builds the developer binary (release, lifted, feature `dev`) and plays `--window --dev-record`; asks once for the game folder (`dev-play.local.ini`, gitignored). See `docs/dev-play.md`. |
-| `scripts/` | One-off verification scripts (Thumb atlas audit, `arm_ref` vs Unicorn) and release packaging. |
+| `scripts/` | One-off verification scripts (Thumb atlas audit, `arm_ref` vs Unicorn), release packaging, and the read-only Obsidian note exporter (`export_obsidian_notes.py`: Bug Lab registry, repository docs and Game Knowledge records, Launcher captures). |
 | `config/` | Checked-in configuration. |
 | `docs/` | `translator.md` (lifter, runtime and boot design, step history), `plan.md`, `mods.md`, this map and `PROJECT_STATE.md`. |
 | `.cargo/config.toml` | Includes the gitignored `config.local.toml` (target dir, env vars), `rust-lld` linker, the `cargo lift` alias. |
