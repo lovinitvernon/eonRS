@@ -29,11 +29,11 @@ The milestones run in this order. Completing native Play comes first. Recovering
 
 | Area | Recorded evidence | Open gate |
 | --- | --- | --- |
-| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. | Build the corrected windowed release once its dependency is available. Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
+| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. | Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
 | Mod | Earlier packaged play and isolated profile reload validated the RomFS overlay and saved mod order. | Repeat enabled/disabled overlay and profile persistence checks on the corrected windowed build. Legacy display and code-mod gates remain open. |
 | Renderer | The known-good package completed an overworld and battle baseline. Opening worker comparisons and the remaining-list spike are recorded in the scene investigation. | Compare worker counts in overworld and battle with isolated outputs. Confirm rendering correctness and live pacing before changing defaults. |
 | Learn | Synthetic v2 intake deduplicated repeated evidence and recognized a known slowdown. | Complete an opt-in packaged session and verify automatic post-exit intake, retained evidence, build/profile/mod identity, and duplicate handling. |
-| Improve | Archived AMX coverage and Cycle 11 callsite witness lookup are available. | Reconcile native symbols and remaining evidence streams into the existing Atlas and Game Knowledge. Establish regression budgets and resolve the outstanding workspace test gate. |
+| Improve | Archived AMX coverage and Cycle 11 callsite witness lookup are available. | Reconcile native symbols and remaining evidence streams into the existing Atlas and Game Knowledge. Establish regression budgets. The workspace test gate passed on 2026-12-17 (150 tests). |
 
 Manual entry points are in the [README](../README.md), [scene replay and capture
 guide](research/investigations/scene-performance.md#replay-and-player-captures), and
@@ -218,7 +218,7 @@ See the [independence validation record](history/workspace-reconciliation.md#leg
 
 - [x] Compare the December 7 and current tables, batch-review all 11 missing dispatch destinations, and add the ORAS Decomp `lift_compat.py` preflight. The inventory review verified 15 of 16 starts. A targeted walk resolved the exit at `0x0012F9B8` for the held start at `0x0012F348`.
 - [x] Accept the regenerated Alpha Sapphire table in the isolated native house replay. The compatibility preflight reported zero formerly covered ARM destinations needing review. The software-rendered release lifted all 96,168 attempted functions and reached VBlank 12700 with a multicolour top screen.
-- [ ] Validate the corrected lift in the windowed Launcher before promoting it. The windowed release requires uncached `getrandom 0.4.4`, and this session could not resolve crates.io. The earlier workspace test stopped in `eonrs-diff` because a Thumb correction expected a 4-byte source row and found 12 bytes in the previous table.
+- [ ] Validate the corrected lift in the windowed Launcher before promoting it. On 2026-12-17 crates.io resolved and the Thumb atlas corrections were regenerated against oras-decomp's F6 table (637 rows; `0x00310030` is now a 12-byte ARM correction), which cleared the `eonrs-diff` stale-correction stop. `cargo test --workspace` passed 150 tests. A fresh lift (95,282 functions, 16 shards) and `cargo build --release -p eonrs-boot --features window` succeeded. A windowed `--gpu` run with audio enabled lifted all 95,282 attempted functions with 0 failures. It opened the 48 kHz stereo stream and held 59.6–59.7 fps at 99–100% speed to the deliberate stop at VBlank 961, with 3,270 DSP audio frames. Remaining: packaged Launcher Play and an audible check in the owner's session.
 
 The packaged GPU replay reconfirmed opening slowdown on a repeat launch.
 See [scene performance](research/investigations/scene-performance.md) for the measured

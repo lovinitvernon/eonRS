@@ -30,6 +30,8 @@ settings, mod and recovery fixtures byte for byte.
 
 _Last updated: 2026-12-17._
 
+The corrected windowed release (Thumb corrections regenerated for the F6 table) built and ran lifted with `--gpu` and audio at 59.6 fps, 99-100% speed, to VBlank 961 with 0 lift failures. Packaged Launcher Play remains the open gate.
+
 The packaged Launcher saved a performance capture from isolated Play. Live title and opening samples showed uneven presentation and slow guest VBlanks, with no sequence gaps or repeated handoffs in the measured windows. Controlled live overworld and audio comparisons remain open. See [scene performance](research/investigations/scene-performance.md).
 
 The warm opening follow-up measured CPU-side vertex work, triangle setup and texture read-back separately. The first headless field/battle pass saw mean wall times of 11.49 and 30.85 ms/VBlank, respectively. Single-capture and bulk intake passed synthetic checks using the existing gameplay registry. Packaged v2 intake validation is tracked in the [roadmap](ROADMAP.md#learn-acceptance).
