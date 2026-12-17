@@ -355,6 +355,20 @@ Retirement gates (2026-12-16):
 - [x] **Independence check.** With the workspace renamed away: see the validation record below.
 - [ ] **Owner approval to delete.** The workspace stays renamed, not deleted, until the owner approves.
 
+**Validation record (2026-12-16).** The workspace and its worktree folder were renamed to `eonRS.retired-2026-12-16` and `eonRS.worktrees.retired-2026-12-16`; nothing recreated the old paths. With them gone:
+
+| Check | Result |
+| --- | --- |
+| Lift (`cargo lift`) | Completed in under a minute from the prepared data and `oras-decomp`'s function table. |
+| Build | `cargo build --release -p eonrs-boot -p eonrs-cli` recompiled the lifted shards and boot (about 7.5 min); the WPF Launcher Release build passed with 0 warnings. |
+| Tests | `eonrs-atlas`, `eonrs-loader` (including `no_abs_paths`), `eonrs-mods` and `eonrs-cli`: 34 passed, 0 failed. |
+| Install | `scripts/install-local-player.ps1` installed a checksum-verified player into a scratch folder. |
+| Run | The scratch-installed `eonrs-boot` (player build, rendering) and a fresh lean build each played `replays/01-house.txt` to its VBlank 12700 stop: lifted, 0 lift failures, no unimplemented service call. The scratch-installed Launcher opened its window and closed cleanly. |
+| Player data | The installed players, Launcher settings, saves and Save Sanctuary backups (29 files) were byte-identical before and after. No player mods were installed; the legacy `mods/` held only its README. |
+| Recovery | The bundle restores the legacy tree with an identical index (477 files); the AMX recovery passes from the bundle; oras-modkit regenerates byte-identical output from this repository's records. |
+
+Found during validation, not caused by the retirement: a lift from `oras-decomp`'s current function table (67,061 rows since its 14 December reclassification) builds, but boot stops at an unregistered call target (`main:0x0016C418`) before VBlank 12700. The working lift uses the 7 December table (`ea1a791`, 105,846 lifted functions). Until the lifter handles the reclassified table, lift with `ORAS_DECOMP_DIR` pointing at a copy of that table.
+
 ## Recovery and retirement checklist
 
 - [x] **Identify superseded architecture.** The Git lifter, boot runner, HLE, PICA renderers and live window own native execution. The legacy Zakuro host build chain and historical owned-runtime prototypes have no production role in the Git roadmap. The existing Rust bridge and WPF Launcher own the player entry point.
