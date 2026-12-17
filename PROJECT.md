@@ -75,4 +75,5 @@ dotnet build launcher/EonRS.Launcher.csproj -c Release --no-restore
 | [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md) | Detailed milestone, boot frontier, and open bugs table |
 | [docs/CODEMAP.md](docs/CODEMAP.md) | Crate and folder ownership |
 | [docs/translator.md](docs/translator.md) | Deep design log and step-by-step engineering history |
+| [docs/GAME_KNOWLEDGE.md](docs/GAME_KNOWLEDGE.md) | Authoritative summary of game internals knowledge, with static, native, historical and outside evidence separated |
 | [docs/dev-play.md](docs/dev-play.md) / [docs/mods.md](docs/mods.md) | Replay recording & verification guide; mod format and hub guide |
