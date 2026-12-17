@@ -1,0 +1,2165 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0000c400",
+      "kind": "function",
+      "name": "Write two through pointer field at +4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads a guest pointer at input r0+0x04, stores the 32-bit constant 2 at that pointer+0xBFC, and returns guest r0=2 with r1 holding the loaded pointer.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 50176,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0000C400",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code464.o)",
+          "location": "m079_f_0000C400 @ 0x0000C400",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0000C400) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0000C400.disasm.txt",
+          "sha256": "1699fb3da913fa3fb1c53252c2a0409b9df235152880fad646e485fed23528b5",
+          "description": "Complete lifted x86-64 disassembly inspected, including entry/resume guards, memory fallbacks and all return/dispatch paths. Reads a guest pointer at input r0+0x04, stores the 32-bit constant 2 at that pointer+0xBFC, and returns guest r0=2 with r1 holding the loaded pointer."
+        }
+      ],
+      "uncertainty": "Object type, field meaning, pointer validity, runtime callers and lifetime are unknown; constant 2 is not assigned a gameplay meaning."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0000b160",
+      "kind": "function",
+      "name": "Indirect branch through module slot +0x1EC",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "The normal entry at DllSangoZukan+0xB160 flows into the lifted block at +0x1E8, reads a 32-bit destination from module base+0x1EC, derives instruction mode from bit zero, aligns the PC and dispatches the resulting destination.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 45408,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0000B160",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code464.o)",
+          "location": "m079_f_0000B160 @ 0x0000B160",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0000B160) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0000B160.disasm.txt",
+          "sha256": "55b155b45e5e524e1abf01cf8560c0318287f443b6031986b549a79000382ae2",
+          "description": "Complete lifted x86-64 disassembly inspected, including entry/resume guards, memory fallbacks and all return/dispatch paths. The normal entry at DllSangoZukan+0xB160 flows into the lifted block at +0x1E8, reads a 32-bit destination from module base+0x1EC, derives instruction mode from bit zero, aligns the PC and dispatches the resulting destination."
+        }
+      ],
+      "uncertainty": "The slot value and ultimate destination are runtime dependent and not established. Leaf flag means no indexed direct callees, not absence of indirect guest control transfer. Original name and gameplay purpose remain unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00010474",
+      "kind": "function",
+      "name": "Read unsigned byte at +0x36",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads the unsigned guest byte at input r0+0x36 into guest r0 and returns through LR.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 66676,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00010474",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m062_f_00010474 @ 0x00010474",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00010474) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00010474.disasm.txt",
+          "sha256": "e8d099b7f30318531746842429b9e59f182017fc72695d725a13abea9bc45601",
+          "description": "Complete lifted x86-64 disassembly inspected, including entry/resume guards, memory fallbacks and all return/dispatch paths. Loads the unsigned guest byte at input r0+0x36 into guest r0 and returns through LR."
+        }
+      ],
+      "uncertainty": "Object identity, field semantics, valid input lifetime and runtime use are unverified; no original function name is established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_0000c004",
+      "kind": "function",
+      "name": "DllPokeList object field cleanup and indirect tail dispatch",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "At module-relative entry 0xC004, branches into the 0x7E60 body: saves r4/lr, writes the word loaded from module+0x7E98 to [r0], and tests [r0+0xC]. If nonzero, passes that word to m062_f_0000067C, calls m062_f_00000184, and clears the original object field at +0xC. Restores r4/lr and the stack, returns the original object in r0, and transfers through the word at module+0x1D8.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 49156,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_0000C004",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code445.o)",
+          "location": "m062_f_0000C004 @ 0x0000C004",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_0000C004) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_0000C004.disasm.txt",
+          "sha256": "65d91bdb5036303ecd14e26d6a7dfb5b23b23aacdf281d7116d1c7af3560942a",
+          "description": "Complete lifted host disassembly inspected: At module-relative entry 0xC004, branches into the 0x7E60 body: saves r4/lr, writes the word loaded from module+0x7E98 to [r0], and tests [r0+0xC]. If nonzero, passes that word to m062_f_0000067C, calls m062_f_00000184, and clears the original object field at +0xC. Restores r4/lr and the stack, returns the original object in r0, and transfers through the word at module+0x1D8."
+        }
+      ],
+      "uncertainty": "Static operations only. Object class, field ownership, word at module+0x7E98 (possibly a dispatch-table pointer), effects of the two callees, and ultimate indirect destination are unverified. The cleanup shape does not prove destructor identity or memory deallocation. No runtime execution or cross-version equivalence was checked."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00004b2c",
+      "kind": "function",
+      "name": "DllPokeList zero-return stack restore epilogue",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads two 32-bit words from incoming guest sp+0x20/+0x24 into the state extension at +0x70 offsets +0x40/+0x44; restores r4-r8 from sp+0x28 through +0x38, sets r0 to zero and sp to incoming sp+0x40, then branches to the saved word at sp+0x3C with instruction-mode alignment.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 19244,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00004B2C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code443.o)",
+          "location": "m062_f_00004B2C @ 0x00004B2C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00004B2C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00004B2C.disasm.txt",
+          "sha256": "7c4c1534133b19a3021107ea9f75447d3df39760348ddde2d0575cd15b5d8c03",
+          "description": "Complete lifted host disassembly inspected: Reads two 32-bit words from incoming guest sp+0x20/+0x24 into the state extension at +0x70 offsets +0x40/+0x44; restores r4-r8 from sp+0x28 through +0x38, sets r0 to zero and sp to incoming sp+0x40, then branches to the saved word at sp+0x3C with instruction-mode alignment."
+        }
+      ],
+      "uncertainty": "This proves only an epilogue-like lifted entry and exact state/memory operations. The larger routine, original name, gameplay purpose, stack producer, extension-field semantics, caller identity and live reachability remain unverified; no runtime behavior was observed."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_0000c908",
+      "kind": "function",
+      "name": "DllPokeList zero-return r4-r9 stack epilogue",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Sets guest r0 to zero, restores r4-r9 from incoming guest sp+0x24 through sp+0x38, advances sp to incoming sp+0x40, and branches to the saved 32-bit word at incoming sp+0x3C with ARM/Thumb alignment.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 51464,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_0000C908",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code445.o)",
+          "location": "m062_f_0000C908 @ 0x0000C908",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_0000C908) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_0000C908.disasm.txt",
+          "sha256": "469843a3644686819f5336cbc3b1f258c864cd3dcb30ea3ce6d5b5bf759f7ee6",
+          "description": "Complete 288-line lifted disassembly inspected: Sets guest r0 to zero, restores r4-r9 from incoming guest sp+0x24 through sp+0x38, advances sp to incoming sp+0x40, and branches to the saved 32-bit word at incoming sp+0x3C with ARM/Thumb alignment."
+        }
+      ],
+      "uncertainty": "Static lifted-entry operations only. The containing original routine, stack producer, original name, gameplay purpose, caller identity, saved branch destination and runtime reachability remain unknown. An epilogue-like shape does not establish the semantics of the larger routine or cross-version equivalence."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00009f94",
+      "kind": "function",
+      "name": "DllPokeList zero-return r4-r10 stack epilogue",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Sets guest r0 to zero, restores r4-r10 from incoming guest sp+0x20 through sp+0x38, advances sp to incoming sp+0x40, and branches to the saved 32-bit word at incoming sp+0x3C with ARM/Thumb alignment.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 40852,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00009F94",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code445.o)",
+          "location": "m062_f_00009F94 @ 0x00009F94",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00009F94) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00009F94.disasm.txt",
+          "sha256": "dca0020e3b7ed7dd7d2fb336bc8ff05fb13b4ca167f018ad9d665583124371a1",
+          "description": "Complete 319-line lifted disassembly inspected: Sets guest r0 to zero, restores r4-r10 from incoming guest sp+0x20 through sp+0x38, advances sp to incoming sp+0x40, and branches to the saved 32-bit word at incoming sp+0x3C with ARM/Thumb alignment."
+        }
+      ],
+      "uncertainty": "Static lifted-entry operations only. The containing original routine, stack producer, original name, gameplay purpose, caller identity, saved branch destination and runtime reachability remain unknown. An epilogue-like shape does not establish the semantics of the larger routine or cross-version equivalence."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00004e74",
+      "kind": "function",
+      "name": "Zero-return epilogue restoring r4-r5 and extension words",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads two words at incoming sp+0x24/+0x28 into extension offsets +0x40/+0x44 through CpuState+0x70; restores r4/r5 from sp+0x2C/+0x30, sets r0=0, advances sp by 0x38 and branches to the saved word at sp+0x34.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 20084,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00004E74",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code443.o)",
+          "location": "m062_f_00004E74 @ 0x00004E74",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00004E74) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00004E74.disasm.txt",
+          "sha256": "d165b6cfde60f4b960c8cbd9372e4f871abdff757962c9dd8feecbb4536758c5",
+          "description": "Complete lifted disassembly inspected, including guards, fallbacks and returns. Reads two words at incoming sp+0x24/+0x28 into extension offsets +0x40/+0x44 through CpuState+0x70; restores r4/r5 from sp+0x2C/+0x30, sets r0=0, advances sp by 0x38 and branches to the saved word at sp+0x34."
+        }
+      ],
+      "uncertainty": "The surrounding routine, stack producer, extension-field meaning, original name, runtime callers and gameplay purpose remain unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00000ff8",
+      "kind": "function",
+      "name": "Clear two bytes and three words at object offsets",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Zeros bytes at input r0+0x10/+0x11 and 32-bit words at +0x14/+0x18/+0x1C, sets guest r1=0, preserves r0 and returns through LR.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 4088,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00000FF8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code462.o)",
+          "location": "m079_f_00000FF8 @ 0x00000FF8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00000FF8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00000FF8.disasm.txt",
+          "sha256": "e80149d5084ab7981c59cad02ba67c9fe51ce021b75568046385e3af36d18df2",
+          "description": "Complete lifted disassembly inspected, including guards, fallbacks and returns. Zeros bytes at input r0+0x10/+0x11 and 32-bit words at +0x14/+0x18/+0x1C, sets guest r1=0, preserves r0 and returns through LR."
+        }
+      ],
+      "uncertainty": "Object identity, field meanings, allocation size, lifetime and runtime reachability are unknown; the zeroing alone does not establish constructor or reset semantics."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_0000ca64",
+      "kind": "function",
+      "name": "Store byte at r4+0x36 and return one from stack epilogue",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores the low byte of incoming guest r5 at guest address r4+0x36, restores r4-r9 from incoming sp+0x24 through sp+0x38, advances sp by 0x40, sets r0=1 and branches to the saved word at incoming sp+0x3C.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 51812,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_0000CA64",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code445.o)",
+          "location": "m062_f_0000CA64 @ 0x0000CA64",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_0000CA64) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_0000CA64.disasm.txt",
+          "sha256": "262912de1c1d031f92f56043c71f6af67e0d1993fca90339ad5912e292092348",
+          "description": "Complete 295-line lifted x86-64 disassembly inspected: byte store through r4+0x36 followed by r4-r9 restoration, sp advance by 0x40, r0=1 and saved-PC return, including memory and dispatch fallback paths."
+        }
+      ],
+      "uncertainty": "Only the lifted entry operations are established. The surrounding routine, object identity, byte-field meaning, source of r4/r5 and stack contents, original function name, runtime reachability and gameplay meaning of return value 1 remain unknown. No runtime or cross-version verification was performed."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00002040",
+      "kind": "function",
+      "name": "DllPokeList zero-return r4-r6 stack epilogue",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Sets guest r0 to zero, restores r4-r6 from incoming guest sp+8/+0xC/+0x10, advances sp by 0x18 and branches to the saved 32-bit target at incoming sp+0x14 with ARM/Thumb alignment.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 8256,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00002040",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code442.o)",
+          "location": "m062_f_00002040 @ 0x00002040",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00002040) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00002040.disasm.txt",
+          "sha256": "c65564869e92978518631d275d6c244b88240e6addddc639bead9d77f5456db4",
+          "description": "Complete lifted disassembly inspected: Sets guest r0 to zero, restores r4-r6 from incoming guest sp+8/+0xC/+0x10, advances sp by 0x18 and branches to the saved 32-bit target at incoming sp+0x14 with ARM/Thumb alignment."
+        }
+      ],
+      "uncertainty": "The observed entry is epilogue-like, but its original enclosing routine, stack producer, callers, gameplay meaning and live reachability remain unverified. No runtime or cross-version evidence was obtained."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_000263b4",
+      "kind": "function",
+      "name": "DllSangoZukan word setter at object offset 0x5C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores the incoming guest r1 as a 32-bit word at guest address r0+0x5C, leaves guest r0 unchanged, and returns through guest lr with instruction-mode alignment.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 156596,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_000263B4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code471.o)",
+          "location": "m079_f_000263B4 @ 0x000263B4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_000263B4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_000263B4.disasm.txt",
+          "sha256": "82d8db3e868106c6abe9a331b19f0675cac9172fefa8fb497a65c9a061695399",
+          "description": "Complete lifted disassembly inspected: Stores the incoming guest r1 as a 32-bit word at guest address r0+0x5C, leaves guest r0 unchanged, and returns through guest lr with instruction-mode alignment."
+        }
+      ],
+      "uncertainty": "Only the word-store operation is established. Object class, field meaning, valid values, caller identity, object lifetime and runtime reachability are unknown. DllSangoZukan ownership does not establish a particular Pokedex property; no cross-version equivalence is claimed."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.guest_state_memory_update_003b7b9c",
+      "kind": "function",
+      "name": "Guest-state memory update routine",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads guest CPU-state and memory-interface fields, performs four 32-bit guest-memory stores, then updates guest-state registers through a staged helper/continuation path.",
+      "original_name": "Unknown; external lead label is unconfirmed",
+      "address": {
+        "space": "static_guest",
+        "value": 3898268,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_003B7B9C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kItemDataInitialize (line 95)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_003B7B9C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_003B7B9C.disasm.txt",
+          "sha256": "17a6479bec050e53352f2117e4b20a358b0c44341d65fd01f4e7379da023363a",
+          "description": "Complete 658-line lifted disassembly inspected and SHA-256 verified; observes four 32-bit guest-memory stores, guest-state updates, and three direct callees."
+        }
+      ],
+      "uncertainty": "The original function identity, stored data structure and field meanings, runtime callers, and object lifetime are not established. The kItemDataInitialize Sango label is an address lead only; indirect transfer targets are not resolved as direct callees."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0000d0a0",
+      "kind": "function",
+      "name": "Guest-memory word read/write routine",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads guest CPU-state and memory-interface fields, writes four 32-bit values through a guest-memory pointer, performs a 32-bit memory read, and dispatches through six direct helpers.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 53408,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0000D0A0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code465.o)",
+          "location": "m079_f_0000D0A0 @ 0x0000D0A0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0000D0A0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0000D0A0.disasm.txt",
+          "sha256": "4b81f4ee4825f052ad867a13abbaf38a6716db9f865f21f0596e795d8ceb45ac",
+          "description": "Complete 1,130-line lifted disassembly inspected and SHA-256 verified; observes four 32-bit guest-memory stores, one 32-bit read, and six direct callees."
+        }
+      ],
+      "uncertainty": "The meanings of the accessed guest fields and data structures, helper semantics beyond their direct call identities, runtime callers, and object lifetime are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_000196e4",
+      "kind": "function",
+      "name": "Guest-memory word writer",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads guest CPU-state and memory-interface fields, writes two 32-bit values through a guest-memory pointer, updates guest state, and uses six direct helper callees.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 104164,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_000196E4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_000196E4 @ 0x000196E4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_000196E4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_000196E4.disasm.txt",
+          "sha256": "fb8e31b842cc28265838b8c50a537cde0800f720fc096d7972c1a4569e9afaa2",
+          "description": "Complete 757-line lifted disassembly inspected and SHA-256 verified; observes two 32-bit guest-memory stores, state updates, and six direct callees."
+        }
+      ],
+      "uncertainty": "The meanings of the written guest data and state fields, helper semantics beyond their direct call identities, runtime callers, and object lifetime are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0001f840",
+      "kind": "function",
+      "name": "Guest-memory transfer routine",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads guest CPU-state and memory-interface fields, writes four 32-bit values through a guest-memory pointer, reads a 32-bit value, and dispatches through eight direct helpers.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 129088,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0001F840",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code469.o)",
+          "location": "m079_f_0001F840 @ 0x0001F840",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0001F840) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0001F840.disasm.txt",
+          "sha256": "0dc551a0a4da4ba392569402dee6636c1f9f4ecbdb9d1f2a987b8d0bdf16e64e",
+          "description": "Complete 2,291-line lifted disassembly inspected and SHA-256 verified; observes four 32-bit guest-memory stores, a 32-bit read, and eight direct callees."
+        }
+      ],
+      "uncertainty": "The meanings of the transferred guest data and state fields, helper semantics beyond their direct call identities, runtime callers, and object lifetime are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00012a08",
+      "kind": "function",
+      "name": "Guest-state table dispatch routine",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads guest CPU-state fields and four byte values, performs an indirect table jump, calls five direct helpers, and has an error path that stores 3 at +0x4C and returns -1.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 76296,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00012A08",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code466.o)",
+          "location": "m079_f_00012A08 @ 0x00012A08",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00012A08) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00012A08.disasm.txt",
+          "sha256": "f9022af36253be6fc5aebf9f9b7da068569838ec83324c9392e08e0de9d25d43",
+          "description": "Complete 1,023-line lifted disassembly inspected and SHA-256 verified; observes byte-field table dispatch, the error return path, and five direct callees."
+        }
+      ],
+      "uncertainty": "The table contents, indirect target identities, meanings of the guest-state fields, runtime callers, and object lifetime are not established; the indirect jump is not an Atlas direct callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.kplaycry",
+      "kind": "function",
+      "name": "kPlayCry",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "f_004500C0 takes 5 arguments (r0..r3 and one stack argument), validates voice slot bounds and species/form/cry-kind indices against literal-pool tables (0x00450220..0x0045022C), allocates/resolves a cry controller via f_0012BCA4 and an indirect vtable[0x34] call, checks slot state bytes at +0x18 and +0x6d, optionally calls f_0010D018 when state is 4 or 5, calls f_0044CC78 to load cry files, marks the slot state (+0x18=2, +0x19=arg4, +0x6c=1), and returns 1 (or 0/2 on early exit).",
+      "original_name": "kPlayCry",
+      "address": {
+        "space": "static_guest",
+        "value": 4522176,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_004500C0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kPlayCry (line 191)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_004500C0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_004500C0.disasm.txt",
+          "sha256": "79bbddb146cfc8b4be296af769bd9c65242a680dbe634fb2cce0b94c054aca09",
+          "description": "Complete host x86-64 disassembly (1853 lines) confirms 5-arg cry playback validation, slot/table lookups, indirect vtable+0x34 call, and direct calls to f_0012BCA4, f_0010D018, and f_0044CC78."
+        }
+      ],
+      "uncertainty": "Static disassembly does not establish runtime callers, the concrete target of the indirect vtable+0x34 call on the object returned by f_0012BCA4, runtime contents of literal-pool globals at 0x00450220..0x0045022C or object lifetimes, nor whether the original developer symbol name was kPlayCry or kSoundPlayPokemonCry."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00018e38",
+      "kind": "function",
+      "name": "Word lookup through object field at +0x20",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Starts a chain of 32-bit guest reads at incoming r0+0x20 and returns a word read through the resulting address in r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 101944,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00018E38",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00018E38 @ 0x00018E38",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00018E38) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00018E38.disasm.txt",
+          "sha256": "8dffabfcec276f36ef6e8aed0cfc6754c3409fdcd242c1058d14d6064d982240",
+          "description": "Complete 127-line lifted disassembly checked for the dependent 32-bit reads and final write to guest r0."
+        }
+      ],
+      "uncertainty": "The object type, field meanings, runtime reachability, and lifetime of the pointed-to data are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00027ab8",
+      "kind": "function",
+      "name": "Initialize guest fields from r1 and r2",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Initializes guest memory relative to r0, including zeroing a byte and a word and storing the incoming r1 and r2 words.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 162488,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00027AB8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code471.o)",
+          "location": "m079_f_00027AB8 @ 0x00027AB8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00027AB8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00027AB8.disasm.txt",
+          "sha256": "9b7554ce2acff7552f1bb4717e5eacd9eed3872ab99535ae7d2d00431fca0f8a",
+          "description": "Complete 245-line lifted disassembly checked for the r0-relative byte and word stores and the incoming register sources."
+        }
+      ],
+      "uncertainty": "The object type, field meanings, runtime callers, and the purpose of the additional module-relative word read are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_0001082c",
+      "kind": "function",
+      "name": "Guest word and packed halfword writer",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Builds a packed value from r1 and writes a 32-bit word and a 16-bit halfword through the guest-memory interface using a destination based on r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 67628,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_0001082C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m062_f_0001082C @ 0x0001082C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_0001082C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_0001082C.disasm.txt",
+          "sha256": "5d1a20084d467cbd700069f81acba76676b1b7e7438f638520cf294fbcd00652",
+          "description": "Complete 142-line lifted disassembly checked for the shift/OR packing and the two store widths."
+        }
+      ],
+      "uncertainty": "The meaning of the packed data, any caller constraints on r1, and destination buffer ownership and lifetime are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00010818",
+      "kind": "function",
+      "name": "Copy a guest word and adjacent halfword",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies a 32-bit word and the following 16-bit halfword from the guest address in r1 to the guest address in r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 67608,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00010818",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m062_f_00010818 @ 0x00010818",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00010818) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00010818.disasm.txt",
+          "sha256": "f72f6c33004e7430a03c026648c37a097c06272d34fab64e7cfb8f5f7038d969",
+          "description": "Complete 221-line lifted disassembly inspected for the word and halfword copies, guest register updates, and host-memory fallback paths."
+        }
+      ],
+      "uncertainty": "The source and destination types, field meanings, overlap guarantees, and runtime caller expectations are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00010844",
+      "kind": "function",
+      "name": "Fill two guest words with a repeated byte",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Repeats the low byte of guest r1 across a 32-bit word and writes that word to the guest addresses r0 and r0+4.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 67652,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00010844",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m062_f_00010844 @ 0x00010844",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00010844) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00010844.disasm.txt",
+          "sha256": "b19c76a14f811515fe5047c2616a834eb8a28dc645c0fb99103f0b2be1c2cb02",
+          "description": "Complete 142-line lifted disassembly inspected for the byte replication and both word stores, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The destination object's type and lifetime, the meaning of the fill byte, and the circumstances in which runtime callers use this routine are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00001908",
+      "kind": "function",
+      "name": "Test guest arguments for 716 and zero",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On normal completion, returns 1 in guest r0 if incoming r0 is 716 and incoming r1 is zero, and returns 0 otherwise.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 6408,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00001908",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code462.o)",
+          "location": "m079_f_00001908 @ 0x00001908",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00001908) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00001908.disasm.txt",
+          "sha256": "74b1f514d585471e1b7951a1759aaaaa7da3d76c52d26ce3454b5500f35be49c",
+          "description": "Complete 93-line lifted disassembly inspected for the constant comparison, conditional 32-bit zero test, and Boolean result in guest r0."
+        }
+      ],
+      "uncertainty": "The game-level meaning of the constant 716, the role of r1, and the runtime conditions under which callers reach this predicate are unconfirmed."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0002a898",
+      "kind": "function",
+      "name": "Test guest word at r0+0x70 for zero",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads the 32-bit guest word at r0+0x70 and returns 1 in r0 when it is zero, otherwise 0; flags are set as for a compare against 0 before returning through lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 174232,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0002A898",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code471.o)",
+          "location": "m079_f_0002A898 @ 0x0002A898",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0002A898) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0002A898.disasm.txt",
+          "sha256": "3291a4e1fd2cdb42cdc61f1823eb38a24bd20d62f8bc82f9d342677e011958d7",
+          "description": "Complete 108-line lifted disassembly inspected for the +0x70 field load, r0 result, CPSR updates, and lr return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The object type behind r0, the meaning of the field at +0x70, the reason callers test it against zero, and runtime caller context are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0002a8ac",
+      "kind": "function",
+      "name": "Test guest word at r0+0x70 for value 4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads the 32-bit guest word at r0+0x70 and returns 1 in r0 when it equals 4, otherwise 0; flags are set as for a compare against 4 before returning through lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 174252,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0002A8AC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code471.o)",
+          "location": "m079_f_0002A8AC @ 0x0002A8AC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0002A8AC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0002A8AC.disasm.txt",
+          "sha256": "3fe12517467f361abc6354f6495b36280535eee642d18fa2fc139d862e7d2256",
+          "description": "Complete 114-line lifted disassembly inspected for the +0x70 field load, r0 result, CPSR updates, and lr return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The object type behind r0, the meaning of the field at +0x70 and of the value 4, and runtime caller context are unknown; it shares the field offset with neighbouring m079_f_0002A898, but no shared type is proven."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.kcalcmaxhp",
+      "kind": "function",
+      "name": "Compute HP-style stat with r0 == 0x124 special case",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Returns 1 in r0 when r0 equals 0x124; otherwise computes uxth(high32((r3 + 2*r2 + stack_word/4) * r1 * lit) + r1 + 10), where stack_word is the 32-bit word at guest sp and lit is the 32-bit word at guest 0x001690FC.",
+      "original_name": "kCalcMaxHp",
+      "address": {
+        "space": "static_guest",
+        "value": 1478856,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_001690C8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kCalcMaxHp (line 41)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_001690C8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_001690C8.disasm.txt",
+          "sha256": "d6a295fba1c59aaa403e5223fd32ea11d509003fde45c6c89c4f3d3ca799cbe5",
+          "description": "Complete 177-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The literal at 0x001690FC was not read; its value is assumed to be a reciprocal constant only by shape, so division by 100 is not proven. The arithmetic matches the shape of the Gen 6 HP formula with r0 as species (0x124 = 292, national dex Shedinja), r1 level, r2 base stat, r3 IV and the stack word EV, but those parameter identities and caller context are unverified hypotheses."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.kdataaccessorinitialize",
+      "kind": "function",
+      "name": "Initialize two words and two flag bytes at r0+4..r0+0xD",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores r2 to [r0+4], r1 to [r0+8], byte 1 to [r0+0xC] and byte 0 to [r0+0xD], then sets r3 = 0 and r12 = 1 before returning.",
+      "original_name": "kDataAccessorInitialize",
+      "address": {
+        "space": "static_guest",
+        "value": 1229500,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_0012C2BC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kDataAccessorInitialize (line 34)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_0012C2BC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_0012C2BC.disasm.txt",
+          "sha256": "7e1ea69fdc2ed2b1681695c44349c1ff7b74e2df50aaf0ef0f4784c13bf87f17",
+          "description": "Complete 179-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The structure type at r0, the meaning of the two words and the two bytes at +0xC/+0xD, and runtime callers are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.kmotionisavailable",
+      "kind": "function",
+      "name": "Bounds-checked lookup in counted word table at r0+0x30",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads a table pointer from [r0+0x30]; returns 0 if it is null, if r1 < 2 (signed), or if the table count at [table] is below r1 (unsigned); otherwise returns the 32-bit word at table + r1*4 in r0.",
+      "original_name": "kMotionIsAvailable",
+      "address": {
+        "space": "static_guest",
+        "value": 3857840,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_003ADDB0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kMotionIsAvailable (line 187)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_003ADDB0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_003ADDB0.disasm.txt",
+          "sha256": "9a1e6eeb4060c4e331600e2210f6266846a57b8180f0723ac00ec6422d228e13",
+          "description": "Complete 232-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The owner type at r0, what the table holds, why indices below 2 are rejected, and runtime callers are unknown; the count-then-entries layout is inferred only from the observed loads."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_000197a0",
+      "kind": "function",
+      "name": "Set bit 0 of byte +0xB7 in two child objects from r1",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "For the object pointers at [r0+0x50] and then [r0+0x4C], replaces byte +0xB7 with (byte & 0xFE) | r1; returns r0 = second pointer, r1 = its new byte value, r2 = its cleared byte, r3 = the first object new byte value.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 104352,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_000197A0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_000197A0 @ 0x000197A0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_000197A0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_000197A0.disasm.txt",
+          "sha256": "c392126ee9d96ea45deedb1f4a7401d43707690da7c805ca1a47b86d5174a3c1",
+          "description": "Complete 264-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The types of r0 and of the two child objects, the meaning of bit 0 at +0xB7, and whether callers restrict r1 to 0/1 are unknown; higher bits of r1 would also be ORed into the stored byte."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00029b14",
+      "kind": "function",
+      "name": "Lazily set word pair at r0+0x70 to (1, 0) when zero",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads the 32-bit word at r0+0x70; if it is zero, writes 1 to [r0+0x70] and 0 to [r0+0x74] and sets r0 = r0+0x70, r1 = 1, r2 = 0; otherwise returns the word in r1. CPSR is set as for cmp word,#0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 170772,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00029B14",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code471.o)",
+          "location": "m079_f_00029B14 @ 0x00029B14",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00029B14) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00029B14.disasm.txt",
+          "sha256": "1a0675101c3d541282580007fa63c088a78f1b236724eeeaa08a78a75228bb99",
+          "description": "Complete 218-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The object type behind r0 and the meaning of the field pair at +0x70/+0x74 are unknown; neighbouring m079_f_0002A898 and m079_f_0002A8AC also read +0x70 in DllSangoZukan, but a shared type is not proven. Runtime callers are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0002a7c0",
+      "kind": "function",
+      "name": "Find first 32-byte entry whose byte +0x10 equals 1",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads count n from [r0+0x10] and array base from [r0+0x1C]; scans entries i = 0..n-1 of 32 bytes and returns r0 = 1 with r1 = i for the first entry whose byte at base + i*32 + 0x10 is 1, otherwise returns r0 = 0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 174016,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0002A7C0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code471.o)",
+          "location": "m079_f_0002A7C0 @ 0x0002A7C0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0002A7C0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0002A7C0.disasm.txt",
+          "sha256": "d6f251c6c6a6511e4892180ff9fb37bb310c6e14431232bd7b18754e4d63d66d",
+          "description": "Complete 286-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The owner object type, the 32-byte entry layout, and the meaning of byte +0x10 == 1 are unknown; runtime callers and whether count can be non-positive in practice are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00007bdc",
+      "kind": "function",
+      "name": "Map field at r0->+0x24->+0x58->+0x88 through 6-entry switch",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Follows r0 -> [+0x24] -> [+0x58] -> [+0x88] to a 32-bit value v; when v is 6 or more (unsigned) returns 6, otherwise dispatches through a 6-word literal jump table at module offset 0x7BF4 to return stubs producing 5, 2, 3, 0 or 1 in r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 31708,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00007BDC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code444.o)",
+          "location": "m062_f_00007BDC @ 0x00007BDC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00007BDC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00007BDC.disasm.txt",
+          "sha256": "2cf8cfd78e172191504b9dbcaeca89ad9069cb685d3c35004642b1c2d3574b7a",
+          "description": "Complete 289-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The literal-table contents at module offset 0x7BF4 were not read, so the exact mapping from each v in 0..5 to the returned constant is unverified. The object chain types and the meaning of v and of the returned category values are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00027dbc",
+      "kind": "function",
+      "name": "Initialize object header with module literal and two words",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the 32-bit word from the module-relative literal at 0x27DDC to [r0], byte 0 to [r0+4], r1 to [r0+8], r2 to [r0+0xC], and zero to [r0+0x10] and [r0+0x14]; leaves r0 unchanged, sets r3 = 0 and r12 = the literal value.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 163260,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00027DBC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code471.o)",
+          "location": "m079_f_00027DBC @ 0x00027DBC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00027DBC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00027DBC.disasm.txt",
+          "sha256": "e06776d7256d312092fa4dc2abcdc71f9f350ef7e558ad14b2f479108a08a5aa",
+          "description": "Complete 272-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The literal is plausibly a vtable or type-descriptor address because it is stored at offset 0 like a constructor, but its relocated value and the class identity are not verified. The meaning of the byte at +4 and the words at +8..+0x14 and runtime callers are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.kutilstoshiny",
+      "kind": "function",
+      "name": "kUtilsToShiny",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Computes x = lo16(r0) ^ hi16(r0) ^ hi16(r1) ^ lo16(r1); if x < 16 returns r1 unchanged in r0, otherwise returns ((lo16(r0) ^ hi16(r0) ^ lo16(r1)) << 16) | lo16(r1), so the returned value XORs to zero with r0 under the same 16-bit fold.",
+      "original_name": "kUtilsToShiny",
+      "address": {
+        "space": "static_guest",
+        "value": 1478508,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00168F6C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kUtilsToShiny (line 50)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_00168F6C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_00168F6C.disasm.txt",
+          "sha256": "098958adbe1e192c93b6dc3d020974b6c0769af62d4afa16667dba8a768c1b68",
+          "description": "Complete 298-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The external lead name kUtilsToShiny and the Gen 6 shiny rule (TID ^ SID ^ PID halves < 16) match this arithmetic, but treating r0 as the packed TID/SID and r1 as the PID is an inference from that match, not from observed callers. The >= 16 path after rewriting is arithmetically unreachable for the computed value, so its alternate register results are not described."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.kutilsgetpokemonminimumexperience",
+      "kind": "function",
+      "name": "kUtilsGetPokemonMinimumExperience",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Clamps unsigned r0 to at most 100 (kept in r1), loads a table pointer from [[literal 0x00168A40] + 0x1C], and returns the 32-bit word at table + 8 + clamped*4 in r0.",
+      "original_name": "kUtilsGetPokemonMinimumExperience",
+      "address": {
+        "space": "static_guest",
+        "value": 1477160,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00168A28",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kUtilsGetPokemonMinimumExperience (line 36)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_00168A28) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_00168A28.disasm.txt",
+          "sha256": "270f33c0055720839e1f08fce28af02d3f8548c1bebb15cb59dce32092837cb4",
+          "description": "Complete 351-line lifted disassembly inspected for every guest load/store, register result, CPSR update and return path, including host-memory fallbacks."
+        }
+      ],
+      "uncertainty": "The literal value at 0x00168A40, the owning object at +0x1C, and which growth-rate table is selected are not read statically; the external lead name kUtilsGetPokemonMinimumExperience is consistent with a per-level experience lookup but the caller-side growth-rate selection and the table contents are unverified. Whether 0x00176E54 belongs to a separate shared tail is not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.kcoredatagetitem",
+      "kind": "function",
+      "name": "kCoreDataGetItem",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Pushes r4 and lr, loads r0 = [r0+0xC], calls f_004D2650, zero-extends the low 16 bits of the returned r0, then pops r4 and pc.",
+      "original_name": "kCoreDataGetItem",
+      "address": {
+        "space": "static_guest",
+        "value": 5058708,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_004D3094",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/pokemon/address.h",
+          "location": "kCoreDataGetItem (line 129)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_004D3094) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_004D3094.disasm.txt",
+          "sha256": "f12d86fb0372ea16b8748f801211552fefd23f1862874e4bff450f6995a28b1c",
+          "description": "Complete 250-line lifted disassembly inspected for every guest stack save/restore, load, register result, CPSR update, call and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "The external lead name kCoreDataGetItem suggests the halfword is a held-item ID taken from a core-data object at [r0+0xC], but the object type and what f_004D2650 decodes are not verified here."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00019f50",
+      "kind": "function",
+      "name": "Call m079_f_00000C00(r5, 0) then unwind 0xC-byte frame and pop r4-r7, pc",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Sets r0 = r5 and r1 = 0, calls m079_f_00000C00, then discards 0xC bytes of stack, pops r4, r5, r6, r7 and pc, and returns the callee r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 106320,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00019F50",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00019F50 @ 0x00019F50",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00019F50) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00019F50.disasm.txt",
+          "sha256": "7ec5a3912365965f03c79fc5dfd379c4c137a4ac0144cc8d336247e7c7cd304a",
+          "description": "Complete 250-line lifted disassembly inspected for every guest stack save/restore, load, register result, CPSR update, call and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "This symbol starts mid-function: it assumes a frame built elsewhere (0xC bytes of locals above saved r4-r7, lr), so it is probably the tail of a larger function or a shared epilogue reached by a branch. The meaning of r5 and of m079_f_00000C00 is not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00022efc",
+      "kind": "function",
+      "name": "Call m079_f_00024928 then return whether word +0x60 is zero",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Pushes r4 and lr, keeps the incoming r0 in r4, calls m079_f_00024928, then returns r0 = 1 if [r4+0x60] is 0, else 0, with CPSR as for cmp value,#0, and pops r4 and pc.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 143100,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00022EFC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code470.o)",
+          "location": "m079_f_00022EFC @ 0x00022EFC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00022EFC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00022EFC.disasm.txt",
+          "sha256": "0da1b2ac7ed27d2d7ee56c4d51a48115532dbcba21396db2e406426378ab0b5c",
+          "description": "Complete 260-line lifted disassembly inspected for every guest stack save/restore, load, register result, CPSR update, call and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "The callee m079_f_00024928 is a deferred target with truncated evidence, so what it does to the object before the +0x60 test is unknown. The object type and the meaning of the word at +0x60 are not verified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00010634",
+      "kind": "function",
+      "name": "Adjust this by -0xC, call m062_f_00008FA0, then tail-jump via import veneer",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Pushes r4 and lr, subtracts 0xC from r0, calls m062_f_00008FA0 (return address module+0x10640), then pops r4 and lr and branches to the module+0x184 veneer, which loads its target from the literal at module+0x188.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 67124,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00010634",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m062_f_00010634 @ 0x00010634",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00010634) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00010634.disasm.txt",
+          "sha256": "35accba4a4553ba26b3f8d130c9bfec561a4e16b38b121ead292b2f930a14e8e",
+          "description": "Complete 301-line lifted disassembly inspected for every guest stack save/restore, load, register result, CPSR update, call and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "The pointer adjustment matches a multiple-inheritance this-thunk for a subobject at +0xC, but the class layout is not verified. The literal at module+0x188 is a CRO import relocation whose resolved target is not known statically, so the final tail-call destination is unverified. The m062_f_00008FA0 behavior is not described here."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m062_f_00010648",
+      "kind": "function",
+      "name": "Adjust this by -0xC, call m062_f_000066AC, then tail-jump via import veneer",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Pushes r4 and lr, subtracts 0xC from r0, calls m062_f_000066AC (return address module+0x10654), then pops r4 and lr and branches to the module+0x184 veneer, which loads its target from the literal at module+0x188.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 67144,
+        "module": "DllPokeList"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m062_f_00010648",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m062_f_00010648 @ 0x00010648",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m062_f_00010648) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m062_f_00010648.disasm.txt",
+          "sha256": "710c9a19a7ffd8004f3719f92ac39253ec5d27d912b0a0b734117152ed96080b",
+          "description": "Complete 301-line lifted disassembly inspected for every guest stack save/restore, load, register result, CPSR update, call and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "The pointer adjustment matches a multiple-inheritance this-thunk for a subobject at +0xC, but the class layout is not verified. The literal at module+0x188 is a CRO import relocation whose resolved target is not known statically, so the final tail-call destination is unverified. The m062_f_000066AC behavior is not described here."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_0000453c",
+      "kind": "function",
+      "name": "Call m079_f_00003734 then m079_f_000039D8 on r0 and return 1",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Pushes r4 and lr, keeps r0 in r4, calls m079_f_00003734(r0) and then m079_f_000039D8(r0) with the same r0, and returns r0 = 1 after popping r4 and pc.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 17724,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_0000453C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code463.o)",
+          "location": "m079_f_0000453C @ 0x0000453C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_0000453C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_0000453C.disasm.txt",
+          "sha256": "5ced7b5c2af35132770700e985669aadea07f2fec4472762c29ef3624641e4fa",
+          "description": "Complete 250-line lifted disassembly inspected for every guest stack save/restore, store, register argument, call, CPSR update and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "The object type passed in r0 and the roles of m079_f_00003734 and m079_f_000039D8 are not established; the constant 1 return suggests a success-style result but callers are not examined."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00019ef4",
+      "kind": "function",
+      "name": "Call C08(r5, 0x25, 0) and BF8(r5, 0x25, 0x1000, 0) then unwind frame",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "calls in order m079_f_00000C08(r5, 0x25, 0); m079_f_00000BF8(r5, 0x25, 0x1000, 0), then discards 0xC bytes of stack and pops r4-r7 and pc, returning the last callee r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 106228,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00019EF4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00019EF4 @ 0x00019EF4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00019EF4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00019EF4.disasm.txt",
+          "sha256": "def981f88b43d33c4085cc99a22ae1a745e5c8a24cce7c8daf203ff44988e172",
+          "description": "Complete 273-line lifted disassembly inspected for every guest stack save/restore, store, register argument, call, CPSR update and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "This symbol starts mid-function and relies on a stack frame built elsewhere, so it is probably the tail of a larger function or a shared epilogue reached by a branch. The callees are not described here; the immediate arguments look like resource or message identifiers and flags, but their meaning, and what r5 points to, are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00019e40",
+      "kind": "function",
+      "name": "Call C08(r5, 0x25, 1), C08(r5, 0x26, 0), BF8(r5, 0x25, 0x10, 0) then unwind frame",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "calls in order m079_f_00000C08(r5, 0x25, 1); m079_f_00000C08(r5, 0x26, 0); m079_f_00000BF8(r5, 0x25, 0x10, 0), then discards 0xC bytes of stack and pops r4-r7 and pc, returning the last callee r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 106048,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00019E40",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00019E40 @ 0x00019E40",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00019E40) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00019E40.disasm.txt",
+          "sha256": "c12c8d202937792e22cf611b5ba99b7b78ea4c016acaa4e3e2eb86847081f2af",
+          "description": "Complete 296-line lifted disassembly inspected for every guest stack save/restore, store, register argument, call, CPSR update and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "This symbol starts mid-function and relies on a stack frame built elsewhere, so it is probably the tail of a larger function or a shared epilogue reached by a branch. The callees are not described here; the immediate arguments look like resource or message identifiers and flags, but their meaning, and what r5 points to, are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00019e7c",
+      "kind": "function",
+      "name": "Call C08(r5, 0x25, 0), C08(r5, 0x26, 1), BF8(r5, 0x26, 0x10, 0) then unwind frame",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "calls in order m079_f_00000C08(r5, 0x25, 0); m079_f_00000C08(r5, 0x26, 1); m079_f_00000BF8(r5, 0x26, 0x10, 0), then discards 0xC bytes of stack and pops r4-r7 and pc, returning the last callee r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 106108,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00019E7C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00019E7C @ 0x00019E7C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00019E7C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00019E7C.disasm.txt",
+          "sha256": "194d36679a92dc354816b6642be16f5b6149bd56025ed3d6ec58d7c8ce509760",
+          "description": "Complete 296-line lifted disassembly inspected for every guest stack save/restore, store, register argument, call, CPSR update and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "This symbol starts mid-function and relies on a stack frame built elsewhere, so it is probably the tail of a larger function or a shared epilogue reached by a branch. The callees are not described here; the immediate arguments look like resource or message identifiers and flags, but their meaning, and what r5 points to, are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00019f64",
+      "kind": "function",
+      "name": "Store 0x1A at r5+0xE4 and call 488/750 with it, then unwind frame",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores the 32-bit constant 0x1A at r5+0xE4; then calls in order m079_f_00000488(r5, 0x1A, 0); m079_f_00000750(r5, 0x1A, 1), then discards 0xC bytes of stack and pops r4-r7 and pc, returning the last callee r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 106340,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00019F64",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00019F64 @ 0x00019F64",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00019F64) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00019F64.disasm.txt",
+          "sha256": "44e3875ad998980befc6c55e08dcbfd597462c419195e30fc67d8ecceaeb3f22",
+          "description": "Complete 295-line lifted disassembly inspected for every guest stack save/restore, store, register argument, call, CPSR update and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "This symbol starts mid-function and relies on a stack frame built elsewhere, so it is probably the tail of a larger function or a shared epilogue reached by a branch. The callees are not described here; the immediate arguments look like resource or message identifiers and flags, but their meaning, and what r5 points to, are unverified. The sibling fragments m079_f_00019F64/F94/FC4 differ only in this constant (0x1A/0x1B/0x1C), consistent with per-case switch arms, but the selector is not observed."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00019f94",
+      "kind": "function",
+      "name": "Store 0x1B at r5+0xE4 and call 488/750 with it, then unwind frame",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores the 32-bit constant 0x1B at r5+0xE4; then calls in order m079_f_00000488(r5, 0x1B, 0); m079_f_00000750(r5, 0x1B, 1), then discards 0xC bytes of stack and pops r4-r7 and pc, returning the last callee r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 106388,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00019F94",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00019F94 @ 0x00019F94",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00019F94) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00019F94.disasm.txt",
+          "sha256": "891f37841b304b76d16c59b425287833980e7e73233c1acb6b75575063a73c90",
+          "description": "Complete 295-line lifted disassembly inspected for every guest stack save/restore, store, register argument, call, CPSR update and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "This symbol starts mid-function and relies on a stack frame built elsewhere, so it is probably the tail of a larger function or a shared epilogue reached by a branch. The callees are not described here; the immediate arguments look like resource or message identifiers and flags, but their meaning, and what r5 points to, are unverified. The sibling fragments m079_f_00019F64/F94/FC4 differ only in this constant (0x1A/0x1B/0x1C), consistent with per-case switch arms, but the selector is not observed."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.pokemon.m079_f_00019fc4",
+      "kind": "function",
+      "name": "Store 0x1C at r5+0xE4 and call 488/750 with it, then unwind frame",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores the 32-bit constant 0x1C at r5+0xE4; then calls in order m079_f_00000488(r5, 0x1C, 0); m079_f_00000750(r5, 0x1C, 1), then discards 0xC bytes of stack and pops r4-r7 and pc, returning the last callee r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 106436,
+        "module": "DllSangoZukan"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m079_f_00019FC4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code467.o)",
+          "location": "m079_f_00019FC4 @ 0x00019FC4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m079_f_00019FC4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m079_f_00019FC4.disasm.txt",
+          "sha256": "1202c84ddc9dc961ae450525f2a7e5184eff8643ad76f809b2e499ca9ddfb61c",
+          "description": "Complete 295-line lifted disassembly inspected for every guest stack save/restore, store, register argument, call, CPSR update and return path, including host fallbacks."
+        }
+      ],
+      "uncertainty": "This symbol starts mid-function and relies on a stack frame built elsewhere, so it is probably the tail of a larger function or a shared epilogue reached by a branch. The callees are not described here; the immediate arguments look like resource or message identifiers and flags, but their meaning, and what r5 points to, are unverified. The sibling fragments m079_f_00019F64/F94/FC4 differ only in this constant (0x1A/0x1B/0x1C), consistent with per-case switch arms, but the selector is not observed."
+    }
+  ]
+}

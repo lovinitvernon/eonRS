@@ -1,0 +1,1373 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "schema_version": 1,
+      "id": "function.camera.frustum-matrix-builder",
+      "kind": "function",
+      "name": "Frustum matrix builder",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "RUNTIME_VERIFIED",
+      "summary": "Local ARM instructions construct a 64-byte perspective-form matrix from six floating-point register inputs.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "static_guest",
+        "value": 2995956,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": "At the observed call sites r0 is the output address and s0-s5 hold floating-point inputs; this is not a verified general ABI signature.",
+      "mapping": {
+        "symbol": "f_002DB6F4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-update",
+          "revision": "sha256:f776357f2665f37a0de21756760cdc90b82d778d94f6bcb9c1477673604e16b3",
+          "path": "prepared update/code.bin",
+          "location": "guest 0x002DB6F4 and calls from 0x002DC0E0",
+          "license": "Proprietary game input; local research only"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/src/overworld/camera.cc",
+          "location": "UpdateMatricesHook",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/renderer.h",
+          "location": "GetStereoCamera and use_camera_",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game/alpha_sapphire/preparation-_lc16thl/update/code.bin",
+          "sha256": "d0e00228973241650f05a0dd01e4a2f798b23b58426521ea14195ce01caf938e",
+          "description": "ARM instructions at guest 0x002DB6F4-0x002DB784 compute and store a perspective-form 4x4 matrix. Guest 0x002DC0E0 calls it twice and subsequently calls 0x0016461C on each destination."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-dbc2dcaa3e422b9cec18f56c3fc558dc/probe.json",
+          "sha256": "59017ac1ec41aafa4a38787dd344829b09662cbde8c2c255cf04021b92ba1236",
+          "description": "The isolated non-writing emulator probe completed at the paired builder call sites and detached; it records input, tool and script fingerprints."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-dbc2dcaa3e422b9cec18f56c3fc558dc/gdb-output.txt",
+          "sha256": "84eb327cb4396596db9f6f0eebb165643c34a54477a590ce7893bc0dce20ed56",
+          "description": "Private output captures the six inputs and both matrices before and after the subsequent transformation, within one thread and stack frame. The first eight live builder words matched prepared update bytes. Do not publish this game-derived data."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-07656e9c49a4b5637ae2bd27ae71f9f7/gdb-output.txt",
+          "sha256": "0ec7d52915678256c74a69b4ea13ec1845de01e3977ba9c16c54bf5f2e5b093c",
+          "description": "A later bounded startup probe also captured the saved caller-r4 identity candidate and detached; its scene and camera semantics are unverified."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-07656e9c49a4b5637ae2bd27ae71f9f7/probe.json",
+          "sha256": "7245e041d8d2e49bdb73c2bfb40a70a6b21ec8f59292aa5bc1026e9c19d64c4e",
+          "description": "The caller-identity run's manifest retains its tool, input and script fingerprints and supervisor cleanup."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-e04a56e2f7bd21ea52dd23f445760e3b/gdb-output.txt",
+          "sha256": "3f0a7dc85c5d3886aedad6f6f398e28585b35a56d3d258cb178d22410aacdf69",
+          "description": "A player identified the player's house interior and confirmed the independent save loaded before this bounded probe. The sampled matrix pair differs from the earlier unidentified startup sample; process/pass identity and lifetime are not established."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-e04a56e2f7bd21ea52dd23f445760e3b/probe.json",
+          "sha256": "7245e041d8d2e49bdb73c2bfb40a70a6b21ec8f59292aa5bc1026e9c19d64c4e",
+          "description": "Player-assisted interior run manifest records the tested tools, inputs and script; the supervisor stopped the emulator after normal debugger detach."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-9047bf0ad2e9979e24bc4f6accb763d2/gdb-output.txt",
+          "sha256": "868d95d66175d7517eedfe92512b8e5bf757471353bab7c998bbb4a20e0bad4b",
+          "description": "In an unidentified startup context, the proposed map-manager pointer was null and the process-vtable candidate differed from the external field claim."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-3c43fb17297977e04d6aa3ced13f75fa/gdb-output.txt",
+          "sha256": "384d5ea2663cd9cf3a8d3870018e76dc690676b2be6a52fd407391befc5c0b0f",
+          "description": "In a player-assisted house-interior probe, the external active-camera candidate equaled the caller-r4 candidate and the process-vtable candidate equaled the external ORAS claim."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-6137ba8068e7162aa3a6aebec657a065/gdb-output.txt",
+          "sha256": "bb444e65f46c35f334a1ac7e47956134a20725d985b416dd9806a4f9c53c3f51",
+          "description": "A player identified house dialogue; one sampled call matched the same camera-identity and process-vtable candidates. This does not classify the dialogue UI pass."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-f24d144bc0bbe936737103005f9547c5/gdb-output.txt",
+          "sha256": "15d250c7aaeda72ebd4aedf60ddf68b91ccaec5ec287474b955b6ae25bbbfcc9",
+          "description": "A player identified outdoors in Littleroot Town; one sampled call matched the same camera-identity and process-vtable candidates. This does not establish lifecycle or native behavior."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-f24d144bc0bbe936737103005f9547c5/probe.json",
+          "sha256": "51ed5f3a6b8873f0b262f902582ccee3ddfde3f1c4ef791a979f3a54098f6592",
+          "description": "The outdoor probe manifest fingerprints the input, emulator, script and debugger and reports supervisor cleanup."
+        },
+        {
+          "kind": "player_reported_native_comparison",
+          "reference": "docs/investigations/WIDESCREEN_PROTOTYPE.md",
+          "description": "The player reported additional left-side house geometry and consistent apparent proportions versus an older native recording. The recordings were not attached; this is not evidence for other scenes or the SDK-backed variant."
+        },
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact generated symbol match for f_002DB6F4 in the Alpha Sapphire v1.4 archive."
+        },
+        {
+          "kind": "runtime_observation",
+          "reference": ".eonrs-buglab/sessions/SESSION-213f932dbad545beb8aac1e26726b3c0/scene-coverage.json",
+          "sha256": "e31cc6ac1749e07c66ae4071120052fd27852bd3266979ef884a247ba31375fd",
+          "description": "Fingerprint-verified Bug Lab scene-coverage log for SESSION-213f932dbad545beb8aac1e26726b3c0 records 6 guest-entry hits for f_002DB6F4 in the bounded overworld scene."
+        }
+      ],
+      "uncertainty": "Player-reported scenes and copied-save loading do not establish full update execution, matrix consumer convention, object lifetime, complete pass scope, culling or native-runtime behavior. The associated vtable candidate has a separately recorded module-relative correlation. Runtime coverage confirms invocation in the marked overworld interval, not call-path intent."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.camera.projection-dataflow",
+      "kind": "structure",
+      "name": "Camera projection dataflow",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Generated camera updates, matrix queries and GPU submissions access these offsets; the independent report identifies the object as nw::gfx::Camera.",
+      "size": null,
+      "alignment": null,
+      "pointer_representation": "32-bit guest address; never a host pointer.",
+      "fields": [
+        {
+          "name": "view",
+          "offset": 328,
+          "type": "48-byte matrix"
+        },
+        {
+          "name": "inverse_view",
+          "offset": 376,
+          "type": "48-byte matrix"
+        },
+        {
+          "name": "projection",
+          "offset": 424,
+          "type": "64-byte matrix"
+        },
+        {
+          "name": "inverse_projection",
+          "offset": 488,
+          "type": "64-byte matrix"
+        },
+        {
+          "name": "frustum",
+          "offset": 552,
+          "type": "culling frustum"
+        },
+        {
+          "name": "projection_updater",
+          "offset": 608,
+          "type": "guest pointer"
+        }
+      ],
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-update",
+          "revision": "sha256:f776357f2665f37a0de21756760cdc90b82d778d94f6bcb9c1477673604e16b3",
+          "path": "prepared update/code.bin",
+          "location": "0x00315FBC, 0x002F4348 and 0x004CBDD4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/isolated-jhtoj4hk/field-probe-c4zic1lk/pass-1/code107.c",
+          "sha256": "83aae32bac56903124ce610b849d64929ea32fb07b5a30f889664f70ee97f064",
+          "description": "Camera update accesses inverse-view, projection, inverse-projection, frustum and updater offsets."
+        },
+        {
+          "kind": "generated_symbol",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/isolated-jhtoj4hk/field-probe-c4zic1lk/pass-1/code201.c",
+          "sha256": "ad48f188496c8ed6f3f3f32b1c2edd1f40866194fa684e2c3c8aad114901eda0",
+          "description": "Camera matrix query copies from object offsets +0x148 and +0x1A8."
+        }
+      ],
+      "uncertainty": "Static dataflow does not establish a displayed battle camera, camera lifetime, complete pass ownership or safe mutation. The class name and updater identities are identified in the independent report."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.field.process-vtable-candidate",
+      "kind": "structure",
+      "name": "Field process vtable candidate",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Existing original-emulator field-session loader logs place the observed candidate 0x007FA2DC within DllField at module-relative 0x1072DC; local relocation entries at that offset point into its code segment.",
+      "size": null,
+      "alignment": null,
+      "pointer_representation": "Observed guest address correlates with DllField.cro module-relative 0x1072DC; derive from the current module load base, never a native host pointer.",
+      "fields": [],
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-update",
+          "revision": "sha256:f776357f2665f37a0de21756760cdc90b82d778d94f6bcb9c1477673604e16b3",
+          "path": "prepared update/module-0028.bin",
+          "location": "DllField module-relative 0x1072DC",
+          "license": "Proprietary game input; local research only"
+        },
+        {
+          "repository": "https://github.com/azahar-emu/azahar",
+          "revision": "2127.1",
+          "path": "src/core/hle/service/ldr_ro/ldr_ro.cpp",
+          "location": "RO::LoadCRO and RO::UnloadCRO",
+          "license": "GPL-2.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/src/overworld/camera.cc",
+          "location": "UpdateMatricesHook and UpdateLookAtHook",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/core/native/process_manager.h",
+          "location": "IsCurrentProcess and process vtable selection",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-3c43fb17297977e04d6aa3ced13f75fa/azahar/user/log/azahar_log.txt",
+          "sha256": "bdc21bc24d9709004768c1d29187c1578d0dff9bfaa26fc725601fd0aa3b89e3",
+          "description": "Same session as the house candidate: the loader records DllField at 0x006F3000 with fixed end 0x00815000, and no later DllField unload in the log. GDB output has no synchronized timestamp."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-6137ba8068e7162aa3a6aebec657a065/azahar/user/log/azahar_log.txt",
+          "sha256": "295f0b4bad7dc1dbd2deae7aa9b291936e802dca05ee25f8ac299186e9c52462",
+          "description": "Same session as the dialogue candidate: DllField has the same logged base and fixed end and no later DllField unload. GDB output has no synchronized timestamp."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-f24d144bc0bbe936737103005f9547c5/azahar/user/log/azahar_log.txt",
+          "sha256": "4e8121cac4e91c64e0bad01c6348c310cbd1f0792349a5590c8cbf03f7729fea",
+          "description": "Same session as the outdoors candidate: DllField has the same logged base and fixed end and no later DllField unload. GDB output has no synchronized timestamp."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game/alpha_sapphire/preparation-_lc16thl/update/module-0028.bin",
+          "sha256": "eb45e7d5c6a1a4aa4df2aae2d76cf0220114d1cd2a33f56cd2c2ede7f9a09ec9",
+          "description": "The module names itself DllField and offset 0x1072DC is in its read-only segment. Eight internal absolute relocation records at 0x1072DC through 0x1072F8 point into its code segment, consistent with a function-pointer table."
+        },
+        {
+          "kind": "native_loader_observation",
+          "reference": ".cache/boot/alpha_sapphire/boot-3e4c4d47d6fec607a214f2f58f21da2e/stderr.log",
+          "sha256": "031f4173983576e9e339924036c0746009a380ba2c2426e0deb0e6262f427021",
+          "description": "A separate earlier Zakuro production log records DllField recompiled code placed at guest base 0x006F3000; it does not observe this vtable or camera gate."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-95423f7732cbaca4fc6cf67f3d57ef01/stderr.log",
+          "sha256": "39188ce228042c2b2ddd40ded9ba114ed681148fd826b9f9b2dc7bf242d811b1",
+          "description": "In an isolated no-op native probe, the gate first reported a nonmatch, then a match after the DllField load log. The player reports loading the copied save and crossing a doorway; un-timestamped state-change messages do not establish which exact scene or frame produced the match, transition lifetime, or presentation safety."
+        }
+      ],
+      "uncertainty": "Correlated emulator logs do not timestamp the GDB stop, and the function-pointer table and process semantics are not fully verified. One native no-op comparison matched after DllField loaded, but no frame association, complete lifetime, or scene exclusion is verified. A later load can use another base."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.battle.process-vtable-candidate",
+      "kind": "structure",
+      "name": "Battle process vtable candidate",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Sango's relocated battle-vtable claim and generated DllBattle entry offsets support candidate module-relative 0xE55D0; local CRO relocation records there are consistent with a function-pointer table.",
+      "size": null,
+      "alignment": null,
+      "pointer_representation": "Candidate guest address is current DllBattle base plus 0xE55D0; one bounded native session observed a matching guarded chain.",
+      "fields": [],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/battle/address.h",
+          "location": "kVtable and ORAS battle function addresses",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/battle/native/process.h",
+          "location": "process manager ownership chain",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/battle/native/graphics.h",
+          "location": "GetStereoCamera",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/isolated-jhtoj4hk/field-probe-c4zic1lk/stage/entries.c",
+          "description": "Among page-aligned candidate bases, 0x006F3000 aligns 27 of 31 selected upstream battle function addresses with generated m003 entry offsets; the next scored candidate aligns 12. These entries include more than verified function starts, and the result is not a native load observation."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/isolated-jhtoj4hk/prepared-fc31fac6529b5605/update/module-0002.bin",
+          "sha256": "c7a2dac4d065583211c86c02432c3a2aecc4030f062ec048bada4f943ecd9042",
+          "description": "The selected DllBattle CRO has seven absolute internal relocations at 0xE55D0 through 0xE55E8 into its code segment. Their position is consistent with the derived vtable candidate, but does not independently establish its class."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/boot/alpha_sapphire/boot-4cbbf8f063e5f8adb2d71abb6c3a0220/full-stderr.log",
+          "sha256": "7df5299fde8a5e3073422df7e18a20a588d41fc7a9bfa7dfbd0ed5cf694c45dc",
+          "description": "In a player-reported battle, the bounded observer matched the candidate process and traversed the guarded chain with DllBattle base 0x006F3000. Its computed camera was 0x083F85B0; the first eight builder calls reported different saved camera pointers. These are guest addresses, not host pointers or proof of a draw target."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/boot/alpha_sapphire/boot-c7eaf662a667ce0c78a0bbe40439eac4/full-stderr.log",
+          "sha256": "18cab436d763fe3cc1a37052b91ac5f28d77df6e8c87c429e338454f968b0cdd",
+          "description": "A separate original-mode native battle session reported the same candidate base, computed camera and first eight sampled builder camera pointers. It does not establish a draw target, object lifetime or shading-pass ownership."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-d9cf837a1e19a8b568a9c07d423dd903/stderr.log",
+          "sha256": "00bac396258816b24fc7ebef0ab8730f32710732ede73458befd673e7d9f3768",
+          "description": "Original-mode replay of the retained battle input: the first eight builder samples again differed from candidate camera 0x083f85b0. The readable words at candidate +0x98 and +0x9c, described externally as eye pointers, were both zero in those samples. This does not establish pointer layout, ownership, teardown or later-frame behavior."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-d5e618f0f55633d094c9293dc5b763ff/stderr.log",
+          "sha256": "eda9781389f2c2bfbe111e025e4797108c038511be6dcf30c8a780fcbf39e63c",
+          "description": "An original-mode copied-save replay sampled scene entry 0x00392098, return 0x00489344, with camera arguments 0x08511280 and 0x0851169c. Those addresses also occur in separately sampled builder calls. This equality does not prove a specific matrix, object lifetime, displayed target or causal relationship; no stereo-entry sample was logged."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-6e94b7fe11b776960bc7c41a83e23085/stderr.log",
+          "sha256": "ec5fe29c3b0b98f3f9610e18899764cda696c707a2a2f20316cfa96c0014e09a",
+          "description": "A wide-mode replay from the same starting save logged the same sampled scene-entry cameras and return site. Field adjustment messages were present; no battle compensation was applied. Both replays timed out and do not establish normal shutdown or visual presentation."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-c80c6b057f95279cf15097c3fbe58e0a/stderr.log",
+          "sha256": "0b7be556d1f7b74c432fdca1b47202fb738848d2dcbdfa311c245c1c5233c508",
+          "description": "Refined original-mode replay sampled scene cameras with vtable slot +0x54 pointing to guest 0x004C9A08 and logged separate builder destination addresses. The virtual method's eventual returned object and the displayed pass were not observed; this does not prove that the builder destinations are consumed by these draws."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-c62af19a9fc3777c38b31b3becb9ab4a/stderr.log",
+          "sha256": "1aba79b613361a54519a27ab9312eb7c463bab3b745e01babf9cc03ce3bdef68",
+          "description": "Refined wide-mode replay sampled the same scene camera addresses, return site and virtual method as the original-mode replay. Both runs timed out; no visual verification or battle compensation is implied."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-54e9eadaada5ade9e048feb9247fdbb1/stderr.log",
+          "sha256": "8370e6378dcbbc881237800d537dc2c98287fd668c40c13f7ca9792196367e1e",
+          "description": "Original-mode replay using BUILD-AS14-EXPERIMENTAL-c7a10fa4e63efb120ae99eb6-de567f63070f7e1d97dfec76 recorded 16 scene draws and 16 0x004C9A08 returns at 0x003920E8. Guest r0_after was 0x14B5433C for five 0x08511280 inputs and 0x085740B8 for eleven 0x0851169C inputs; eight complete builder matrices were logged. No 0x004CBDD4 output was logged at whitelisted callers 0x00383268 or 0x003837C0. Replay reached the runtime but hit the 120-second limit; source save was unchanged and no visual pass evidence was collected."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-02371ccf4c4a13292b4a1eabfac8f193/stderr.log",
+          "sha256": "94854866ca003b716fd62037e4deb8c6e69f4e9c9991b2918168ee6462b67448",
+          "description": "Original-mode copied-save replay using BUILD-AS14-EXPERIMENTAL-8a0cc9f3ac4303efb2eba99a-0f62940f0dfbfc19bc4c11c0 recorded display-boundary entries, multiple stereo draw callers, perspective-updater parameters and GPU camera matrices. A sampled camera wrapper appeared at different stereo draw targets. No target-draw sample had return 0x0046CE14; this is not proof the path never ran or that any sampled target was presented. The replay timed out with the master save unchanged; no visual evidence was collected."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".cache/game/alpha_sapphire/native-override-experiments/probe-sessions/boot-33139531a173d30cb43fb31584fb6a10/stderr.log",
+          "sha256": "f6926bcb825a0cc239dc253dd083adb4314f1550390c82f31964ae8a6a25291d",
+          "description": "Matched wide-mode copied-save replay of the same observer reported the same sampled camera and updater identities, four capped field adjustments, and no 0x0046CE14 target-draw sample. It timed out with the master save unchanged; no battle correction or visual evidence was collected."
+        }
+      ],
+      "uncertainty": "Generated dataflow and native samples establish the scene-entry virtual return, but this replay emitted no matrix-getter output for either known caller; a missing capped record does not prove the call is absent. Builder matrices are not causally linked to a consumed output buffer or displayed top-screen pass. Pass eligibility, lifecycle and shading ownership remain unresolved. Those observer builds did not enable battle projection; a later separate shared-stereo experiment does."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.field.change-map",
+      "kind": "function",
+      "name": "Change map",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "The routine mapped to the upstream Change Map lead prepares an object and hands its subobjects to f_003D612C and f_00404254. It writes several byte fields before the second call. The reviewed data flow supports request preparation, not a confirmed current-map commit.",
+      "original_name": "kChangeMap",
+      "address": {
+        "space": "static_guest",
+        "value": 4022872,
+        "module": "main"
+      },
+      "signature": "void(GameManager*, MapId, const Position*, Facing, u8, bool, s32, s32, s32, bool)",
+      "calling_convention": "Upstream C++ function wrapper; guest ABI not independently verified.",
+      "mapping": {
+        "symbol": "f_003D6258",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kChangeMap",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/map_manager.h",
+          "location": "MapManager::ChangeMap, ORAS branch",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kChangeMap (line 30)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_003D6258) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_003D6258.disasm.txt",
+          "sha256": "0b8600188a45ecf5fb4146239faf2b1c05b02138643f979223ac2fa6f1327808",
+          "description": "Bounded review of allocation call sites, object field stores and the late f_00404254 handoff in f_003D6258."
+        }
+      ],
+      "uncertainty": "The allocation and subobject writes do not establish the argument types, whether a downstream callee commits a transition, or how map-manager +0xF0 and +0xF8 are initialized or updated."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.field.load-map-data",
+      "kind": "function",
+      "name": "Load map data",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "Upstream identifies a map-data loading entry.",
+      "original_name": "kLoadMapData",
+      "address": {
+        "space": "static_guest",
+        "value": 4037588,
+        "module": "main"
+      },
+      "signature": "bool(MapData*)",
+      "calling_convention": "Upstream hook signature; guest ABI not independently verified.",
+      "mapping": {
+        "symbol": "f_003D9BD4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kLoadMapData",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/src/overworld/map_data_loader.cc",
+          "location": "load_map_data_hook",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact main guest-address symbol exists in the fingerprinted generated archive."
+        }
+      ],
+      "uncertainty": "The name, signature and game behavior are external claims, not independently verified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.field.get-map-tile",
+      "kind": "function",
+      "name": "Get map tile",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "Upstream identifies a tile lookup entry.",
+      "original_name": "kGetMapTile",
+      "address": {
+        "space": "static_guest",
+        "value": 4210092,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00403DAC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetMapTile",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact main guest-address symbol exists in the fingerprinted generated archive."
+        }
+      ],
+      "uncertainty": "The name and behavior are external claims; signature and runtime behavior are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.player.default-position",
+      "kind": "function",
+      "name": "kSetDefaultPosition",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "Maps to the external kSetDefaultPosition entry. The reviewed body stores byte 2 and a halfword from guest r6 through guest r4, then continues through helper and indirect-dispatch paths; the receiver is not identified as a map manager.",
+      "original_name": "kSetDefaultPosition",
+      "address": {
+        "space": "static_guest",
+        "value": 4210916,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_004040E4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kSetDefaultPosition",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kSetDefaultPosition (line 31)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_004040E4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_004040E4.disasm.txt",
+          "sha256": "a7bd1d91a515323f7fdaee6ea4c30483722865153ff35750f1784f8416e7b7e7",
+          "description": "Disassembly of f_004040E4 from code158.o (2042 lines); reviewed the guest r4/r6 stores at 0x00404118 and helper/indirect-dispatch paths. Kept MAPPED because receiver and map-state semantics are unresolved."
+        }
+      ],
+      "uncertainty": "The external name is a mapping lead. Static review does not identify the receiver object, establish caller arguments or object lifetime, or prove a write to the candidate manager fields or a current-map commit. Runtime behavior remains unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.field.load-world-layout",
+      "kind": "function",
+      "name": "Load world layout",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "Upstream identifies a world-layout loading entry.",
+      "original_name": "kLoadWorldLayout",
+      "address": {
+        "space": "static_guest",
+        "value": 4223652,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_004072A4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kLoadWorldLayout",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact main guest-address symbol exists in the fingerprinted generated archive."
+        }
+      ],
+      "uncertainty": "The name and behavior are external claims; signature and runtime behavior are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.player.get-movement",
+      "kind": "function",
+      "name": "Get player movement",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Upstream reports a runtime guest address in the CRO region.",
+      "original_name": "kGetPlayerMovement",
+      "address": {
+        "space": "relocated_guest",
+        "value": 7875212,
+        "module": null
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": null,
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetPlayerMovement",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "The actual module owner and load base at this address are not established; do not subtract a guessed CRO base."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.player.set-command",
+      "kind": "function",
+      "name": "Set player command",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Upstream reports a player-command entry in the CRO region.",
+      "original_name": "kPlayerSetCommand",
+      "address": {
+        "space": "relocated_guest",
+        "value": 7775988,
+        "module": null
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": null,
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPlayerSetCommand",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "The actual module owner and load base at this address are not established; no action implementation is authorized."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.field.update-zone",
+      "kind": "function",
+      "name": "Update zone",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Upstream reports a zone update entry in the CRO region.",
+      "original_name": "kUpdateZone",
+      "address": {
+        "space": "relocated_guest",
+        "value": 7788276,
+        "module": null
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": null,
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kUpdateZone",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "The actual module owner and load base at this address are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.field.game-manager",
+      "kind": "structure",
+      "name": "Field context root candidate",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Upstream identifies a singleton pointer and a manager field as a possible route to field context.",
+      "size": null,
+      "alignment": null,
+      "pointer_representation": "Upstream claims 32-bit guest pointers; object identity and lifetime are not locally established.",
+      "fields": [
+        {
+          "name": "game_process_manager",
+          "offset": 20,
+          "type": "guest pointer candidate"
+        },
+        {
+          "name": "overworld_map_manager",
+          "offset": 72,
+          "type": "guest pointer candidate"
+        }
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/system/address.h",
+          "location": "kGameManager, ORAS branch",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/core/native/game_manager.h",
+          "location": "GetInstance, GetProcessManager and GetOverworldMapManager",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game/alpha_sapphire/preparation-_lc16thl/update/code.bin",
+          "sha256": "d0e00228973241650f05a0dd01e4a2f798b23b58426521ea14195ce01caf938e",
+          "description": "At static guest 0x00106EF4-0x00106F18, local ARM code reads, checks and writes a word at the literal guest address 0x0062F7C4; 0x0014E380 loads and returns that word. This alone does not establish object type or lifetime."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game/alpha_sapphire/preparation-_lc16thl/update/code.bin",
+          "sha256": "d0e00228973241650f05a0dd01e4a2f798b23b58426521ea14195ce01caf938e",
+          "description": "Guest 0x001061E8-0x00106210 requests 124 bytes, conditionally calls the slot-registering constructor, then calls 0x00106B24 with its result. At 0x00106B30-0x00106B80 that routine reads and later stores a word at root +0x14. At 0x003E6AF4-0x003E6B00 a getter result is dereferenced at +0x48 and the resulting pointer is read at +0xF0. These accesses do not establish the field names, safe lifetime, or a clearing path."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-9bc2e305fbc5651368982b0c01b1f388/probe.json",
+          "sha256": "b91d1ef3e50a3f0f90f4d486ba4c3ea60ebc858df80dff3afcd5b0795e484abc",
+          "description": "Patched isolated Azahar report identifies the input and debugger fingerprints and a successful bounded stop at guest 0x0014E380. It does not verify update code provenance, object semantics, lifetime or native behavior."
+        },
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".cache/research/original-game-debug-sessions/boot-9bc2e305fbc5651368982b0c01b1f388/gdb-output.txt",
+          "sha256": "b89167ac50080484a911216c115f4c52680770fdecde53525f1256a3e288f95f",
+          "description": "Private GDB output records the stop, register and bounded stack inspection, step to 0x0014E384 and normal detach. Do not publish this game-derived data."
+        }
+      ],
+      "uncertainty": "The local code supports singleton storage and specific +0x14/+0x48 accesses, not their semantic types, process lifecycle, clearing or safe dereference."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.field.map-manager",
+      "kind": "structure",
+      "name": "Map manager",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Upstream describes current and next map identity in a field manager.",
+      "size": null,
+      "alignment": null,
+      "pointer_representation": "32-bit guest pointers according to upstream target; not host pointers.",
+      "fields": [
+        {
+          "name": "current_map_id",
+          "offset": 240,
+          "type": "u32"
+        },
+        {
+          "name": "next_map_id",
+          "offset": 248,
+          "type": "u32"
+        }
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/map_manager.h",
+          "location": "MapManager fields, ORAS layout",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game/alpha_sapphire/preparation-_lc16thl/update/code.bin",
+          "sha256": "d0e00228973241650f05a0dd01e4a2f798b23b58426521ea14195ce01caf938e",
+          "description": "At guest 0x003E6AF4-0x003E6B00 the main executable calls the singleton getter, loads the word at root +0x48 as a pointer, and loads an unsigned halfword at that pointer's +0xF0. The value becomes an argument to 0x00478B60. This verifies only a local access pattern, not that the value is a current map ID or that the full +0xF0 field is u32."
+        }
+      ],
+      "uncertainty": "Local code reads a halfword at the candidate +0xF0 through root +0x48, but map identity, full width, +0xF8, map-ID range and sentinel, initialization/teardown and safe pointer lifetime remain unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.player.model",
+      "kind": "structure",
+      "name": "Overworld character model",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Upstream identifies an overworld character model and separate tile and world positions.",
+      "size": 2736,
+      "alignment": null,
+      "pointer_representation": "32-bit guest pointers according to upstream target; not host pointers.",
+      "fields": [
+        {
+          "name": "id",
+          "offset": null,
+          "type": "u16"
+        },
+        {
+          "name": "map_pos",
+          "offset": null,
+          "type": "Position"
+        },
+        {
+          "name": "world_pos",
+          "offset": null,
+          "type": "Position"
+        }
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/model.h",
+          "location": "Model and kSize ORAS branch",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "Player selection, layout, coordinate meanings and lifecycle are unverified against eonRS."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.player.position",
+      "kind": "structure",
+      "name": "Overworld position",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Upstream describes an overworld position containing coordinates.",
+      "size": null,
+      "alignment": null,
+      "pointer_representation": "No pointer field asserted.",
+      "fields": [
+        {
+          "name": "coords",
+          "offset": null,
+          "type": "Vec3"
+        }
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/position.h",
+          "location": "Position",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "Coordinate scale, offset, lifetime and runtime validity remain unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.field.map-events",
+      "kind": "structure",
+      "name": "Map event data",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Upstream describes map events with character and warp references.",
+      "size": 36,
+      "alignment": null,
+      "pointer_representation": "32-bit guest pointers according to upstream target; not host pointers.",
+      "fields": [
+        {
+          "name": "characters",
+          "offset": 16,
+          "type": "guest pointer to CharacterPlacement"
+        },
+        {
+          "name": "warp_count",
+          "offset": null,
+          "type": "u16"
+        },
+        {
+          "name": "warps",
+          "offset": null,
+          "type": "guest pointer to WarpEvent"
+        }
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/map_event_data.h",
+          "location": "MapEventData and static_assert",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "Upstream static assertions do not validate local runtime layout."
+    },
+    {
+      "schema_version": 1,
+      "id": "structure.field.warp-event",
+      "kind": "structure",
+      "name": "Warp event",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Upstream describes a destination, exit and position for a map warp.",
+      "size": 24,
+      "alignment": null,
+      "pointer_representation": "No pointer field asserted.",
+      "fields": [
+        {
+          "name": "map_id",
+          "offset": null,
+          "type": "MapId"
+        },
+        {
+          "name": "exit_id",
+          "offset": null,
+          "type": "u16"
+        },
+        {
+          "name": "position_kind",
+          "offset": null,
+          "type": "u16"
+        }
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/warp_event.h",
+          "location": "WarpEvent and static_assert",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "Size and field interpretation are upstream claims; local layout and transitions are unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "format.garc",
+      "kind": "format",
+      "name": "GARC archive",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Studio contains an archive reader for game data containers.",
+      "relationships": [
+        "Container for numbered files; version support is limited upstream."
+      ],
+      "fields": [
+        "Header",
+        "Offset table",
+        "Range table",
+        "Data block"
+      ],
+      "parser_reference": "sango-studio module/core/src/garc.rs",
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/core/src/garc.rs",
+          "location": "format documentation and supported version",
+          "license": "No repository license identified; review before reuse"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "No local GARC data or parser behavior has been independently verified."
+    },
+    {
+      "schema_version": 1,
+      "id": "format.map-events",
+      "kind": "format",
+      "name": "Map event data",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Studio describes map-pack event data containing warps and other events.",
+      "relationships": [
+        "Upstream identifies events as a component of a map pack."
+      ],
+      "fields": [
+        "Counts",
+        "Signs",
+        "Characters",
+        "Warps",
+        "Triggers"
+      ],
+      "parser_reference": "sango-studio module/overworld/src/events.rs",
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/overworld/src/events.rs",
+          "location": "module documentation and Warp",
+          "license": "No repository license identified; review before reuse"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "On-disk record layout and relation to loaded guest structures have not been independently checked."
+    },
+    {
+      "schema_version": 1,
+      "id": "subsystem.player",
+      "kind": "subsystem",
+      "name": "Player",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Player identification and position research; read-only inspection is not implemented.",
+      "functions": [
+        "function.player.default-position",
+        "function.player.get-movement",
+        "function.player.set-command"
+      ],
+      "structures": [
+        "structure.player.model",
+        "structure.player.position"
+      ],
+      "formats": [],
+      "dependencies": [
+        "Field process lifetime",
+        "Guest memory and module identity"
+      ],
+      "questions": [
+        "How can the live player object be identified without fallback or mutation?",
+        "Which coordinate representation and units are valid?"
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/model_manager.h",
+          "location": "GetPlayer",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "No live player pointer chain or fields have been independently validated."
+    },
+    {
+      "schema_version": 1,
+      "id": "subsystem.field",
+      "kind": "subsystem",
+      "name": "Field and overworld",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Field module and world data ownership research.",
+      "functions": [
+        "function.field.load-map-data",
+        "function.field.get-map-tile",
+        "function.field.load-world-layout"
+      ],
+      "structures": [
+        "structure.field.map-manager",
+        "structure.field.map-events",
+        "structure.field.game-manager"
+      ],
+      "formats": [
+        "format.garc",
+        "format.map-events"
+      ],
+      "dependencies": [
+        "CRO loading and module lifetimes",
+        "Prepared module inventory",
+        "Sango Studio describes block model part 1 and optional grass model part 5; these relationships remain external references"
+      ],
+      "questions": [
+        "Which live CRO and process owns each reported address?",
+        "How are generated entries relocated?",
+        "Which live process and manager pointers identify initialized field gameplay?",
+        "How are map transitions and teardown detected safely?",
+        "Which loaded CRO and load base correspond to field state?",
+        "Which visible geometry, material and coordinate frames correspond to a demonstrated widescreen gap?"
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "docs/concepts/hooks-and-addresses.md",
+          "location": "Where the code is",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/overworld/src/data.rs",
+          "location": "block_meshes and block model parts",
+          "license": "No repository license identified; review before reuse"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/overworld/src/edit.rs",
+          "location": "PortablePart and transform_vertex",
+          "license": "No repository license identified; review before reuse"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "The local CRO loader records dynamic bases, but a generated module name and singleton candidate do not establish active field state or safe pointer lifetime."
+    },
+    {
+      "schema_version": 1,
+      "id": "subsystem.map-zone",
+      "kind": "subsystem",
+      "name": "Map and zone identity",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Research candidate for current and next map and zone observations.",
+      "functions": [
+        "function.field.update-zone",
+        "function.field.load-map-data"
+      ],
+      "structures": [
+        "structure.field.map-manager",
+        "structure.field.game-manager"
+      ],
+      "formats": [
+        "format.map-events"
+      ],
+      "dependencies": [
+        "Validated field manager pointer",
+        "Version-specific map identifiers"
+      ],
+      "questions": [
+        "What independently identifies the current manager?",
+        "Are map and zone IDs equivalent or distinct?",
+        "What independently identifies the current manager and its lifetime?",
+        "Which values are safe to report during initialization or transitions?"
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/map_manager.h",
+          "location": "GetMapId and GetNextMapId",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/zone/src/data.rs",
+          "location": "module documentation: map settings and zone archive",
+          "license": "No repository license identified; review before reuse"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "Map and zone identity and lifetimes remain unverified locally."
+    },
+    {
+      "schema_version": 1,
+      "id": "subsystem.warps",
+      "kind": "subsystem",
+      "name": "Warps and transitions",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "UNRESOLVED",
+      "summary": "Static research into warp records and a transition candidate.",
+      "functions": [
+        "function.field.change-map"
+      ],
+      "structures": [
+        "structure.field.warp-event",
+        "structure.field.map-events"
+      ],
+      "formats": [
+        "format.map-events"
+      ],
+      "dependencies": [
+        "Validated field state",
+        "Verified map and event identity"
+      ],
+      "questions": [
+        "Which transitions use the mapped candidate?",
+        "How are map event records associated with active state?",
+        "Does wild-battle entry share a transition mechanism with battle exit, doors or scripted transitions?"
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/native/warp_event.h",
+          "location": "WarpEvent",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "No runtime transition or warp semantics have been verified. The reported battle-entry side gradient has no identified resource or runtime consumer, and its relationship to map transitions is unproven."
+    },
+    {
+      "schema_version": 1,
+      "id": "subsystem.battle.environment",
+      "kind": "subsystem",
+      "name": "Battle environment and material candidates",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Sango describes separate battle environment models, a background archive and material texture units; a comparable boundary appears in original-game Azahar and both native aspect modes, without identifying its rendering path.",
+      "functions": [
+        "function.camera.frustum-matrix-builder"
+      ],
+      "structures": [
+        "structure.battle.process-vtable-candidate"
+      ],
+      "formats": [
+        "format.garc"
+      ],
+      "dependencies": [
+        "Battle process and model lifetimes",
+        "Runtime material, texture and render-pass identity",
+        "Generated main symbols match candidate scene draw 0x00392098, stereo draw 0x003896D4 and mesh command 0x004BC8C4; function semantics are unverified"
+      ],
+      "questions": [
+        "Which ground, far-ground and plate files are actually loaded in this battle?",
+        "Which geometry, material, texture coordinates or rendering pass produces the reported boundary?",
+        "Does the same boundary appear on original 3DS hardware?"
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/battle/native/environment.h",
+          "location": "Environment ground and landscape pointers",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/src/renderer/model_viewer.cc",
+          "location": "ReadMaterial, ReadTextureUnit and ReadUv",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/renderer/address.h",
+          "location": "Scene draw and mesh command candidate addresses",
+          "license": "GPL-3.0-or-later"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/stage/src/scene.rs",
+          "location": "PLACES and preview drawing",
+          "license": "No repository license identified; review before reuse"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/core/src/model.rs",
+          "location": "Vertex, Material, Unit and Stage",
+          "license": "No repository license identified; review before reuse"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "original_emulator_observation",
+          "reference": ".eonrs-buglab/evidence/BUG-0002/azahar-original-game-125802.png",
+          "sha256": "54ad37e00d9c208e4095779948e1c997d78508607022140bd62e69d81cb2706e",
+          "description": "Player capture from the isolated original-game Azahar profile shows the battle background and move text corresponding to the native controls; animation frames are not synchronized."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".eonrs-buglab/evidence/BUG-0002/original-mode-control-123328.png",
+          "sha256": "efd38c4e444c0323a5d00ed08a2692112c4894ff9fa7409876b6e96954ca9daf",
+          "description": "A separately played native original-aspect capture shows a comparable background boundary in the same scene."
+        },
+        {
+          "kind": "native_runtime_observation",
+          "reference": ".eonrs-buglab/evidence/BUG-0002/widescreen-reported.png",
+          "sha256": "73971c7bf7289a0c4cc4d425e61bfbbc06eabc9c4b4175801707de5eff8b5a37",
+          "description": "The original player-reported widescreen screenshot shows a comparable boundary; frames are not synchronized."
+        }
+      ],
+      "uncertainty": "The scene's actual resource IDs and rendering path are not established. The owner reports persistent shadow-like artifacts around trees and vegetation in the newer field-and-battle candidate; association with BUG-0002 is plausible but a UV cause is not established. The screenshots do not prove original hardware behavior, identical animation frames, or the absence of a shared emulator issue; upstream preview approximations are not the game's renderer."
+    },
+    {
+      "schema_version": 1,
+      "id": "subsystem.sango-research-inventory",
+      "kind": "subsystem",
+      "name": "Sango research inventory",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "EXTERNAL_REFERENCE",
+      "summary": "Pinned Sango snapshots contain extensive script, enum, data, asset-format, map, UI-layout, and runtime declarations. A reproducible optional local index captures source inventories and script metadata without importing either application.",
+      "functions": [],
+      "structures": [],
+      "formats": [],
+      "dependencies": [
+        "Optional local index: .cache/game-knowledge/sango-inventory.json; build with python -B -m tools.game_knowledge sango-index"
+      ],
+      "questions": [
+        "Which upstream definitions match the exact local Alpha Sapphire v1.4 assets and generated runtime?",
+        "What license and permission apply to any future Sango Studio source or data reuse?",
+        "Where is the generator for natives.rs and docs/script-api.md in the pinned Studio snapshot?"
+      ],
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-studio",
+          "revision": "aacd2c4c1968a36de91bc06fbbb2347a9fac4b84",
+          "path": "module/script/src/natives.rs",
+          "location": "NATIVES and LISTS machine-readable tables",
+          "license": "No repository license file or package license declaration found at this snapshot; review before reuse"
+        },
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "One of seven address headers; aggregate declaration counts are inventoried separately",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [],
+      "uncertainty": "All upstream claims remain external references. Source declarations and generated catalogs have not been independently validated against eonRS runtime behavior; source reuse is not authorized by this inventory."
+    }
+  ]
+}

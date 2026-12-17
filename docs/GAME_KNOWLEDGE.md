@@ -18,12 +18,18 @@ gathered with the legacy runtimes. Each section says which kind it is:
   as leads for the native runtime, not as native behaviour.
 - **External**: a claim from an outside source, pending local verification.
 
+"Legacy" below means the retired original eonRS workspace. Its full git history is
+preserved as a bundle, and its unique untracked files as a checksummed copy, in the
+private research archive beside the repository
+(`research/legacy-eonrs-archive-2026-12-16/`). A "legacy `path`" is read from that
+archive; its README explains how.
+
 ## Capabilities
 
 | Capability | Status | Where |
 | --- | --- | --- |
 | Function boundaries and jump tables for the lifter | **Native, operational.** `eonrs-atlas` imports the atlas SQLite, authored records and jump tables; `eonrs-gen` lifts from them. The boundary inventory follows `oras-decomp`'s `functions.csv`. | `crates/eonrs-atlas`, `crates/eonrs-gen`, [ROADMAP](ROADMAP.md) |
-| Authored knowledge records | **Native reader, legacy store.** `eonrs-cli` coverage and jump-table commands accept `--records-path` in the legacy record format. The records themselves are still in the legacy workspace and have not been audited for import. | legacy `tools/game_knowledge/records.json`, `records/` |
+| Authored knowledge records | **Native store, audit pending.** The 854 authored records are in this repository at `config/as-v1.4/knowledge/`, unchanged from the legacy store. `eonrs-cli` coverage and jump-table commands read them with `--records-path`. The generated clone and thunk records stay in the private archive. | `config/as-v1.4/knowledge/`, [Records](#records) |
 | Coverage analysis | **Native.** `eonrs-cli coverage-report` compares the atlas with the loaded game image. | `crates/eonrs-atlas/src/coverage.rs` |
 | Replay checkpoints and differential tests | **Native.** Input replays with frame-hash checkpoints and `eonrs-diff` lift-versus-interpreter tests. | [dev-play.md](dev-play.md), `crates/eonrs-diff` |
 | Python knowledge service (index, search, assess, Progress Atlas classifier, battle-session view) | **Historical.** Reads the legacy recompiler's COFF archive and Bug Lab sessions. Not ported, and it will not be restored as a second store. | legacy `tools/game_knowledge/` |
@@ -71,9 +77,22 @@ generator (`f_<address>` for main code, `mNNN_f_<offset>` for modules) and that
 archive's SHA-256. The native lifter names functions differently, so **the guest
 address, not the legacy symbol, is the identity to carry forward.**
 
-Before importing records into this repository, check each against `oras-decomp`'s
-function inventory and its evidence, by title, version and module-relative
-identity ([ROADMAP](ROADMAP.md), recovery checklist).
+**Imported 2026-12-16.** `records.json`, `records.schema.json` and the nine area files
+(854 records) were copied from legacy commit `cd234cf` into
+`config/as-v1.4/knowledge/`, which is now the only maintained copy. The one change: 41
+evidence descriptions named files by the legacy workspace's absolute path, and that prefix
+was removed, leaving the workspace-relative path the `reference` fields already use.
+`cargo test -p eonrs-atlas --test imported_records` checks that the native loader reads it.
+The two generated files (`auto_clones.json`, `auto_thunks.json`, 17,818 records, 40 MB)
+are not tracked here. They were produced by the legacy clone propagation and stay with
+the full record set in the private archive's `game-knowledge-records/` folder.
+
+The import keeps each record's legacy status and evidence. Evidence paths such as
+`.cache/game-knowledge/research/evidence/…` point into the legacy workspace; read them
+from the archive's `workspace/eonRS/` copy. Auditing each record against
+`oras-decomp`'s function inventory and its evidence, by title, version and
+module-relative identity, is still open ([ROADMAP](ROADMAP.md), Improve). Until then,
+treat every record as a claim with its recorded status.
 
 ## Static knowledge
 
@@ -311,4 +330,4 @@ status. Verbatim script traces and the bytecode section are kept privately in
 `research/game-knowledge-evidence/amx-and-item-traces.md` beside the repository. The
 vault copy moved to `research/superseded/`. Legacy text not carried over (CLI usage
 of the Python service, Studio browsing, the battle-session command) describes tools
-that are historical; read it in the legacy workspace.
+that are historical; read it from the archived legacy repository (see the archive README).

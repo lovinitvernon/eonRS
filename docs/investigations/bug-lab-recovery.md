@@ -30,7 +30,8 @@ Ownership rules:
 
 ## Legacy inventory
 
-Source: the read-only legacy workspace at `../eonRS`. On 2026-12-16 the registry
+Source: the legacy workspace (formerly `../eonRS`, now retired; its code is in the
+archived repository bundle, see the roadmap's legacy workspace retirement). On 2026-12-16 the registry
 and all of its evidence were copied into the private research archive
 (`research/buglab-archive-2026-12-16/` in the docs folder): an unmodified SQLite
 copy, JSONL dumps of 611 records and 951 revisions, the schemas, 660 evidence files
@@ -101,5 +102,6 @@ identity or ordered mod list yet, and each report says so.
 4. World Atlas and Scenario Builder carried into the modding Studio, or the
    owner declines them (Mod).
 5. Owner approves retiring the Studio research workspaces and the supervised
-   runner. Code stays in the legacy workspace until the roadmap's workspace
-   retirement gate.
+   runner. Their code is preserved in the archived legacy repository bundle
+   (`research/legacy-eonrs-archive-2026-12-16/` in the docs folder), so these gates
+   no longer hold up retiring the legacy workspace itself.

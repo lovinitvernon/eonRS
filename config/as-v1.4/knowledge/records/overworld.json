@@ -1,0 +1,2261 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kplayerhitcheckanalog",
+      "kind": "function",
+      "name": "kPlayerHitCheckAnalog",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "The same check for the walk with the Circle Pad (ORAS only).",
+      "original_name": "kPlayerHitCheckAnalog",
+      "address": {
+        "space": "module_relative",
+        "value": 404568,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00062C58",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPlayerHitCheckAnalog (line 46)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00062C58) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00062C58.disasm.txt",
+          "sha256": "dc717905fb3ecd1d96401397a6f40951f3c1215dafbad9e685f7fa2fe2d88426",
+          "description": "Disassembly of m029_f_00062C58 from code360.o (27297 lines, truncated at 1201); prefix confirms %rsi CpuState*, reads [r1 + 0x10c] and [r13 + 0x7c], and calls m029_f_00090314; kept MAPPED pending full body verification."
+        }
+      ],
+      "uncertainty": "Only lines 1-1201 of 27297 in the extracted disassembly prefix were inspected (code360.o); remaining ~26096 lines and 37 of 38 callees are uninspected. CRO base 0x006F3000 is external/unverified, and full semantic match to kPlayerHitCheckAnalog requires full disassembly or runtime trace."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kplayersetcommand",
+      "kind": "function",
+      "name": "kPlayerSetCommand",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Statically verified m029_f_000776F4 (module:DllField @ 0x000776F4) from complete 5,170-line host disassembly. It saves the player/entity object pointer (r0) in r4 and direction (r2) in r6, reads [r0+0x0C] and calls m029_f_00001380, builds a 3-word stack vector at [sp+0x00..+0x08] either via m029_f_00001D20(r6, sp) when r6 <= 7 or by filling with pool constant [m029_base+0x77A48], dispatches on command ID r5 across four guest jump tables and explicit command checks to write/scale [r4+0x40..+0x48] (or call m029_f_00002EC8([r4+0x0C], sp) / m029_f_00000330(0, sp, 0)), clears [r4+0x4C], updates the repeat counter [r4+0x488] based on [r4+0x486] == r5, writes 16-bit r5 to [r4+0x484], [r4+0x486], and [r4+0x48C], and restores saved registers to return.",
+      "original_name": "kPlayerSetCommand",
+      "address": {
+        "space": "module_relative",
+        "value": 489204,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000776F4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPlayerSetCommand (line 49)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000776F4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000776F4.disasm.txt",
+          "sha256": "48223bbdf256462e1fb6ce2a6753ed6c2801c17a670d6a45eec78325c6f2e1c4",
+          "description": "Reviewed the dossier (.cache/game-knowledge/research/dossiers/m029_f_000776F4.md) and all 5,170 lines of the untruncated x86-64 lifted disassembly (.cache/game-knowledge/research/evidence/m029_f_000776F4.disasm.txt, SHA-256 48223bbdf256462e1fb6ce2a6753ed6c2801c17a670d6a45eec78325c6f2e1c4) covering entry/prologue, MMU fast/slow paths, resume switch, all four direct callees, VFP vector scaling blocks, struct writes, and all normal/yield/error exit paths."
+        }
+      ],
+      "uncertainty": "The label kPlayerSetCommand originates from an unverified Tier 1 external Sango symbol lead (0x0076A6F4) and has not been runtime-verified in eonRS. Semantic interpretations of the four direct callees (m029_f_00001380, m029_f_00001D20, m029_f_00002EC8, m029_f_00000330) and the exact numeric values in the guest literal pools (m029_base + 0x77A48, 0x77A4C, 0x77D3C..0x77D68) and jump tables (0x77758, 0x778B8, 0x77948, 0x779AC) are not resolved from this disassembly alone."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.ktradepokemon",
+      "kind": "function",
+      "name": "kTradePokemon",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "DllField ARM function at module_relative offset 0x00057C64 (1356 B guest span) that allocates a 0x78-byte stack frame, unpacks u16/u32 fields from [r1+0x04..+0x0C], constructs and populates stack-local structures (including a 6-slot u16 table at [sp+0x34..+0x3E]) across 48 unique DllField callees (63 direct call sites), branches on r11 ([r1_in+0x08]) for modes 0xFE, 0xFF, and default, writes output fields into the m029_f_00002BF0 object ([r6+0x00..+0x1C]), checks r7 for an indirect vtable+0x04 call, and returns 0 in r0.",
+      "original_name": "kTradePokemon",
+      "address": {
+        "space": "module_relative",
+        "value": 359524,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00057C64",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kTradePokemon (line 82)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00057C64) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00057C64.disasm.txt",
+          "sha256": "8ce8cf2e6f1f7c48f38d2b7841af671377180058afdc65257762c908c355b426",
+          "description": "Reviewed the dossier and the complete, untruncated 5324-line host x86-64 disassembly (lines 1-5324, 0x13770-0x18B1E) in .cache/game-knowledge/research/evidence/m029_f_00057C64.disasm.txt, covering entry/prologue, continuation jump-table dispatch, loops, all 63 direct call sites across 48 unique DllField callees, slow-path MMU helpers, indirect vtable dispatch, and all guest/host exit paths."
+        }
+      ],
+      "uncertainty": "External symbol name 'kTradePokemon' (Tier 1 lead sango.overworld.ktradepokemon @ 0x0074AC64) and concrete runtime parameter/struct semantics for the 48 unverified DllField callees and [r1_in+0x04..+0x0C] / [r6+0x00..+0x1C] fields are not verified at runtime. Indirect vtable target *(u32*)(*(u32*)r7 + 0x04) at 0x17451 is statically unreachable along the entry path because r7 is cleared to 0 at 0x13ADC and not overwritten prior to 0x172AA, so its target class is unknown without runtime observation."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kplayerhitcheckgrid",
+      "kind": "function",
+      "name": "kPlayerHitCheckGrid",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "DllField function at guest 0x00064698 (1064-byte guest span) taking 6 arguments (r0-r3 plus two stack words) in a 0x170-byte frame, constructing three query structs via m029_f_0008F6EC and executing a primary plus two secondary tile/collision checks across 19 direct DllField callees, accumulating hit flags (including bits 0x02, 0x04, 0x10 and clearing 0x0A via m029_f_000038B0) and returning the combined uint8_t hit bitmask in r0 while optionally zeroing [arg4] when bit 0x04 is clear.",
+      "original_name": "kPlayerHitCheckGrid",
+      "address": {
+        "space": "module_relative",
+        "value": 411288,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00064698",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPlayerHitCheckGrid (line 44)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00064698) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00064698.disasm.txt",
+          "sha256": "23f96d9021392276143185656519dbe0415eae4e78d7c77564dd553696330d75",
+          "description": "Reviewed the research dossier (.cache/game-knowledge/research/dossiers/m029_f_00064698.md, 121 lines) and the complete, untruncated generated x86-64 disassembly (.cache/game-knowledge/research/evidence/m029_f_00064698.disasm.txt, all 5105 lines across lines 1-5105). Verified every direct relocation callee (19 distinct DllField callees plus vfp_vector), all CpuState*/VfpState* offsets, guest stack layout (0x170-byte frame), cycle/yield/overflow/resume-table exits, and bitmask accumulation logic."
+        }
+      ],
+      "uncertainty": "Static disassembly establishes control flow, stack layout, all 19 direct callees, and uint8_t bitmask return semantics, but the upstream Sango symbol name overworld::kPlayerHitCheckGrid (cro_candidate_symbol @ 0x00757698) and the domain semantics of its 19 unverified callees and exact hit-bit meanings remain unverified at runtime."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kupdatezone",
+      "kind": "function",
+      "name": "kUpdateZone",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Static disassembly of m029_f_0007A6F4 (guest 0x0007A6F4 in module:DllField, 692 B guest span, 0xe028 B stack frame) confirms a multi-stage zone-transition update routine: it converts float coordinates at this+0x140/0x148 using scale *(this+0x10c)+0xc to query grid/zone IDs via m029_f_000041A8 and m029_f_000041B0, stages pending zone IDs in *(uint16*)(this+0xf8) against sentinel [m029_base+0x7a9a4], and drives a 3-state transition machine in *(uint32*)(this+0xfc) (0 -> 1 -> 2 -> 0) across 21 direct callee symbols before updating *(uint16*)(this+0xf0) and writing the final result from m029_f_000041E8 to *(r5+0xb74).",
+      "original_name": "kUpdateZone",
+      "address": {
+        "space": "module_relative",
+        "value": 501492,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0007A6F4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kUpdateZone (line 59)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0007A6F4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0007A6F4.disasm.txt",
+          "sha256": "86945ccbd6e86448971da84fe3b20caa0dc56d92e9798ede77cbff54e84d27d3",
+          "description": "Reviewed the research dossier (.cache/game-knowledge/research/dossiers/m029_f_0007A6F4.md, 119 lines) and the complete, untruncated host x86-64 disassembly (.cache/game-knowledge/research/evidence/m029_f_0007A6F4.disasm.txt, all 3928 lines, 0x38a70–0x3c809) covering prologue/entry, resume jump table, all 23 direct call sites across 21 distinct callees, fastmem/slow-path MMU accesses, cycle-yield exits, and epilogue return paths."
+        }
+      ],
+      "uncertainty": "The symbol name kUpdateZone (Tier 1 lead sango.overworld.kupdatezone / overworld::kUpdateZone @ 0x0076D6F4) is an upstream Sango candidate label and remains unverified at runtime; exact semantic names of the 21 DllField callees and object fields at this+0x60/+0x64/+0xf0..+0x100/+0x10c/+0x140/+0x148/+0x1f0/+0x1f4 are not established by this single-function static trace."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetoverworldbackgroundmusic",
+      "kind": "function",
+      "name": "kGetOverworldBackgroundMusic",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Static disassembly confirms f_003C79F8 (0x003C79F8, 704 B guest span) allocates a 0xE000-byte stack buffer, initializes and queries state via f_00112C08, f_003D99FC, f_004D85F8, and f_003C7CB8, writes (*(u16*)(ret_r0 + 0x1c) & 0x3ff) to *(u32*)(orig_r0 + 0x10), selects a 32-bit return ID across f_003C7CB8 override, bit-14/r2 switch literals (0x003C7CA4/CA8/CAC), r1==0x2d state threshold (0x003C7CB0 -> 0x003C7CB4), or default *(u32*)(ret_r0 + 8) after optional f_0011F074(0,?,0), runs conditional vtable cleanup on *(u32*)(sp + 4), and returns via popped lr.",
+      "original_name": "kGetOverworldBackgroundMusic",
+      "address": {
+        "space": "static_guest",
+        "value": 3963384,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_003C79F8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetOverworldBackgroundMusic (line 57)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_003C79F8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_003C79F8.disasm.txt",
+          "sha256": "becc50c8b323ddce500b92e2e54e8c9f4b10879e7660a2a0ebd2279a62fe4ec8",
+          "description": "Reviewed the dossier (f_003C79F8.md, 115 lines) and the complete, untruncated generated host x86-64 disassembly (f_003C79F8.disasm.txt, all 3199 lines across chunks 1-800, 801-1600, 1601-2400, and 2401-3199). Verified all CpuState (+0x00..+0x90) accesses, guest memory page-table and slow-path vtable (+0x80) accesses, literal pool loads (0x003C7CA4..0x003C7CB4), indirect virtual calls, direct relocation callees (f_00112C08, f_003D99FC, f_004D85F8, f_003C7CB8, f_0011F074), and all exit paths."
+        }
+      ],
+      "uncertainty": "The semantic symbol name kGetOverworldBackgroundMusic comes from Tier 1/Tier 2 Sango mapping metadata at 0x003C79F8 and is preserved as the grounded label; exact semantic meanings of the helper callees (f_00112C08, f_003D99FC, f_004D85F8, f_003C7CB8, f_0011F074), the virtual destructor target at [sp+4], and runtime literal-pool values at 0x003C7CA4..0x003C7CB4 are not verified at runtime from this function's static disassembly alone."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kplayerisswimon",
+      "kind": "function",
+      "name": "kPlayerIsSwimOn",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Allocates a 0xc0-byte stack frame, rejects byte [r0 + 0x24] values 4 and 0xd..0x13 with an immediate return of 0, otherwise evaluates a multi-step sequence of 10 m029_f_* callees using [r0 + 0x34]->+0x10c->+0x7c, [r0 + 0xc], r1, and stack buffers at sp, sp+0x38, sp+0x70, and sp+0xa8, and returns 0, 1, or 2 (with 1 vs 2 selected by m029_f_000046F0 returning 0 vs non-zero when m029_f_00068884 returns 0).",
+      "original_name": "kPlayerIsSwimOn",
+      "address": {
+        "space": "module_relative",
+        "value": 589832,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00090008",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPlayerIsSwimOn (line 88)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00090008) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00090008.disasm.txt",
+          "sha256": "8cce72b1539cdaead127177c9ec3faf3d32d9a118392fc9cf776c1a8396ac859",
+          "description": "Reviewed complete untruncted x86-64 disassembly of m029_f_00090008 (lines 1-1333 of 1333, SHA-256 8cce72b1539cdaead127177c9ec3faf3d32d9a118392fc9cf776c1a8396ac859) in .cache/game-knowledge/research/evidence/m029_f_00090008.disasm.txt and dossier .cache/game-knowledge/research/dossiers/m029_f_00090008.md."
+        }
+      ],
+      "uncertainty": "Upstream Sango name overworld::kPlayerIsSwimOn (cro_candidate_symbol @ 0x00783008, implied CRO base 0x006F3000) is unverified at runtime; exact types of r0/r1, semantic meaning of byte [r0+0x24] states, return codes 0/1/2, and the behavior of the 10 m029_f_* callees require separate callee analysis or runtime verification."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kplayercheckpushevent",
+      "kind": "function",
+      "name": "kPlayerCheckPushEvent",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Allocates a 0x60-byte stack frame, reads halfword [r2 + 0x34] to set a two-pass loop flag r8 (-1 if >= 4 for passes r8=-1,+1, else 0 for a single pass), and iteratively calls m029_f_00000BB8 and m029_f_00090314 (via *(u32*)(*(u32*)(r4+0x34)+0x10c)+0x7c), optionally calling m029_f_000901B4(r4, r5, 2) -> r10 when byte [r4 + 0x15] is 0 or 3, before dispatching through m029_f_000D95DC plus m029_f_00000C18/000001F8/00000C20/00000C28/0002EC8C (writing m029_base+0x18988 and 0 into [r0]/[r0+0x18]) or falling back to m029_f_00019E20 and m029_f_00018BD0, returning 1 on any handled path or 0 after loop completion.",
+      "original_name": "kPlayerCheckPushEvent",
+      "address": {
+        "space": "module_relative",
+        "value": 100364,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0001880C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPlayerCheckPushEvent (line 86)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0001880C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0001880C.disasm.txt",
+          "sha256": "2da3454ce02c464e0ffe8b2fe75be307d30d008b654f541681fce892725a1933",
+          "description": "Reviewed the full dossier (.cache\\game-knowledge\\research\\dossiers\\m029_f_0001880C.md) and the complete, non-truncated 1,718-line host x86-64 disassembly (.cache\\game-knowledge\\research\\evidence\\m029_f_0001880C.disasm.txt, lines 1-1718, SHA-256 2da3454ce02c464e0ffe8b2fe75be307d30d008b654f541681fce892725a1933)."
+        }
+      ],
+      "uncertainty": "Upstream Sango symbol name (kPlayerCheckPushEvent / overworld::kPlayerCheckPushEvent) and CRO base 0x006F3000 (mapping to 0x0070B80C) are external leads unverified at runtime; exact semantics of the 11 m029_f_* callees and runtime struct/global meanings for [r4 + 0x15], [r4 + 0x34], [r2 + 0x34], and literal pool/global m029_base + 0x18988 require runtime verification."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetdrawmodel",
+      "kind": "function",
+      "name": "kGetDrawModel",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "RUNTIME_VERIFIED",
+      "summary": "60-byte ARM tail-dispatch accessor that checks bit 1 of [r0 + 8] and pointer [r0 + 0xa18]; if active, tail-calls virtual slot [vtable + 0x20] with r0=[r0 + 0xa18], r1=r0+0x96c, r2=r0, else returns 2 or 0 in r1/r2.",
+      "original_name": "kGetDrawModel",
+      "address": {
+        "space": "static_guest",
+        "value": 5128080,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_004E3F90",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetDrawModel (line 75)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_004E3F90.disasm.txt",
+          "sha256": "3a7b5576d5aa963acf1e38e176d66339bd6dd2ffb9ec739e9c8e3108dee6ded9",
+          "description": "Complete disassembly of f_004E3F90 (code206.o, 248 lines); verified leaf/tail-dispatch accessor checking [r0+8]&2 and [r0+0xa18] -> vtable slot +0x20."
+        },
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact generated symbol match for f_004E3F90 in the Alpha Sapphire v1.4 archive."
+        },
+        {
+          "kind": "runtime_observation",
+          "reference": ".eonrs-buglab/sessions/SESSION-213f932dbad545beb8aac1e26726b3c0/scene-coverage.json",
+          "sha256": "e31cc6ac1749e07c66ae4071120052fd27852bd3266979ef884a247ba31375fd",
+          "description": "Fingerprint-verified Bug Lab scene-coverage log for SESSION-213f932dbad545beb8aac1e26726b3c0 records 14 guest-entry hits for f_004E3F90 in the bounded overworld scene."
+        }
+      ],
+      "uncertainty": "Indirect virtual slot dispatch through [[r0 + 0xa18]] + 0x20 means concrete draw-model object type, slot target, and caller lifetime invariants require runtime tracing. Runtime coverage confirms invocation in the marked overworld interval, not call-path intent."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetencountercontactaction",
+      "kind": "function",
+      "name": "kGetEncounterContactAction",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Evaluates contact/encounter action state using DllField helpers (m029_f_00004230 x2, m029_f_00090314, m029_f_00087E7C, m029_f_000016D0, conditional m029_f_000013E8, and m029_f_0007C0D8), returning 3 if m029_f_000016D0()!=0 and m029_f_000013E8()!=0xff. Compares float pairs *[r4+0x68]==*[r4+0x70] and *[r4+0x6c]==*[r4+0x74] via ucomiss when r1!=0 and tests *[r9+0x38] against constants at [base+0x7b2a0..0x7b2a8], returning 2 or 0 when *[r9+0x38] > *[base+0x7b2a0] or m029_f_0007C0D8()==0. Otherwise sets r3=(byte *[r6+0x24]==0x11) (where r6=*[r4+0x18]) and either calls m029_f_00000330 and returns 1 for r7>8, or dispatches through a 9-entry jump table at [base+0x7b214+r7*4] for r7<=8 (including an internal handler at 0x7b238 returning 1 or 0, and indirect-branch dispatch via cpu->0x80+0x38).",
+      "original_name": "kGetEncounterContactAction",
+      "address": {
+        "space": "module_relative",
+        "value": 504076,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0007B10C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetEncounterContactAction (line 56)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0007B10C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0007B10C.disasm.txt",
+          "sha256": "a9d8c7a69234cbf1b88588685ceef373ce1b50a88e92987cc93b38c66a742db1",
+          "description": "Reviewed the research dossier .cache\\game-knowledge\\research\\dossiers\\m029_f_0007B10C.md and the complete, untruncated 1,807-line host x86-64 disassembly .cache\\game-knowledge\\research\\evidence\\m029_f_0007B10C.disasm.txt (lines 1-1807, truncated=False, SHA-256 a9d8c7a69234cbf1b88588685ceef373ce1b50a88e92987cc93b38c66a742db1)."
+        }
+      ],
+      "uncertainty": "Upstream Sango symbol name kGetEncounterContactAction and CRO base 0x006F3000 are Tier 1 external leads unverified at runtime. Exact semantic meanings of struct fields (*[r4+0x18..0x20], *[r4+0x68..0x74], byte *[r6+0x24], *[r6+0x88..0x8c], *[r9+0x38]), literal-pool thresholds at [base+0x7b298..0x7b2a8], external jump-table targets at [base+0x7b214+r7*4] dispatched via cpu->0x80+0x38, and integer action return codes {0, 1, 2, 3} require runtime tracing."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kplayercallswimonevent",
+      "kind": "function",
+      "name": "kPlayerCallSwimOnEvent",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Saves {r3-r9, lr} and queries m029_f_00000C30([r0 + 0xc]), then calls m029_f_00090008(r0, ret_C30). Returns early (r0 = 0) when both m029_f_00090008 returns 0 and entry r3 == 0; otherwise coerces a 0 result to 1 when entry r3 != 0, calls virtual [[r0] + 0xc](r0, 0, 0), calls m029_f_00000C18(r1) and m029_f_000001F8(0x50, ret_C18), and if non-null initializes the returned 0x50-byte object via m029_f_00000C18(r1), m029_f_00000C20(obj, ret_C18), and writes [obj + 0x00] = [m029_base + 0x18ac8], [obj + 0x18] = 0, and [obj + 0x20] = 0. Then calls m029_f_00000C28(r1, obj_or_0), re-queries m029_f_00000C30([r0 + 0xc]), passes entry r2 on stack at [sp + 0] to m029_f_0002CDC8(obj_or_0, r0, facing, status_or_1), and restores {r3-r9, pc}.",
+      "original_name": "kPlayerCallSwimOnEvent",
+      "address": {
+        "space": "module_relative",
+        "value": 100832,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000189E0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPlayerCallSwimOnEvent (line 87)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000189E0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000189E0.disasm.txt",
+          "sha256": "8f8f06b677077a75276506dba700cf9bbfbf87d6020da75e184784b4773dd5d9",
+          "description": "Reviewed the complete 1262-line x86-64 recompiled disassembly (lines 1-1262, truncated=False, SHA-256 8f8f06b677077a75276506dba700cf9bbfbf87d6020da75e184784b4773dd5d9) in .cache\\game-knowledge\\research\\evidence\\m029_f_000189E0.disasm.txt and dossier .cache\\game-knowledge\\research\\dossiers\\m029_f_000189E0.md."
+        }
+      ],
+      "uncertainty": "Upstream Sango names (kPlayerCallSwimOnEvent, kPlayerIsSwimOn, CRO base 0x006F3000) and unverified callees (m029_f_00000C18, m029_f_000001F8, m029_f_00000C20, m029_f_00000C28, m029_f_0002CDC8) are unverified at runtime; m029_f_00090008 is currently CONFLICTING. Virtual target [[r0] + 0xc], the constant at [m029_base + 0x18ac8], and exact object/event struct layouts require runtime tracing."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetplayermovement",
+      "kind": "function",
+      "name": "kGetPlayerMovement",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Statically verified m029_f_0008FA8C (DllField @ 0x0008FA8C) from its complete 3875-line host disassembly. It takes (this, out_vec, out_mag, out_mode) and computes a movement direction vector, clamped scalar magnitude, and u8 movement mode from object fields (+0x24, +0x758, +0x75C, +0x760, +0x7A4, +0x7A8, +0x7AC), dispatching to m029_f_0009224C/m029_f_00000E50/m029_f_00000B78 (returning this+0x740) when [this+0x758] != 0, or returning NULL on zero stick/input or calling m029_f_00001D20 (returning this+0x77C) when [this+0x758] == 0.",
+      "original_name": "kGetPlayerMovement",
+      "address": {
+        "space": "module_relative",
+        "value": 588428,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0008FA8C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetPlayerMovement (line 40)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0008FA8C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0008FA8C.disasm.txt",
+          "sha256": "11a38d102ab9f13cf026443cdf4a5707dbdc89aefeb699e911d6124f2134e158",
+          "description": "Reviewed the dossier (.cache/game-knowledge/research/dossiers/m029_f_0008FA8C.md, 109 lines) and the complete, untruncated generated x86-64 host disassembly (.cache/game-knowledge/research/evidence/m029_f_0008FA8C.disasm.txt, all 3875 lines read in chunks across lines 1-3875) for m029_f_0008FA8C (module:DllField @ 0x0008FA8C, guest span 708 B, host code 16528 B in code370.o). All CpuState accesses, guest stack/register state, memory reads/writes, literal-pool loads, direct callees (m029_f_00001D20, m029_f_0009224C, m029_f_00000E50, m029_f_00000B78, plus vfp_vector), and exit paths were traced directly from the disassembly."
+        }
+      ],
+      "uncertainty": "Static disassembly behavior is fully established; however, the Tier 1 external symbol name overworld::kGetPlayerMovement (Sango cro_candidate_symbol @ 0x00782A8C) and the exact runtime identities of struct fields (+0x24, +0x740, +0x758..+0x760, +0x77C, +0x7A4..+0x7AC) and callees (m029_f_00001D20, m029_f_0009224C, m029_f_00000E50, m029_f_00000B78) remain unverified at runtime."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetdexnavtable",
+      "kind": "function",
+      "name": "kGetDexNavTable",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Collects u16 entries (species/slot IDs) from a structured zone/encounter data table pointed to by r0 into a 0x400-byte stack buffer (up to 512 u16 entries) according to category selector [sp+0] (0..4 via guest jump table at 0x004013F4), optionally deduplicates them into a second 0x400-byte stack buffer when [sp+4] == 0, allocates an output buffer via f_0012BAFC(r3, byte_len) and copies the entries via f_00300CDC, writes the entry count to *r2, and returns the allocated buffer (or 0 on null r0/r1 or >=512-entry overflow).",
+      "original_name": "kGetDexNavTable",
+      "address": {
+        "space": "static_guest",
+        "value": 4199332,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_004013A4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetDexNavTable (line 55)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_004013A4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_004013A4.disasm.txt",
+          "sha256": "04f4bbeae8de968a7d3112404778ef5adafc236c9351c33a081d4c3f2ac50658",
+          "description": "Reviewed the full 3046-line untruncated x86-64 disassembly file .cache\\game-knowledge\\research\\evidence\\f_004013A4.disasm.txt (across lines 1-800, 801-1600, 1601-2400, and 2401-3046) and research dossier .cache\\game-knowledge\\research\\dossiers\\f_004013A4.md. All direct callees (f_003016E0, f_0012BAFC, f_00300CDC), CpuState register/memory accesses, stack-frame layout, 5-way guest jump-table dispatch, deduplication loop, and exit/yield paths were verified directly from the disassembly."
+        }
+      ],
+      "uncertainty": "The external label kGetDexNavTable (Tier 1 lead overworld::kGetDexNavTable) and the high-level identities of direct callees f_003016E0, f_0012BAFC, and f_00300CDC are unverified at runtime; additionally, the 5-entry guest jump table at 0x004013F4..0x00401404 resides outside this object's .text disassembly so the exact index-to-block permutation for r5 in 0..4 is not directly observed here."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kcallstaticencounter",
+      "kind": "function",
+      "name": "kCallStaticEncounter",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Saves {r4-r8,lr} and allocates a 0xb0-byte local stack frame (0xc8 total sp decrement), calls m029_f_0007E168 on sp+0x8, conditionally invokes indirect-call trampoline m029_f_00000C00 with r0=*(*(*(r4+0x48)+0x164)+0xc) when *(r4+0x48)!=0, writes [0xff, *(u8*)(*(r4+0x2c)+0x1c)] to [sp+0x0..0x4] and calls m029_f_0007DE7C, unpacks a 12-byte entry indexed by r5 from *(u32*)(m029+0x8a1f0) into stack fields at sp+0x8..0x18, sp+0x90..0x93, and conditionally sp+0xa8|=0x200, writes [sp+0x0]=r6 and [sp+0x4]=0, and calls m029_f_000045B8 before restoring sp and returning via {r4-r8,pc}.",
+      "original_name": "kCallStaticEncounter",
+      "address": {
+        "space": "module_relative",
+        "value": 565444,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0008A0C4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kCallStaticEncounter (line 78)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0008A0C4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0008A0C4.disasm.txt",
+          "sha256": "4cbde9ece2170457ffac29eccfd92df7150ca9254ab8c3b0401f2b8a98dd80f1",
+          "description": "Reviewed the dossier (.cache/game-knowledge/research/dossiers/m029_f_0008A0C4.md) and the complete 1,697-line x86-64 recompiled disassembly (.cache/game-knowledge/research/evidence/m029_f_0008A0C4.disasm.txt, SHA-256 4cbde9ece2170457ffac29eccfd92df7150ca9254ab8c3b0401f2b8a98dd80f1, truncated=False) from line 1 to line 1697, verifying all fast-path blocks, mid-function resume/yield/epilogue paths, and lines 1201-1697 slow-path MMU and cycle-yield stubs."
+        }
+      ],
+      "uncertainty": "Upstream Sango symbol name (overworld::kCallStaticEncounter) and CRO base 0x006F3000 (0x0077D0C4) are external and unverified at runtime; exact domain types and semantics of r4, the 12-byte table at m029+0x8a1f0, the sp+0x8 stack struct, and the indirect target *(*(*(r4+0x48)+0x164)+0xc) require runtime tracing or callee verification."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kcreatemodels",
+      "kind": "function",
+      "name": "kCreateModels",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Validates r3 (calling f_0011F074 if (r3 & ~0x20) >= 0x1b and r3 != 0x1c3), zeros uint16_t [r0+0x36ae], and iterates r2 entries of stride 0x30 starting at r1. For each entry i, checks *(uint16_t*)(r1 + i*0x30 + 8) against *(*(r0+4)) + 0x13140 via f_0012FE90; when f_0012FE90 returns 0, guards uint16_t [r0+0x36ae] < 0x1a (calling f_0011F074 otherwise) and calls f_003F584C(r0, entry, r3, *([orig_sp] + i*4)). If f_003F584C returns 0, immediately aborts and returns 0; otherwise sets bit 0x08000000 in *(uint32_t*)(ret + 4) and increments uint16_t [r0+0x36ae], returning 1 after all entries complete.",
+      "original_name": "kCreateModels",
+      "address": {
+        "space": "static_guest",
+        "value": 4162392,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_003F8358",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kCreateModels (line 66)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_003F8358) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_003F8358.disasm.txt",
+          "sha256": "2758b4926b6b443f94e94b9978c2b2f7e08896c1c5e30a182a0f341f94efb4fc",
+          "description": "Reviewed the full dossier .cache\\game-knowledge\\research\\dossiers\\f_003F8358.md (107 lines) and the complete, untruncated 1464-line host x86-64 disassembly .cache\\game-knowledge\\research\\evidence\\f_003F8358.disasm.txt from line 1 to line 1464 (truncated=False, covering guest addresses 0x003F8358..0x003F8450, 252 bytes, 63 guest instructions)."
+        }
+      ],
+      "uncertainty": "Upstream Sango symbol names (kCreateModels for f_003F8358, kEventTableCheckFlag for f_0012FE90) are unverified at runtime, and callee f_003F584C has no verified name in the dossier. Exact runtime struct types and field semantics for r0 (+0x04, +0x36ae), the 0x30-byte descriptor entries at r1 (+0x08), the per-entry word table at [orig_sp], and the object returned by f_003F584C (+0x04) require runtime tracing."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kmovemodelgetfacing",
+      "kind": "function",
+      "name": "kMoveModelGetFacing",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "8-byte ARM CRO import/PLT stub in DllField (offset 0x00000C30) that loads the target function pointer from m029_base + 0x0c34, updates the Thumb bit in cpsr+0x45, and tail-dispatches through CpuState vtable slot +0x38.",
+      "original_name": "kMoveModelGetFacing",
+      "address": {
+        "space": "module_relative",
+        "value": 3120,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00000C30",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kMoveModelGetFacing (line 89)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00000C30) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00000C30.disasm.txt",
+          "sha256": "fef6c709225d708ec80b149544a6817dd76854bddb38aba3ca7ab651c1942384",
+          "description": "Complete disassembly of m029_f_00000C30 from code339.o (96 lines); verified 8-byte CRO import stub loading target from m029_base + 0x0c34."
+        }
+      ],
+      "uncertainty": "8-byte indirect CRO import veneer (ldr pc, [pc, #-4] pattern); resolved runtime destination depends on CRO relocation at m029_base + 0x0c34, and CRO base 0x006F3000 is external/unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetresidentmodel",
+      "kind": "function",
+      "name": "kGetResidentModel",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Leaf accessor receiving CpuState* in %rcx that bounds-checks index r1 (< 0xad), reads base array pointer [r0 + 4], indexes 0x4c-byte entries by (r1 - 8), verifies [entry + 0x3c] != 0, and returns entry pointer or 0.",
+      "original_name": "kGetResidentModel",
+      "address": {
+        "space": "module_relative",
+        "value": 427088,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00068450",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetResidentModel (line 53)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00068450) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00068450.disasm.txt",
+          "sha256": "a873f7dcf592cfcd7c855b6b82d3b24f3b099b8b58bf3203bb6d4423774e82de",
+          "description": "Complete disassembly of m029_f_00068450 from code361.o (207 lines); verified leaf accessor indexing 0x4c-byte entries at [r0+4] + (r1-8)*0x4c."
+        }
+      ],
+      "uncertainty": "CRO base 0x006F3000 is external/unverified, and concrete resident-model struct field meanings at [r0+4] and [entry+0x3c] require runtime inspection."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kcompleteregionmodellist",
+      "kind": "function",
+      "name": "kCompleteRegionModelList",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "When byte [r0 + 0x36ab] is 0, resolves archive index 0xab/0xac via f_0019C678, loads archive data at [r0 + 0x36b4] with f_00128E4C, marks [r0 + 0x36ab] = 1, clears [r4 + 0x3b2c] = 0, and returns 0.",
+      "original_name": "kCompleteRegionModelList",
+      "address": {
+        "space": "static_guest",
+        "value": 4159040,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_003F7640",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kCompleteRegionModelList (line 72)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_003F7640) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_003F7640.disasm.txt",
+          "sha256": "ff128d5dfc3c5ea1083644912c16be6e3fc9bbf4eb2dcf40889096e271257caa",
+          "description": "Complete disassembly of f_003F7640 from code155.o (1027 lines); verified conditional archive load, all 3 callees across exact call counts, and epilogue return."
+        }
+      ],
+      "uncertainty": "Concrete object type owning offsets +0x36ab/+0x36b4/+0x36cc/+0x3b2c and runtime global pointer [mem_read+0x1fb8]+0x724 require runtime inspection."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kstarttrainerbattle",
+      "kind": "function",
+      "name": "kStartTrainerBattle",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Queries [r0 + 0x18] via f_0012BC9C, allocates a 0x290-byte structure via f_001235A8, initializes it with f_0012BC9C and f_003DB7E0 when non-null, passes it to f_00108D40 and f_003DA118, and returns the pointer.",
+      "original_name": "kStartTrainerBattle",
+      "address": {
+        "space": "static_guest",
+        "value": 4038812,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_003DA09C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kStartTrainerBattle (line 81)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_003DA09C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_003DA09C.disasm.txt",
+          "sha256": "89169b81051758b088aad3821f527c9dcb077c701d2c0f7ecaf33174bd70f016",
+          "description": "Complete disassembly of f_003DA09C from code149.o (663 lines); verified 0x290 allocation flow, all 5 callees, and epilogue return."
+        }
+      ],
+      "uncertainty": "Exact 0x290-byte allocation layout, 16-byte trainer battle parameter format (r1), and downstream state transitions inside f_003DB7E0/f_003DA118 require tracing those callees or runtime memory."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kpartygetmember",
+      "kind": "function",
+      "name": "kPartyGetMember",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "8-byte ARM CRO import/PLT stub in DllField (offset 0x00000B30) that loads the target function pointer from m029_base + 0x0b34, updates the Thumb bit in cpsr+0x45, and tail-dispatches through CpuState vtable slot +0x38.",
+      "original_name": "kPartyGetMember",
+      "address": {
+        "space": "module_relative",
+        "value": 2864,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00000B30",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kPartyGetMember (line 90)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00000B30) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00000B30.disasm.txt",
+          "sha256": "90faee7ecfa8969257792331b5713dea2d618572c4b06c45cc00eacf715a1f3f",
+          "description": "Complete disassembly of m029_f_00000B30 from code339.o (96 lines); verified 8-byte CRO import stub loading target from m029_base + 0x0b34."
+        }
+      ],
+      "uncertainty": "8-byte indirect CRO import veneer (ldr pc, [pc, #-4] pattern); resolved runtime destination depends on CRO relocation at m029_base + 0x0b34, and CRO base 0x006F3000 is external/unverified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetmodelarchiveindex",
+      "kind": "function",
+      "name": "kGetModelArchiveIndex",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "8-byte ARM indirect branch veneer in main at 0x0019C678 that reads a target pointer from guest address 0x0019C67C, updates CpuState Thumb mode and pc, and tail-dispatches without returning locally.",
+      "original_name": "kGetModelArchiveIndex",
+      "address": {
+        "space": "static_guest",
+        "value": 1689208,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_0019C678",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetModelArchiveIndex (line 73)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_0019C678) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_0019C678.disasm.txt",
+          "sha256": "773fd33845ae8383ddcd917980ed1d6475a5451a6918019648d3a96c30c4ad6b",
+          "description": "Complete 75-line disassembly of f_0019C678 from code032.o confirms an 8-byte ARM indirect branch veneer reading target word at guest 0x0019C67C and tail-dispatching with 0 direct callees."
+        }
+      ],
+      "uncertainty": "8-byte ARM GOT/PLT indirect tail-dispatch stub; runtime jump target stored at guest 0x0019C67C and semantic association with model archive index resolution depend on linker relocation and callers (f_003F663C, f_003F7640, f_003F7578) rather than code inside the veneer itself."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kupdateareaweather",
+      "kind": "function",
+      "name": "kUpdateAreaWeather",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "108-byte ARM leaf function in main at 0x00491A74 updating weather fields in r0 (0x14, 0x1e, 0x1c/0x1d history when r2==9, 0x30) and linked objects via *(r0) and *(r0+0x10).",
+      "original_name": "kUpdateAreaWeather",
+      "address": {
+        "space": "static_guest",
+        "value": 4790900,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00491A74",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kUpdateAreaWeather (line 64)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_00491A74) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_00491A74.disasm.txt",
+          "sha256": "ff515a43969b28fa2ee3243eedc2d63f2172404d6afd3cd69fa4cc4e37b18ab6",
+          "description": "Complete 665-line disassembly of f_00491A74 from code189.o confirms 108-byte leaf weather-state update across [r0+0x14/0x1e/0x1c/0x1d/0x30], [*(r0)+0x40], and [*(r0+0x10)+0x21]."
+        }
+      ],
+      "uncertainty": "Observed static register/offset accesses on r0, *(r0), and *(r0+0x10) only; runtime struct types, caller arguments from f_003D5954, and game meaning of weather mode value 9 and return register r1 require caller/runtime context."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kgetencounterchance",
+      "kind": "function",
+      "name": "kGetEncounterChance",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "8-byte ARM indirect branch veneer in DllField at module_relative +0x4620 reading target word at +0x4624 and tail-dispatching.",
+      "original_name": "kGetEncounterChance",
+      "address": {
+        "space": "module_relative",
+        "value": 17952,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00004620",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kGetEncounterChance (line 77)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00004620) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00004620.disasm.txt",
+          "sha256": "24bd71a80383051fd4093cfcbbd6fb57f79788455ae32947b20a58ff98df429f",
+          "description": "Complete 96-line disassembly of m029_f_00004620 from code339.o confirms an 8-byte DllField indirect branch veneer at +0x4620 reading target word at +0x4624 and tail-dispatching."
+        }
+      ],
+      "uncertainty": "8-byte ARM CRO import/PLT indirect tail-dispatch stub in DllField (module_relative 0x4620); external candidate CRO base 0x006F3000 is unverified, and runtime target loaded from m029_base + 0x4624 plus association with encounter chance rest on external CRO linking and caller m029_f_0008B35C."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.kupdatezoneweather",
+      "kind": "function",
+      "name": "kUpdateZoneWeather",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "12-byte ARM leaf setter in main at 0x00491A5C that writes (uint16_t)r1 to [r0+0x14], writes (uint8_t)r2 to [r0+0x1e], and returns.",
+      "original_name": "kUpdateZoneWeather",
+      "address": {
+        "space": "static_guest",
+        "value": 4790876,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00491A5C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "https://github.com/David-Darras/sango-plugin",
+          "revision": "fef1e1132f6b06b4bf4a40d1ca0948d2fb748bf4",
+          "path": "lib/include/overworld/address.h",
+          "location": "kUpdateZoneWeather (line 63)",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_00491A5C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_00491A5C.disasm.txt",
+          "sha256": "a0c486756d8e6036bcfd7181a063a0b52254514077749aa2cc56da2b8965b49f",
+          "description": "Complete 121-line disassembly of f_00491A5C from code189.o confirms 12-byte leaf setter storing halfword r1 at [r0+0x14] and byte r2 at [r0+0x1e] before returning."
+        }
+      ],
+      "uncertainty": "Confirmed exact 12-byte leaf setter behavior on [r0+0x14] and [r0+0x1e]; 0 direct static callers indexed in dossier, and concrete runtime object type/meaning of fields at 0x14 and 0x1e rely on external callers or weather struct context."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.f_00106590",
+      "kind": "function",
+      "name": "f_00106590",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Guest ARM routine at 0x00106590 (17 direct callees, 1 indirect vtable+0x1c dispatch site). Saves r4..r8 and lr, reads [r0+0x1c] and [r0+0x24], calls f_0010E090(r0) and f_0010BB14([r0+0x24], 1), then runs a bounded loop (up to 3600 / 0xe10 iterations) checking f_00108D50, f_00109590, and f_0010BAF4 with f_0011377C and f_0010AA3C(3) on zero returns. Subsequently invokes a teardown chain (f_0010AC88 [twice + f_0010C7B4 if non-zero], f_0010AC78 x3, f_0010C35C, f_0010C32C, f_0010C388, f_001209CC), then enters a critical-section-guarded loop (f_00160294 / f_0016035C) scanning 32 slots at [*([0x00106704]) + 8 + i*4] and invoking each non-null entry's vtable slot +0x1c, calling f_00133218([0x00106708], 0) and repeating until all invoked slots return non-zero, before popping r4..r8 and pc.",
+      "original_name": "f_00106590",
+      "address": {
+        "space": "static_guest",
+        "value": 1074576,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00106590",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code002.o)",
+          "location": "f_00106590 @ 0x00106590",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_00106590) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_00106590.disasm.txt",
+          "sha256": "8096155cc9952a1fb0817a24dfeca5e1964fe471b6f2d2bc0388370e28b1b2e0",
+          "description": "Reviewed the complete, untruncated 1263-line host x86-64 disassembly at .cache\\game-knowledge\\research\\evidence\\f_00106590.disasm.txt (SHA-256 8096155cc9952a1fb0817a24dfeca5e1964fe471b6f2d2bc0388370e28b1b2e0, lines 1-1263) alongside research dossier .cache\\game-knowledge\\research\\dossiers\\f_00106590.md, confirming all CpuState* register and flag offsets, memory reads/writes, 17 direct relocation callees, indirect vtable+0x1c dispatch, and all guest/host exit paths."
+        }
+      ],
+      "uncertainty": "Control flow, CpuState accesses, loop bounds, and all 17 direct callees are statically verified from the full 1263-line disassembly; however, any upstream Sango symbol name and the runtime identities of unverified callees, global literal-pool pointers at 0x00106704 and 0x00106708, and indirect vtable +0x1c targets remain unverified at runtime."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.f_00478b60",
+      "kind": "function",
+      "name": "f_00478B60",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Non-leaf function (module:main @ 0x00478B60) that validates a state pointer obtained via f_0014E380 (+0x1c), gathers and packs the current elapsed/calendar time via f_001399F0, f_0012B724 (kGetElapsedTime), f_004AA5B4, and f_00201ED0 into a 32-bit bitfield timestamp, and logs a 12-byte record (tagged 0x5a, 0x9a, or 0xda with r1/r2/r3 u16 payloads and the packed timestamp) into one of three range-selected tables indexed by r0 (1..30 direct slot or higher ranges allocated via f_0045F5DC).",
+      "original_name": "f_00478B60 (unverified; timestamped event/record logger)",
+      "address": {
+        "space": "static_guest",
+        "value": 4688736,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00478B60",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code184.o)",
+          "location": "f_00478B60 @ 0x00478B60",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_00478B60) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_00478B60.disasm.txt",
+          "sha256": "de002a1b81f012c7141cc99a78b16cf67df9544194de39a433ad5764499b150b",
+          "description": "Reviewed the complete, untruncated 3611-line host x86-64 disassembly (.cache/game-knowledge/research/evidence/f_00478B60.disasm.txt, SHA-256 de002a1b81f012c7141cc99a78b16cf67df9544194de39a433ad5764499b150b) generated from code184.o across prologue, all 3 record-logging branches, all 6 direct callee call sites, epilogues, cycle-yield points, and MMU slow-path handlers."
+        }
+      ],
+      "uncertainty": "Exact runtime struct types (returned by f_0014E380 and f_0045F5DC), literal pool threshold values at 0x00478E00..0x00478E0C, and upstream symbol name remain unverified at runtime; only f_0012B724 has a mapped lead (kGetElapsedTime), while f_0014E380, f_001399F0, f_004AA5B4, f_00201ED0, and f_0045F5DC are verified by direct call target only."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.f_00404254",
+      "kind": "function",
+      "name": "f_00404254",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Non-leaf ARM function at 0x00404254 (80 B / 20 instructions) that saves {r4-r8, lr}, moves r0..r3 into r4, r5, r7, r6, calls f_00113548 (discarding its return value), writes u8(2) at [r0+0x00] and u16(r1) at [r0+0x02], calls f_00403FB4(r2), writes u8(result) at [r0+0x06], copies 0x2C bytes (11 u32s: 8 via VfpState +0x00..+0x1C and 3 via r0..r2) from [r3+0x00..+0x28] into [r0+0x0C..+0x34], and returns by popping {r4-r8, pc}.",
+      "original_name": "Unknown (f_00404254)",
+      "address": {
+        "space": "static_guest",
+        "value": 4211284,
+        "module": "main"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "f_00404254",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code158.o)",
+          "location": "f_00404254 @ 0x00404254",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact static_guest symbol match (f_00404254) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/f_00404254.disasm.txt",
+          "sha256": "532b1d09f1e0a1ba6dd056dcce0ef928c8c619d214a2637df7f8d821fe216b1d",
+          "description": "Reviewed the full 1279-line untruncated x86-64 disassembly (.cache\\game-knowledge\\research\\evidence\\f_00404254.disasm.txt, SHA-256 532b1d09f1e0a1ba6dd056dcce0ef928c8c619d214a2637df7f8d821fe216b1d) and dossier (.cache\\game-knowledge\\research\\dossiers\\f_00404254.md). All 20 guest ARM instructions (80 B across 0x00404254..0x004042A4: 6 + 5 + 9 cycles), direct callees f_00113548 and f_00403FB4, memory accesses, VfpState updates, and exit paths are directly accounted for."
+        }
+      ],
+      "uncertainty": "Static guest behavior is fully verified from the 1279-line disassembly, but the struct types at r0 (0x38-byte destination buffer), r2 (passed to f_00403FB4), and r3 (0x2C-byte source struct), as well as the semantic meaning of the literal tag 0x02 at [r0+0x00] and any upstream Sango or original symbol name, remain unverified at runtime."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_00006fec",
+      "kind": "function",
+      "name": "m029_f_00006FEC",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Static branch-and-indirect-jump stub in module:DllField (guest 0x00006FEC, 4 B) that consumes 1 cycle, transfers control to module-relative guest offset 0x00000240, consumes 1 cycle, reads a 32-bit target pointer from [m029_base + 0x244], updates CpuState+0x3c (pc) and CpuState+0x45 (Thumb mode bit 0), and tail-dispatches indirectly via *(CpuState+0x80)+0x38 without modifying guest GPRs, sp, lr, cpsr, or guest memory.",
+      "original_name": "m029_f_00006FEC",
+      "address": {
+        "space": "module_relative",
+        "value": 28652,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00006FEC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code339.o)",
+          "location": "m029_f_00006FEC @ 0x00006FEC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00006FEC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00006FEC.disasm.txt",
+          "sha256": "9c8953242c0e32a67474ba4df8960cf8c93b755b8aed0ac4b244cee5719cb88c",
+          "description": "Reviewed the complete dossier (m029_f_00006FEC.md, 98 lines) and the complete, untruncated host x86-64 disassembly (m029_f_00006FEC.disasm.txt, all 106 lines reviewed, lines 1-106 covering prologue/entry 0xe3890-0xe38ed, cycle checks and literal read at m029_base+0x244 0xe38ef-0xe3947, indirect dispatch 0xe3949-0xe3972, slow-path memory fallback 0xe3998-0xe39ad, and cycle/abort return epilogues 0xe3975-0xe3997 and 0xe39af-0xe39b6)."
+        }
+      ],
+      "uncertainty": "No original symbol name or runtime target of [m029_base + 0x244] is established statically from the disassembly alone; dynamic execution or relocation/import-table inspection of module:DllField at offset 0x244 is needed to identify the specific target function. Any upstream Sango name remains unverified at runtime."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_00008d1c",
+      "kind": "function",
+      "name": "m029_arm_branch_thunk_00008D1C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "4-byte ARM branch thunk at DllField module-relative offset 0x00008D1C that branches to module-relative offset 0x0588, where an inline literal-pool jump loads a 32-bit target address from m029_base+0x058C, updates CpuState PC (+0x3C) and Thumb bit (+0x45), and tail-dispatches via CpuState+0x80 (*0x38).",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 36124,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00008D1C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code340.o)",
+          "location": "m029_f_00008D1C @ 0x00008D1C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00008D1C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00008D1C.disasm.txt",
+          "sha256": "68e1a08c6fbb9dc3645c992d11160086807181d0f1a8568cab18eac3822afb9c",
+          "description": "Complete 106-line x86-64 disassembly (code340.o, truncated=False) confirms 4-byte ARM branch from 0x8D1C to 0x588 loading target at m029_base+0x58C and dispatching via CpuState+0x80."
+        }
+      ],
+      "uncertainty": "Static analysis of the recompiled x86-64 thunk does not establish runtime callers, the dynamic 32-bit target stored at m029_base+0x058C, the indirect target returned by CpuState+0x80+0x38, or the original DllField source symbol name."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_0000f84c",
+      "kind": "function",
+      "name": "m029_f_0000F84C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Static x86-64 recompilation of DllField ARM veneer/trampoline at +0xF84C that branches to +0x488, loads an interworking target pointer from [m029_base+0x48c], updates Thumb bit (+0x45), PC (+0x3c), and cycles (+0x48), and tail-dispatches indirectly via the runtime block lookup without modifying guest GPRs.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 63564,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0000F84C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code341.o)",
+          "location": "m029_f_0000F84C @ 0x0000F84C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0000F84C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0000F84C.disasm.txt",
+          "sha256": "1dd2338b1383e3fd8f00df491dddd83c685c92e18adb8792ce2ea27157c0bf10",
+          "description": "Static x86-64 disassembly (106 lines, untruncated) shows a leaf ARM veneer stub jumping +0xf84c -> +0x488, reading target pointer from [m029_base+0x48c] via CpuState+0x60, updating +0x45/+0x3c/+0x48, and tail-dispatching via CpuState+0x80+0x38."
+        }
+      ],
+      "uncertainty": "Static analysis does not establish runtime callers, the concrete target address stored at [m029_base+0x48c] at runtime, or the original DllField symbol name."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000dbe64",
+      "kind": "function",
+      "name": "m029_f_000DBE64",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Verified 12-byte DllField ARM function at 0x000DBE64 (544 B host code, complete 162-line disassembly). It consumes 3 cycles to dereference r1 = *(uint32_t*)r1 and load r0 = *(uint32_t*)(r1 + 0x8B4), then falls through into an inlined 1-cycle stub at module offset 0x5AD8 that loads a 32-bit target address from m029_base + 0x5ADC, updates the Thumb bit at CpuState+0x45, aligns PC, and performs an indirect tail-dispatch through CpuState+0x80->+0x38.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 900708,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DBE64",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code390.o)",
+          "location": "m029_f_000DBE64 @ 0x000DBE64",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DBE64) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DBE64.disasm.txt",
+          "sha256": "0b3f38638ac7341bc54625b433539eac02cc05a978cc7658de0ce3309cb65da7",
+          "description": "Complete 162-line x86-64 disassembly of 12-byte ARM function m029_f_000DBE64 (DllField) showing r1=*r1 and r0=*(r1+0x8B4) loads followed by an inlined 0x5AD8 indirect tail-dispatch via m029_base+0x5ADC."
+        }
+      ],
+      "uncertainty": "Static analysis does not establish runtime callers, the concrete C++ types behind r1 and *(r1+0x8B4), the runtime target pointer stored at m029_base+0x5ADC (resolved dynamically via CpuState+0x80->+0x38), or the original symbol name."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_0003a120",
+      "kind": "function",
+      "name": "m029_f_0003A120",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Trivial 8-byte (2-instruction) ARM leaf function in module:DllField at 0x0003A120 that returns constant 3 in r0 (0x00(%rcx)), decrements the guest cycle budget by 2, and returns via bx lr (0x38(%rcx)) with Thumb-mode bit handling.",
+      "original_name": "Unknown; constant-return leaf returning 3",
+      "address": {
+        "space": "module_relative",
+        "value": 237856,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0003A120",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code351.o)",
+          "location": "m029_f_0003A120 @ 0x0003A120",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0003A120) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0003A120.disasm.txt",
+          "sha256": "b352c98b02e8165784f5ecc7ad58c4f09aa51cf22e67fed6c4978e682b6b43a6",
+          "description": "Disassembly of m029_f_0003A120 from code351.o (67 lines, complete) is a 2-instruction ARM leaf function that sets r0 (0x00(%rcx)) to 3, decrements cycles (0x48(%rcx)) by 2, and returns via lr (0x38(%rcx))."
+        }
+      ],
+      "uncertainty": "Static analysis of this 2-instruction leaf establishes only that it returns constant 3 in r0; its original symbol name, runtime/indirect callers (0 indexed callers in static call graph), vtable membership, and the semantic meaning of return value 3 in DllField remain unknown without caller or runtime context."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000dbe70",
+      "kind": "function",
+      "name": "Read field +0x8B4 from *r1 into r0 and branch via 0x5AD0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Static verification of DllField function m029_f_000DBE70 (guest 0x000DBE70, 12 bytes): dereferences r1, loads the 32-bit field at offset +0x8B4 of that pointer into r0, and executes a trampoline branch at m029_base+0x5AD0 that loads a target address from m029_base+0x5AD4 and tail-dispatches through CpuState+0x80+0x38. Has 0 indexed callers/callees and no direct relocation calls.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 900720,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DBE70",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code390.o)",
+          "location": "m029_f_000DBE70 @ 0x000DBE70",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DBE70) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DBE70.disasm.txt",
+          "sha256": "fd3de8ba8b196c244fe47c518ace3f0e8c03b7d80512c19098d5e10d687735e6",
+          "description": "Complete 162-line x86-64 disassembly (code390.o) of DllField 0x000DBE70 showing a 3-cycle dereference of r1 and read of +0x8B4 into r0 followed by a 1-cycle indirect tail-branch via m029_base+0x5AD4."
+        }
+      ],
+      "uncertainty": "Static analysis alone does not establish runtime callers, object lifetimes, the concrete struct types of r1/*r1 and field +0x8B4, or the runtime target address stored at m029_base+0x5AD4 and resolved by CpuState+0x80+0x38."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_00008aa0",
+      "kind": "function",
+      "name": "m029_f_00008AA0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, stores guest r1 and r2 as two 32-bit words at the incoming r0 plus 0x1C and 0x20, leaves r0 pointing at the first store, then returns through the guest link register.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 35488,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00008AA0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code340.o)",
+          "location": "m029_f_00008AA0 @ 0x00008AA0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00008AA0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00008AA0.disasm.txt",
+          "sha256": "5b621a2d6cfb93c7761d19fb24aae636966b8c019db63bc1224f0809d0e36634",
+          "description": "Complete 145-line host disassembly inspected for guest store offsets, r0 writeback, and LR-based dispatch."
+        }
+      ],
+      "uncertainty": "The destination object type, meaning of the two fields, runtime call frequency, and identity of indirect recompiler callbacks are unresolved."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000db4c8",
+      "kind": "function",
+      "name": "m029_f_000DB4C8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, reads a guest pointer from the address in r0, reads a 32-bit word at that pointer plus 0x0C, stores the word in r2, and uses it for indirect guest dispatch.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 898248,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DB4C8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code390.o)",
+          "location": "m029_f_000DB4C8 @ 0x000DB4C8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DB4C8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DB4C8.disasm.txt",
+          "sha256": "d2a6cb29ba8b4c6e03b3351aeb627713f3890b190b8e2588f82f53a0d0452f75",
+          "description": "Complete 122-line host disassembly inspected for both guest reads, the 0x0C table offset, and target-to-PC dataflow."
+        }
+      ],
+      "uncertainty": "The pointed-to table type, the identity of the indirect target, and runtime callers are unresolved; the indexed call graph has no direct edges for this block."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000db880",
+      "kind": "function",
+      "name": "m029_f_000DB880",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, reads a guest pointer from the address in r0, reads a 32-bit word at that pointer plus 0x14, stores the word in r2, and uses it for indirect guest dispatch.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 899200,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DB880",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code390.o)",
+          "location": "m029_f_000DB880 @ 0x000DB880",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DB880) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DB880.disasm.txt",
+          "sha256": "5f73e0e690fec3ff14a20398602a16b23af0749fadf80ab73dad7b32d96de492",
+          "description": "Complete 122-line host disassembly inspected for both guest reads, the 0x14 table offset, and target-to-PC dataflow."
+        }
+      ],
+      "uncertainty": "The pointed-to table type, the identity of the indirect target, and runtime callers are unresolved; the indexed call graph has no direct edges for this block."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000db4b8",
+      "kind": "function",
+      "name": "m029_f_000DB4B8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, loads a 32-bit guest word from r1 plus 0x20 into r0, then returns through the guest link register.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 898232,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DB4B8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code390.o)",
+          "location": "m029_f_000DB4B8 @ 0x000DB4B8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DB4B8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DB4B8.disasm.txt",
+          "sha256": "653888870db624c0c49e6437510fd1241f0fa24a060a6f72e163c00e6e1d4cc8",
+          "description": "Complete 100-line host disassembly inspected for the r1-relative load, r0 writeback, and LR-based dispatch."
+        }
+      ],
+      "uncertainty": "The object pointed to by r1, meaning of the word at offset 0x20, and runtime callers are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_0003319c",
+      "kind": "function",
+      "name": "m029_f_0003319C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, restores guest r4 through r8 from five consecutive stack words, takes the return target from the sixth word, advances guest SP by 0x18, and sets r0 to 2 before dispatching.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 209308,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0003319C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code350.o)",
+          "location": "m029_f_0003319C @ 0x0003319C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0003319C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0003319C.disasm.txt",
+          "sha256": "c45a027c71ec31da4ebe1ed337dc68efa82d7acccdf7599210fd5961578f0e4e",
+          "description": "Complete 250-line host disassembly inspected for the six stack reads, register destinations, stack advance, and return dispatch."
+        }
+      ],
+      "uncertainty": "The owning function, the meaning of return value 2, and the runtime return targets are not identified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000a170c",
+      "kind": "function",
+      "name": "m029_f_000A170C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, clears two 32-bit guest words at r0 and r0 + 4, clears r1, and returns through guest LR.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 661260,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000A170C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code374.o)",
+          "location": "m029_f_000A170C @ 0x000A170C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000A170C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000A170C.disasm.txt",
+          "sha256": "a9adf588f022051119c38e6c18ee2fd263f8cc854bf3ee083f9aabc17527afc9",
+          "description": "Complete 136-line host disassembly checked for store width, split-write path, and guest register effects."
+        }
+      ],
+      "uncertainty": "The type and lifecycle of the destination, the significance of clearing r1, and the runtime callers are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000daf48",
+      "kind": "function",
+      "name": "m029_f_000DAF48",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, returns constant 0x14 in guest r0 through guest LR.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 896840,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DAF48",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code390.o)",
+          "location": "m029_f_000DAF48 @ 0x000DAF48",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DAF48) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DAF48.disasm.txt",
+          "sha256": "df929570638a9139acadd2debd0d7f07d0f012e74c056987b5df68aef67f851e",
+          "description": "Complete 67-line host disassembly checked for constant r0 result and LR-based return."
+        }
+      ],
+      "uncertainty": "The meaning of 0x14 and what invokes the block at runtime are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000ddc78",
+      "kind": "function",
+      "name": "m029_f_000DDC78",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, returns constant 0x20 in guest r0 through guest LR.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 908408,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DDC78",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code391.o)",
+          "location": "m029_f_000DDC78 @ 0x000DDC78",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DDC78) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DDC78.disasm.txt",
+          "sha256": "ae37c79e240aefdece3429503286118c1e043615d68d90bb4c329b52c5a692b6",
+          "description": "Complete 67-line host disassembly checked for constant r0 result and LR-based return."
+        }
+      ],
+      "uncertainty": "The meaning of 0x20 and what invokes the block at runtime are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000106f8",
+      "kind": "function",
+      "name": "m029_f_000106F8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path from its indexed entry, reads words from the incoming guest r0 plus 0x58 and 0x5C, places them in r1 and r0 respectively, sets r2 to zero, and dispatches using a target word read at the module base plus 0x234.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 67320,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000106F8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code341.o)",
+          "location": "m029_f_000106F8 @ 0x000106F8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000106F8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000106F8.disasm.txt",
+          "sha256": "89d77eb9b08033c1e6a0317331241ca4d1b035befa1c75ec05a392b821783e56",
+          "description": "Complete 180-line host disassembly checked for argument loads, alternate PC entry, and target-word dispatch."
+        }
+      ],
+      "uncertainty": "The input object type, meanings of the loaded fields, runtime value of the module-relative target slot, and indirect target identity are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000db2e8",
+      "kind": "function",
+      "name": "m029_f_000DB2E8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "On the normal lifted path, stores byte 7 at guest r1 plus 0x0C, sets guest r0 to 7, and returns through guest LR.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 897768,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DB2E8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code390.o)",
+          "location": "m029_f_000DB2E8 @ 0x000DB2E8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DB2E8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DB2E8.disasm.txt",
+          "sha256": "678114a2cd01987ad43042d226e250434fe98b6143fc546a01624146e0e47646",
+          "description": "Complete 92-line host disassembly checked for the byte store, constant result, and LR-based return."
+        }
+      ],
+      "uncertainty": "The type of the r1 object, meaning of its byte at 0x0C, and runtime callers are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000deed4",
+      "kind": "function",
+      "name": "m029_f_000DEED4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "Host entry for guest PC DllField+0xDEED4 whose lifted body inlines the same guest routine as m029_f_00066A04 (resume PCs base+0x66A20..0x66C4C); it saves r4-r8 and lr below sp, calls m029_f_000013D0 with r0=*(r1), then m029_f_00000C30 (kMoveModelGetFacing) and further veneer callees in a fixed 17-call sequence.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 913108,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000DEED4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code391.o)",
+          "location": "m029_f_000DEED4 @ 0x000DEED4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000DEED4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000DEED4.disasm.txt",
+          "sha256": "fcc417373491f9ff095f8fc191a75b6bba1f4e2b9634b7262ba965644e1b452a",
+          "description": "Disassembly of m029_f_000DEED4 from code391.o (2315 lines, untruncated): entry-PC dispatch, prologue register saves, the 17-call sequence, and the shared 0x66A04 routine body were traced; callee semantics were not."
+        }
+      ],
+      "uncertainty": "Guest-byte estimate is 8, so 0xDEED4 is likely a short veneer/alias into the 0x66A04 routine; the 0x66A04 routine itself is unverified. Callees m029_f_000013D0, m029_f_00000BF8, m029_f_00002918, m029_f_0004412C and m029_f_000803DC are unverified, so the routine's purpose, argument object types, and the role of the r1+0x12 halfword are unknown. No callers are indexed (in-degree 0); runtime entry context is unobserved."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000013d0",
+      "kind": "function",
+      "name": "m029_f_000013D0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Generated single-step dispatch entry for guest PC DllField+0x13D0; on its matching-PC path it consumes one cycle, fetches a 32-bit guest word at module-base+13D0+4, derives a new PC/mode from that word, and delegates to the dispatch callback.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 5072,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000013D0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code339.o)",
+          "location": "m029_f_000013D0 @ 0x000013D0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000013D0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000013D0.disasm.txt",
+          "sha256": "5f9db85c475139bfb7b7e0111f0ad291e259e4559d5f1bf9facedc4a89d40a41",
+          "description": "Complete untruncated generated host disassembly of m029_f_000013D0 from code339.o (96 lines; SHA-256 verified); observed PC gate, guest-word fetch, cycle/exit handling, mode/PC update, and indirect dispatch callback."
+        }
+      ],
+      "uncertainty": "The dispatch callback's interpretation of the packed PC/mode and the meaning of the fetched guest instruction are not established by this leaf stub; no runtime entry context or higher-level caller behavior is claimed. The reported operations describe the generated host dispatcher only."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_00000bf8",
+      "kind": "function",
+      "name": "m029_f_00000BF8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Generated single-step dispatch entry for guest PC DllField+0xBF8; on its matching-PC path it consumes one cycle, fetches a 32-bit guest word at module-base+BF8+4, derives a new PC/mode from that word, and delegates to the dispatch callback.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 3064,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00000BF8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code339.o)",
+          "location": "m029_f_00000BF8 @ 0x00000BF8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00000BF8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00000BF8.disasm.txt",
+          "sha256": "47ad8ce4992740342250f5e81eee1c0e2c279ebeeee6dbb40ba4295522586dea",
+          "description": "Complete untruncated generated host disassembly of m029_f_00000BF8 from code339.o (96 lines; SHA-256 verified); observed PC gate, guest-word fetch, cycle/exit handling, mode/PC update, and indirect dispatch callback."
+        }
+      ],
+      "uncertainty": "The dispatch callback's interpretation of the packed PC/mode and the meaning of the fetched guest instruction are not established by this leaf stub; no runtime entry context or higher-level caller behavior is claimed. The reported operations describe the generated host dispatcher only."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_00002918",
+      "kind": "function",
+      "name": "m029_f_00002918",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Generated single-step dispatch entry for guest PC DllField+0x2918; on its matching-PC path it consumes one cycle, fetches a 32-bit guest word at module-base+2918+4, derives a new PC/mode from that word, and delegates to the dispatch callback.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 10520,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_00002918",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code339.o)",
+          "location": "m029_f_00002918 @ 0x00002918",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_00002918) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_00002918.disasm.txt",
+          "sha256": "be7c81ffeb9cfb4ac50ac4da2bdf20ae0c048b75a0a3a34c8e0049b37718d706",
+          "description": "Complete untruncated generated host disassembly of m029_f_00002918 from code339.o (96 lines; SHA-256 verified); observed PC gate, guest-word fetch, cycle/exit handling, mode/PC update, and indirect dispatch callback."
+        }
+      ],
+      "uncertainty": "The dispatch callback's interpretation of the packed PC/mode and the meaning of the fetched guest instruction are not established by this leaf stub; no runtime entry context or higher-level caller behavior is claimed. The reported operations describe the generated host dispatcher only."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000803dc",
+      "kind": "function",
+      "name": "m029_f_000803DC",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Counts bytes in the input span that differ from the entry r2 value. When the count is nonzero, passes it to m029_f_00000BF8 and uses the returned value as a zero-based index among nonmatching bytes in a second scan.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 525276,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000803DC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code367.o)",
+          "location": "m029_f_000803DC @ 0x000803DC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000803DC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000803DC.disasm.txt",
+          "sha256": "3b37f40fe0b1e61b121af158dadacf8822ef92e7618ffe5546171c851a4e274c",
+          "description": "Complete host disassembly from code367.o (907 lines): traces the mismatch count, both relocated calls, selected-byte return, and fallback paths."
+        }
+      ],
+      "uncertainty": "The original name, meaning of the byte codes, and runtime implementation behind the two dispatch veneers are not established. The index interpretation is based on how this routine uses the result, not on an assumed selection algorithm."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_0004412c",
+      "kind": "function",
+      "name": "m029_f_0004412C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "MAPPED",
+      "summary": "Calls m029_f_000020D8 and uses results in the range 0 through 3 as comparison values for byte scans over the input span. The same helper is called at a second site with different arguments.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 278828,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_0004412C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code353.o)",
+          "location": "m029_f_0004412C @ 0x0004412C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_0004412C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_0004412C.disasm.txt",
+          "sha256": "561b31be53fb40742bb27d58f4d6f8fbbcc1b3ee17bc30aae0e0cd5c0baaa830",
+          "description": "Complete host disassembly from code353.o (1449 lines): identifies two relocated calls to m029_f_000020D8 and the byte comparisons in their continuations."
+        }
+      ],
+      "uncertainty": "The role of m029_f_000020D8, the meaning of its results and of the caller-visible return codes, and the runtime purpose of the scans are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.overworld.m029_f_000020d8",
+      "kind": "function",
+      "name": "m029_f_000020D8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Generated DllField entry veneer that reads a 32-bit guest branch target from module base plus 0x20DC and dispatches to it without directly changing guest argument registers.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 8408,
+        "module": "DllField"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m029_f_000020D8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code339.o)",
+          "location": "m029_f_000020D8 @ 0x000020D8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m029_f_000020D8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m029_f_000020D8.disasm.txt",
+          "sha256": "a57cac8b36e24c7a314b2a66467629364fa78b3746c5e9d2ec8051ac21037b48",
+          "description": "Complete 96-line host disassembly from code339.o shows the guest target-word read, mode and address handling, and indirect tail dispatch."
+        }
+      ],
+      "uncertainty": "The loaded target word is not present in the host body. Its runtime destination and the meaning of the r0 values consumed by m029_f_0004412C are not established; verification covers the veneer only."
+    }
+  ]
+}

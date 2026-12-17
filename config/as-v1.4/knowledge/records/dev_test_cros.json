@@ -1,0 +1,1490 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "schema_version": 1,
+      "id": "function.core.m021_f_00000180",
+      "kind": "function",
+      "name": "m021_f_00000180",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Dispatches on guest r1 after saving r4 and lr and loading a module-relative word into r2. In-range entries can reach local handlers that write through guest pointers and return zero; the out-of-range path returns a different module-relative word.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 384,
+        "module": "DllDebugPokeMake"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m021_f_00000180",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m021_f_00000180 @ 0x00000180",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m021_f_00000180) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m021_f_00000180.disasm.txt",
+          "sha256": "397ffcc814a2111af11631092deff3f23da7f1850d7dc3f2e5f54d09f5ce03a1",
+          "description": "Generated x86-64 disassembly of m021_f_00000180 from code336.o. The entry reads the word at module base + 0x208 into r2, saves r4 and lr on the guest stack, then uses r1 <= 4 to select a word at module base + 0x194 + 4*r1. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The entries are read from guest memory, so the exact selector-to-handler association after loading and relocation, the meaning of the returned word, and runtime callers are not established. A computed PC outside the local cases can transfer through host dispatch; no direct guest call is identified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m021_f_000001a8",
+      "kind": "function",
+      "name": "m021_f_000001A8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the 32-bit word at module base + 0x20C to the guest address supplied in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 424,
+        "module": "DllDebugPokeMake"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m021_f_000001A8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m021_f_000001A8 @ 0x000001A8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m021_f_000001A8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m021_f_000001A8.disasm.txt",
+          "sha256": "16ea5b3d1d997747b7d516116c3f620af23089c15b85cb96943a2c3b18f1a8a6",
+          "description": "Generated x86-64 disassembly of m021_f_000001A8 from code336.o. The entry reads guest memory at base + 0x20C and stores the word at the original r0 address, with a guest-memory helper fallback. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The loaded word's original identity, the destination's type and validity, and which caller or selector reaches this entry are not established; host dispatch for a nonlocal PC is not a resolved guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m021_f_000001b0",
+      "kind": "function",
+      "name": "m021_f_000001B0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores guest r0 as a 32-bit word at the guest address in r2, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 432,
+        "module": "DllDebugPokeMake"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m021_f_000001B0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m021_f_000001B0 @ 0x000001B0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m021_f_000001B0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m021_f_000001B0.disasm.txt",
+          "sha256": "34dd03d7bd14be1651f52123da041eead6d9fe2bfb911162f039bf09a312606e",
+          "description": "Generated x86-64 disassembly of m021_f_000001B0 from code336.o. The write-page lookup uses r2 as the address and the store takes its value from r0; a memory helper handles the slow path. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The type or owner of the r2 destination and the runtime origin of the stored r0 value are not established. The generated nonlocal-PC dispatch does not identify a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m021_f_000001b8",
+      "kind": "function",
+      "name": "m021_f_000001B8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies one 32-bit guest word from the address in r2 to the address in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 440,
+        "module": "DllDebugPokeMake"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m021_f_000001B8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m021_f_000001B8 @ 0x000001B8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m021_f_000001B8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m021_f_000001B8.disasm.txt",
+          "sha256": "eb1287300be51dfd0f0eaaa074d56c762f7909cd21ca129628f3c69035d93607",
+          "description": "Generated x86-64 disassembly of m021_f_000001B8 from code336.o. A read-page lookup based on r2 obtains one 32-bit value; the write-page lookup based on the original r0 stores that same value. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The record does not establish what the two addresses point to, how they are initialized, or which runtime caller reaches this entry; nonlocal-PC dispatch remains unresolved."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m021_f_000001c4",
+      "kind": "function",
+      "name": "m021_f_000001C4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x210 and +0x214 to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 452,
+        "module": "DllDebugPokeMake"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m021_f_000001C4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m021_f_000001C4 @ 0x000001C4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m021_f_000001C4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m021_f_000001C4.disasm.txt",
+          "sha256": "d47fd9db5ba3e99b3ad6b974909ca66fcb47c499882326f3d49ec410be11d245",
+          "description": "Generated x86-64 disassembly of m021_f_000001C4 from code336.o. The first read is from base + 0x210 and its word is stored at r0. The second read is from base + 0x214 and its word is stored at r0 + 4. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The static body does not identify the two source words, the destination structure, or the circumstances that select this entry; no guest callee is resolved by the host fallback."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m021_f_000001d4",
+      "kind": "function",
+      "name": "m021_f_000001D4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x218 and +0x21C to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 468,
+        "module": "DllDebugPokeMake"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m021_f_000001D4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m021_f_000001D4 @ 0x000001D4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m021_f_000001D4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m021_f_000001D4.disasm.txt",
+          "sha256": "fc0c5f6ea6e92563f1477a3d92077ca243fe84ea2cedba8fda3216584b1b31b3",
+          "description": "Generated x86-64 disassembly of m021_f_000001D4 from code336.o. The entry reads two module-relative words and writes the first at r0 and the second at r0 + 4, using separate slow-path writes if the pair is not on a usable write page. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The source word meanings, the destination's type and lifetime, and runtime reachability are unverified. The fallback for a nonlocal PC does not statically name a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m022_f_00000180",
+      "kind": "function",
+      "name": "m022_f_00000180",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Dispatches on guest r1 after saving r4 and lr and loading a module-relative word into r2. In-range entries can reach local handlers that write through guest pointers and return zero; the out-of-range path returns a different module-relative word.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 384,
+        "module": "DllDebugProcLoop"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m022_f_00000180",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m022_f_00000180 @ 0x00000180",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m022_f_00000180) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m022_f_00000180.disasm.txt",
+          "sha256": "ff2c8a9fbd0f87a7d2a859065532edab9bd1d60badb3117958b11a542bb73c72",
+          "description": "Generated x86-64 disassembly of m022_f_00000180 from code336.o. The entry reads the word at module base + 0x208 into r2, saves r4 and lr on the guest stack, then uses r1 <= 4 to select a word at module base + 0x194 + 4*r1. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The entries are read from guest memory, so the exact selector-to-handler association after loading and relocation, the meaning of the returned word, and runtime callers are not established. A computed PC outside the local cases can transfer through host dispatch; no direct guest call is identified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m022_f_000001a8",
+      "kind": "function",
+      "name": "m022_f_000001A8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the 32-bit word at module base + 0x20C to the guest address supplied in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 424,
+        "module": "DllDebugProcLoop"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m022_f_000001A8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m022_f_000001A8 @ 0x000001A8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m022_f_000001A8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m022_f_000001A8.disasm.txt",
+          "sha256": "59b5f2e79d4b9626069cbafdc0640e43e30522733deceb6dc57712edbe2ab167",
+          "description": "Generated x86-64 disassembly of m022_f_000001A8 from code336.o. The entry reads guest memory at base + 0x20C and stores the word at the original r0 address, with a guest-memory helper fallback. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The loaded word's original identity, the destination's type and validity, and which caller or selector reaches this entry are not established; host dispatch for a nonlocal PC is not a resolved guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m022_f_000001b0",
+      "kind": "function",
+      "name": "m022_f_000001B0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores guest r0 as a 32-bit word at the guest address in r2, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 432,
+        "module": "DllDebugProcLoop"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m022_f_000001B0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m022_f_000001B0 @ 0x000001B0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m022_f_000001B0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m022_f_000001B0.disasm.txt",
+          "sha256": "06a99e91d985ffef54a803f9fe39192e9d96da37dccb8425d3f2fbb9ffb23c63",
+          "description": "Generated x86-64 disassembly of m022_f_000001B0 from code336.o. The write-page lookup uses r2 as the address and the store takes its value from r0; a memory helper handles the slow path. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The type or owner of the r2 destination and the runtime origin of the stored r0 value are not established. The generated nonlocal-PC dispatch does not identify a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m022_f_000001b8",
+      "kind": "function",
+      "name": "m022_f_000001B8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies one 32-bit guest word from the address in r2 to the address in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 440,
+        "module": "DllDebugProcLoop"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m022_f_000001B8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m022_f_000001B8 @ 0x000001B8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m022_f_000001B8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m022_f_000001B8.disasm.txt",
+          "sha256": "9719513ccc602c7a39ec40475c89ae715bb61319a6e9630259d0918d8f8db194",
+          "description": "Generated x86-64 disassembly of m022_f_000001B8 from code336.o. A read-page lookup based on r2 obtains one 32-bit value; the write-page lookup based on the original r0 stores that same value. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The record does not establish what the two addresses point to, how they are initialized, or which runtime caller reaches this entry; nonlocal-PC dispatch remains unresolved."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m022_f_000001c4",
+      "kind": "function",
+      "name": "m022_f_000001C4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x210 and +0x214 to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 452,
+        "module": "DllDebugProcLoop"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m022_f_000001C4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m022_f_000001C4 @ 0x000001C4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m022_f_000001C4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m022_f_000001C4.disasm.txt",
+          "sha256": "3671e431e8be40fb7dab4f46ec640a2280e57ad13a4d395d0357c11cff9c858c",
+          "description": "Generated x86-64 disassembly of m022_f_000001C4 from code336.o. The first read is from base + 0x210 and its word is stored at r0. The second read is from base + 0x214 and its word is stored at r0 + 4. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The static body does not identify the two source words, the destination structure, or the circumstances that select this entry; no guest callee is resolved by the host fallback."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m022_f_000001d4",
+      "kind": "function",
+      "name": "m022_f_000001D4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x218 and +0x21C to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 468,
+        "module": "DllDebugProcLoop"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m022_f_000001D4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code336.o)",
+          "location": "m022_f_000001D4 @ 0x000001D4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m022_f_000001D4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m022_f_000001D4.disasm.txt",
+          "sha256": "f9e38b1dcb151ae9f748d3d726479f74ec79196797300643c3d20a147196d423",
+          "description": "Generated x86-64 disassembly of m022_f_000001D4 from code336.o. The entry reads two module-relative words and writes the first at r0 and the second at r0 + 4, using separate slow-path writes if the pair is not on a usable write page. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The source word meanings, the destination's type and lifetime, and runtime reachability are unverified. The fallback for a nonlocal PC does not statically name a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m063_f_00000180",
+      "kind": "function",
+      "name": "m063_f_00000180",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Dispatches on guest r1 after saving r4 and lr and loading a module-relative word into r2. In-range entries can reach local handlers that write through guest pointers and return zero; the out-of-range path returns a different module-relative word.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 384,
+        "module": "DllPokeViewer"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m063_f_00000180",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m063_f_00000180 @ 0x00000180",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m063_f_00000180) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m063_f_00000180.disasm.txt",
+          "sha256": "4c9ece759f148aecae120e5fb78aa84ef4b4860c0a0111a6ba46d020f6acc04d",
+          "description": "Generated x86-64 disassembly of m063_f_00000180 from code446.o. The entry reads the word at module base + 0x208 into r2, saves r4 and lr on the guest stack, then uses r1 <= 4 to select a word at module base + 0x194 + 4*r1. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The entries are read from guest memory, so the exact selector-to-handler association after loading and relocation, the meaning of the returned word, and runtime callers are not established. A computed PC outside the local cases can transfer through host dispatch; no direct guest call is identified."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m063_f_000001a8",
+      "kind": "function",
+      "name": "m063_f_000001A8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the 32-bit word at module base + 0x20C to the guest address supplied in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 424,
+        "module": "DllPokeViewer"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m063_f_000001A8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m063_f_000001A8 @ 0x000001A8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m063_f_000001A8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m063_f_000001A8.disasm.txt",
+          "sha256": "7fb0ccdee687c9d4ce0e6018dd20b7805c758342d8ed021a4f04f828b6992309",
+          "description": "Generated x86-64 disassembly of m063_f_000001A8 from code446.o. The entry reads guest memory at base + 0x20C and stores the word at the original r0 address, with a guest-memory helper fallback. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The loaded word's original identity, the destination's type and validity, and which caller or selector reaches this entry are not established; host dispatch for a nonlocal PC is not a resolved guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m063_f_000001b0",
+      "kind": "function",
+      "name": "m063_f_000001B0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores guest r0 as a 32-bit word at the guest address in r2, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 432,
+        "module": "DllPokeViewer"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m063_f_000001B0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m063_f_000001B0 @ 0x000001B0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m063_f_000001B0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m063_f_000001B0.disasm.txt",
+          "sha256": "241ea5792e55d0a0dde0db5657ef678a7948589a0204ced457720627e567a96b",
+          "description": "Generated x86-64 disassembly of m063_f_000001B0 from code446.o. The write-page lookup uses r2 as the address and the store takes its value from r0; a memory helper handles the slow path. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The type or owner of the r2 destination and the runtime origin of the stored r0 value are not established. The generated nonlocal-PC dispatch does not identify a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m063_f_000001b8",
+      "kind": "function",
+      "name": "m063_f_000001B8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies one 32-bit guest word from the address in r2 to the address in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 440,
+        "module": "DllPokeViewer"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m063_f_000001B8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m063_f_000001B8 @ 0x000001B8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m063_f_000001B8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m063_f_000001B8.disasm.txt",
+          "sha256": "b0f11cd20e941578d51b9ef3fa090178798107b7e0ca98fbbce9eff228543280",
+          "description": "Generated x86-64 disassembly of m063_f_000001B8 from code446.o. A read-page lookup based on r2 obtains one 32-bit value; the write-page lookup based on the original r0 stores that same value. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The record does not establish what the two addresses point to, how they are initialized, or which runtime caller reaches this entry; nonlocal-PC dispatch remains unresolved."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m063_f_000001c4",
+      "kind": "function",
+      "name": "m063_f_000001C4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x210 and +0x214 to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 452,
+        "module": "DllPokeViewer"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m063_f_000001C4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m063_f_000001C4 @ 0x000001C4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m063_f_000001C4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m063_f_000001C4.disasm.txt",
+          "sha256": "201d46c11801ecef04e9f3f384f29eb60b6e98e5d3bc931fe7510530a079b493",
+          "description": "Generated x86-64 disassembly of m063_f_000001C4 from code446.o. The first read is from base + 0x210 and its word is stored at r0. The second read is from base + 0x214 and its word is stored at r0 + 4. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The static body does not identify the two source words, the destination structure, or the circumstances that select this entry; no guest callee is resolved by the host fallback."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m063_f_000001d4",
+      "kind": "function",
+      "name": "m063_f_000001D4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x218 and +0x21C to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 468,
+        "module": "DllPokeViewer"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m063_f_000001D4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code446.o)",
+          "location": "m063_f_000001D4 @ 0x000001D4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m063_f_000001D4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m063_f_000001D4.disasm.txt",
+          "sha256": "09e6d9674e936bf38068b25a68f879d2eb98740e6581373f87df93eebc6b9187",
+          "description": "Generated x86-64 disassembly of m063_f_000001D4 from code446.o. The entry reads two module-relative words and writes the first at r0 and the second at r0 + 4, using separate slow-path writes if the pair is not on a usable write page. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The source word meanings, the destination's type and lifetime, and runtime reachability are unverified. The fallback for a nonlocal PC does not statically name a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m030_f_00000180",
+      "kind": "function",
+      "name": "m030_f_00000180",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads a destination address and two 32-bit words from module-relative locations, initializes four consecutive destination slots with the two words in pairs, and returns the destination in r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 384,
+        "module": "DllFieldDebug"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m030_f_00000180",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code395.o)",
+          "location": "m030_f_00000180 @ 0x00000180",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m030_f_00000180) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m030_f_00000180.disasm.txt",
+          "sha256": "90bd3db28d424a1422fc09e969f3ef048d22cbcb00dee7e66f741c2976989aa2",
+          "description": "Generated x86-64 disassembly of m030_f_00000180 from code395.o. The word at base + 0x1A8 supplies the destination. The word at base + 0x1A0 goes into slots at offsets 0 and 4; the word at base + 0x1A4 goes into slots at offsets 8 and 12. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The two values and the type and lifetime of the destination are not established. The generated code does not establish the purpose of the separate host state writes or which runtime caller reaches this entry."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m030_f_000001ac",
+      "kind": "function",
+      "name": "m030_f_000001AC",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Dispatches on guest r1 after saving r4 and lr and loading a module-relative word into r2. Local selected handlers can write through guest pointers and return zero; the out-of-range path returns a different module-relative word.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 428,
+        "module": "DllFieldDebug"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m030_f_000001AC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code395.o)",
+          "location": "m030_f_000001AC @ 0x000001AC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m030_f_000001AC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m030_f_000001AC.disasm.txt",
+          "sha256": "6ccbfdf9a7157cadcf2550d0515920fd9fda8bca88723827805d5c94c6c36110",
+          "description": "Generated x86-64 disassembly of m030_f_000001AC from code395.o. The entry reads base + 0x234 into r2, saves r4 and lr on the guest stack, then uses r1 <= 4 to select a word at base + 0x1C0 + 4*r1. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The runtime table contents, the meanings of the loaded words, and actual callers are not established. A computed PC outside the local cases can transfer through host dispatch; no direct guest callee is encoded."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m030_f_000001d4",
+      "kind": "function",
+      "name": "m030_f_000001D4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the 32-bit word at module base + 0x238 to the guest address supplied in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 468,
+        "module": "DllFieldDebug"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m030_f_000001D4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code395.o)",
+          "location": "m030_f_000001D4 @ 0x000001D4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m030_f_000001D4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m030_f_000001D4.disasm.txt",
+          "sha256": "c58bedd9d891099e4b793675d4db98ac5d983781384c4a133b615ac78da60526",
+          "description": "Generated x86-64 disassembly of m030_f_000001D4 from code395.o. The word read from base + 0x238 is stored through the original r0 address using either the write page or a guest-memory helper. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The meaning of the source word, destination identity and runtime selector are unknown. The nonlocal-PC fallback does not identify a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m030_f_000001dc",
+      "kind": "function",
+      "name": "m030_f_000001DC",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores guest r0 as a 32-bit word at the address in guest r2 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 476,
+        "module": "DllFieldDebug"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m030_f_000001DC",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code395.o)",
+          "location": "m030_f_000001DC @ 0x000001DC",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m030_f_000001DC) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m030_f_000001DC.disasm.txt",
+          "sha256": "079306773179ee73d6a40d859ef776008eb071e4b01b2f10b2230d30eae737bb",
+          "description": "Generated x86-64 disassembly of m030_f_000001DC from code395.o. The write-page lookup is based on r2 and takes the stored value from r0, with a helper fallback for the same address and value. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The object at the r2 address, the runtime source of r0, and which caller selects this path are not established. No guest callee is resolved by host dispatch."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m030_f_000001e4",
+      "kind": "function",
+      "name": "m030_f_000001E4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies one 32-bit guest word from the address in r2 to the address in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 484,
+        "module": "DllFieldDebug"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m030_f_000001E4",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code395.o)",
+          "location": "m030_f_000001E4 @ 0x000001E4",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m030_f_000001E4) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m030_f_000001E4.disasm.txt",
+          "sha256": "f7852262463ae6ab1317aabaa669fb60e29570afe2fe2d4959846115b1d469f5",
+          "description": "Generated x86-64 disassembly of m030_f_000001E4 from code395.o. The read page is found using r2; the destination write page is found using the original r0, and the same 32-bit word is transferred. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The types and lifetimes of both pointed-to objects and the runtime caller are unverified. Nonlocal-PC dispatch is not a resolved guest call."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m030_f_000001f0",
+      "kind": "function",
+      "name": "m030_f_000001F0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x23C and +0x240 to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 496,
+        "module": "DllFieldDebug"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m030_f_000001F0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code395.o)",
+          "location": "m030_f_000001F0 @ 0x000001F0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m030_f_000001F0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m030_f_000001F0.disasm.txt",
+          "sha256": "e083fac1c17df2a130677d7ed2f066433aa6bcd74652d1110de0bd59702d9c68",
+          "description": "Generated x86-64 disassembly of m030_f_000001F0 from code395.o. The two words are read from base + 0x23C and base + 0x240 and written to the original r0 address and that address plus four. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The words' meaning, the destination structure, and the caller's use of the output are not established. The generated dispatch fallback does not name a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m030_f_00000200",
+      "kind": "function",
+      "name": "m030_f_00000200",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x244 and +0x248 to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 512,
+        "module": "DllFieldDebug"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m030_f_00000200",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code395.o)",
+          "location": "m030_f_00000200 @ 0x00000200",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m030_f_00000200) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m030_f_00000200.disasm.txt",
+          "sha256": "a727cb712147d780df430fecbc726b1e40996be1f9287683514ee19456826a01",
+          "description": "Generated x86-64 disassembly of m030_f_00000200 from code395.o. The entry reads a word at base + 0x244 and stores it at r0, then reads base + 0x248 and stores it at r0 + 4. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The runtime source word values, destination type and reachability are not established by the disassembly. Host fallback dispatch does not identify a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_00000180",
+      "kind": "function",
+      "name": "m058_f_00000180",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the low byte of guest r1 at guest address r0 + 0xD9, then sets the guest PC from lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 384,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_00000180",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_00000180 @ 0x00000180",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_00000180) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_00000180.disasm.txt",
+          "sha256": "fcae1de37b133608b3a78e13e66364cf3a2d839ff72be8ce287cbe4527592327",
+          "description": "Generated x86-64 disassembly of m058_f_00000180 from code440.o. The entry adds 0xD9 to r0 for its write-page lookup and issues a byte-sized store of the low bits of r1. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The byte's meaning, the object type and lifetime behind r0, and runtime callers are not established. The nonlocal-PC fallback does not identify a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_00000188",
+      "kind": "function",
+      "name": "m058_f_00000188",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Initializes 32-bit slots in two guest-memory regions with words read from module-relative locations. Returns the second region's address plus 0x18 in r0 and plus 0x0C in r1.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 392,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_00000188",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_00000188 @ 0x00000188",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_00000188) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_00000188.disasm.txt",
+          "sha256": "d9baf4fa52de003ce4da4287e1be0163a4ce093e55a0c3cc58db36cc39ba24b2",
+          "description": "Generated x86-64 disassembly of m058_f_00000188 from code440.o. The word at base + 0x20C supplies the first destination. Its first four words receive two copies each of the values from base + 0x204 and base + 0x208; more module-relative words populate offsets through 0x30. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The identities and lifetimes of both destinations, the meanings of the copied words and the use of the returned addresses are not established. The static body does not demonstrate that a photo is captured, encoded, or saved."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_0000023c",
+      "kind": "function",
+      "name": "m058_f_0000023C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Dispatches on guest r1 after saving r4 and lr and loading a module-relative word into r2. Local selected handlers can write through guest pointers and return zero; the out-of-range path returns a different module-relative word.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 572,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_0000023C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_0000023C @ 0x0000023C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_0000023C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_0000023C.disasm.txt",
+          "sha256": "23852e5d97b15a62863ef8a4662311f0cf1b3adcd012051ab7f354ca24572a46",
+          "description": "Generated x86-64 disassembly of m058_f_0000023C from code440.o. The entry reads base + 0x2C4 into r2, saves r4 and lr on the guest stack, then uses r1 <= 4 to select a word at base + 0x250 + 4*r1. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The actual table contents after module loading, the meanings of the loaded words, and runtime callers are not established. The computed PC can leave the local cases through host dispatch; no direct guest callee is encoded."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_00000264",
+      "kind": "function",
+      "name": "m058_f_00000264",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the 32-bit word at module base + 0x2C8 to the guest address supplied in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 612,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_00000264",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_00000264 @ 0x00000264",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_00000264) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_00000264.disasm.txt",
+          "sha256": "e4b0f72459c2b5c2fb6f0d2fc7930e877d4838a15317c6ccac53754946957eed",
+          "description": "Generated x86-64 disassembly of m058_f_00000264 from code440.o. A word read from base + 0x2C8 is stored through the original r0 address using either the write page or a guest-memory helper. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The source word's meaning, destination type and runtime selector are unknown. The nonlocal-PC fallback does not identify a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_0000026c",
+      "kind": "function",
+      "name": "m058_f_0000026C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores guest r0 as a 32-bit word at the address in guest r2 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 620,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_0000026C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_0000026C @ 0x0000026C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_0000026C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_0000026C.disasm.txt",
+          "sha256": "e60c6a6f909c089c5ac821dd7ef45ffbdbe2af4a0ee826201996366a07457983",
+          "description": "Generated x86-64 disassembly of m058_f_0000026C from code440.o. The write-page lookup uses r2 as the address and the write takes its value from r0, including on the helper path. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The object at the destination, the source of r0 and actual runtime callers are unverified. No guest callee is resolved by host dispatch."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_00000274",
+      "kind": "function",
+      "name": "m058_f_00000274",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies one 32-bit guest word from the address in r2 to the address in r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 628,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_00000274",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_00000274 @ 0x00000274",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_00000274) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_00000274.disasm.txt",
+          "sha256": "722baf704da4481d4255f32ec139c7b77595b15c8cf33808899b80ac7d0eb863",
+          "description": "Generated x86-64 disassembly of m058_f_00000274 from code440.o. The read page is found using r2; the destination write page is found using the original r0, and the same 32-bit word is transferred. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The source and destination types and lifetimes, and which caller selects this path, are not established. Nonlocal-PC dispatch is not a resolved guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_00000280",
+      "kind": "function",
+      "name": "m058_f_00000280",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x2CC and +0x2D0 to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 640,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_00000280",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_00000280 @ 0x00000280",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_00000280) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_00000280.disasm.txt",
+          "sha256": "0ca99ef4c1399da99eb3927c9fb6a548dfe04801ef52bd72ec52b9f4c336efe4",
+          "description": "Generated x86-64 disassembly of m058_f_00000280 from code440.o. The two words are read from base + 0x2CC and base + 0x2D0 and are written to the original r0 address and that address plus four. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The source words' meaning, the destination structure, and the caller's use of the result are not established. The generated fallback does not name a guest callee."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m058_f_00000290",
+      "kind": "function",
+      "name": "m058_f_00000290",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the module-relative words at +0x2D4 and +0x2D8 to consecutive 32-bit slots at the guest address in r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 656,
+        "module": "DllPhotoSaver"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m058_f_00000290",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code440.o)",
+          "location": "m058_f_00000290 @ 0x00000290",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m058_f_00000290) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m058_f_00000290.disasm.txt",
+          "sha256": "982b55af523d169f44ee12d624b0dd30a315d347567195589ba9b3bfeb122340",
+          "description": "Generated x86-64 disassembly of m058_f_00000290 from code440.o. The entry reads a word at base + 0x2D4 and stores it at r0, then reads base + 0x2D8 and stores it at r0 + 4. No direct generated guest callee is encoded; host memory or dispatch helpers are separate."
+        }
+      ],
+      "uncertainty": "The loaded word values, the destination type and runtime reachability are unverified. Host fallback dispatch does not identify a guest callee."
+    }
+  ]
+}

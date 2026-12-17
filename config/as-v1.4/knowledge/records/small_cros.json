@@ -1,0 +1,1130 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_00000180",
+      "kind": "function",
+      "name": "Find 16-byte entry by two keys",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Scans a table of 16-byte entries for two matching halfwords. Writes the matching index through the guest r0 input pointer and returns one on success, or returns zero without writing an index on exhaustion.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 384,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_00000180",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_00000180 @ 0x00000180",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_00000180) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_00000180.disasm.txt",
+          "sha256": "a36cefc0bf80f5182632fb16aad3f7e9ef74bbcd19ec3b4898f17c97cce2ee21",
+          "description": "Bounded disassembly verifies the 16-byte stride, two halfword comparisons, and match-only index store; no direct guest callee relocation is present."
+        }
+      ],
+      "uncertainty": "The meaning of the two keys, remaining entry fields, and runtime caller identities are unknown. Leaf status covers indexed guest edges, not host memory slow paths or dispatch."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_000001d0",
+      "kind": "function",
+      "name": "Copy indexed 16-byte entry",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads an unsigned halfword index through guest r0, then copies the corresponding 16-byte entry to the destination in guest r1.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 464,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_000001D0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_000001D0 @ 0x000001D0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_000001D0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_000001D0.disasm.txt",
+          "sha256": "3bac5184d82c0eadbc132d1543b940caed3fcfb421f9c377426217a208a1943a",
+          "description": "Bounded disassembly verifies the unsigned index, four word copies, and absence of direct guest callee relocations."
+        }
+      ],
+      "uncertainty": "The entry format, index range contract, and destination ownership are not established. The body shows no explicit index range check."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_00000214",
+      "kind": "function",
+      "name": "Dispatch on selector and fill word output",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Uses guest r1 as a bounded dispatch selector. Several paths write module-derived words to the destination originally passed in guest r0 and return zero; the out-of-range path instead returns the word read at module offset 0x2BC.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 532,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_00000214",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_00000214 @ 0x00000214",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_00000214) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_00000214.disasm.txt",
+          "sha256": "853deb3c8f1e8b4742eab993dd52f4c6e4944cdfe09ee2dcdaea39b24d91c54b",
+          "description": "Bounded disassembly verifies the selector guard, target-table dispatch, and local output stores; no direct guest callee relocation is present."
+        }
+      ],
+      "uncertainty": "The selector meanings, data contents, output types, and destinations of the generic fallback dispatch are not established. Leaf status is limited to direct indexed guest edges."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_00000258",
+      "kind": "function",
+      "name": "Fill output from adjacent module words",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the words at module offsets 0x2A4 and 0x2A8 to the first two fields of the buffer passed in guest r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 600,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_00000258",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_00000258 @ 0x00000258",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_00000258) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_00000258.disasm.txt",
+          "sha256": "1599bcc95597b481d79d23a9575c05d2d80086b53fe76b3e801f2e7fbd5df83e",
+          "description": "Bounded disassembly verifies both module-relative loads, destination stores, and guest stack restoration; no direct guest callee relocation is present."
+        }
+      ],
+      "uncertainty": "The copied values and destination fields have no established game-level meaning. Restoring saved guest state indicates a continuation or shared epilogue, but its runtime entry contexts are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_00000204",
+      "kind": "function",
+      "name": "Clear output halfword and guest r1",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes zero to the halfword addressed by guest r0, clears guest r1, and returns through guest lr without replacing guest r0.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 516,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_00000204",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_00000204 @ 0x00000204",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_00000204) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_00000204.disasm.txt",
+          "sha256": "f03e61ecb969f9cab4364915d6a88ae7608740da07fc61f3044d4623512b30d6",
+          "description": "Bounded disassembly verifies the halfword store, guest r1 clear, and guest lr return."
+        }
+      ],
+      "uncertainty": "The purpose of the cleared halfword, the significance of guest r1 on return, and the caller contract are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_0000024c",
+      "kind": "function",
+      "name": "Copy pointed-to word and return zero",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads one 32-bit word through guest r2 and stores it through the original guest r0 pointer before returning zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 588,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_0000024C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_0000024C @ 0x0000024C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_0000024C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_0000024C.disasm.txt",
+          "sha256": "62f8d5c1a72e46ea12ed9f6f3ee65a8da8f8fe9ab611f74fbdbd55faf0226661",
+          "description": "Bounded disassembly verifies the guest r2 dereference, destination store, and return sequence; no direct guest callee is present."
+        }
+      ],
+      "uncertainty": "The source word's type, destination ownership, and whether this entry is ever used independently of the selector dispatch are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_0000023c",
+      "kind": "function",
+      "name": "Write module word at offset 0x2A0 to output",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads the 32-bit word at module offset 0x2A0, writes it through guest r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 572,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_0000023C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_0000023C @ 0x0000023C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_0000023C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_0000023C.disasm.txt",
+          "sha256": "06d88f3e50580599e1c3bbdfa886d903e42129e6e70c85ba2ce1d3cb530b0cb1",
+          "description": "Bounded disassembly verifies the single module-word load and output store; no direct guest callee relocation is present."
+        }
+      ],
+      "uncertainty": "The meaning of the word and the valid entry contexts for its shared return sequence are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_00000244",
+      "kind": "function",
+      "name": "Store guest r0 through guest r2 and return zero",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores the incoming guest r0 as a 32-bit word at the guest address supplied in r2, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 580,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_00000244",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_00000244 @ 0x00000244",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_00000244) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_00000244.disasm.txt",
+          "sha256": "6b3bcafab3604d9da69295bfd29c12a4bb9c7535948eb3c8a2336a10b6c2d004",
+          "description": "Bounded disassembly verifies the guest r2-directed store and guest stack restoration without direct guest calls."
+        }
+      ],
+      "uncertainty": "The stored word type, destination lifetime, and use of this entry from outside the selector routine are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_00000210",
+      "kind": "function",
+      "name": "Return without changing guest result",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "The normal guest entry returns via lr without writing a guest result register or guest memory.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 528,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_00000210",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_00000210 @ 0x00000210",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_00000210) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_00000210.disasm.txt",
+          "sha256": "5846b63cee626fdc3789a9dfe8b48b7ab954e320517bb20bcb33cbe1ec1e0daf",
+          "description": "Bounded disassembly verifies the return-only guest path and absence of direct guest calls."
+        }
+      ],
+      "uncertainty": "The calling context and why this return-only entry exists are not established. The generated non-entry path can still invoke the host dispatcher."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m019_f_00000268",
+      "kind": "function",
+      "name": "Fill output from module words at 0x2AC and 0x2B0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies two 32-bit words from module offsets 0x2AC and 0x2B0 to guest r0 offsets zero and four, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 616,
+        "module": "DllContestPortrait"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m019_f_00000268",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code335.o)",
+          "location": "m019_f_00000268 @ 0x00000268",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m019_f_00000268) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m019_f_00000268.disasm.txt",
+          "sha256": "b879301426706d3f8c8bf4eb10bd6345904e30b922eb06ec65aed22c32d62a9f",
+          "description": "Bounded disassembly verifies both module-word loads, the two destination offsets, and absence of direct guest callee relocations."
+        }
+      ],
+      "uncertainty": "The words' contents, destination field meanings, and callers for this translated entry are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_000001b0",
+      "kind": "function",
+      "name": "Populate contest context through indirect helpers",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Populates a contest context structure (`ctx`, incoming `r0`) using module-word thunks and vtable indirect calls, then clears the temporary object slot at `ctx+0x04` and returns `0`. At normal entry (`0x1B0`), it passes `0x78` and `*(ctx+0x00)` to `m016_f_00000180`; if the return value is non-zero, it invokes `*(*(ctx+0x00)+0x34)` indirectly and calls `m016_f_00000188` (`r2=0xF2`, `r3=1`), storing the result (or `0`) into `ctx+0x04`. It then populates `ctx+0x08..ctx+0x14` across four inline stages (`0..3`) and `ctx+0x18..ctx+0x2C` across a 6-iteration loop driven by six words copied onto the stack from `*(m016_base+0x388)`, with each step calling `m016_f_00000190`, `*(*(ctx+0x00)+0x34)`, `m016_f_00000198`, and `m016_f_000001A0`. After the loop, if `*(ctx+0x04)` is non-zero, it calls `*(*(ctx+0x04)+0x04)` indirectly, zeros `ctx+0x04`, and restores `{r4-r7, pc}` with `r0=0`.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 432,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_000001B0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_000001B0 @ 0x000001B0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_000001B0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_000001B0.disasm.txt",
+          "sha256": "4d51f3c89a66fdea2a234404d9c50c65b3257cde9dce395d41f676994bed654f",
+          "description": "Reviewed the full, untruncated host x86-64 disassembly of m016_f_000001B0 in .cache\\game-knowledge\\research\\evidence\\m016_f_000001B0.disasm.txt from line 1 to line 2524 (all 2,524 lines; not a prefix) alongside dossier .cache\\game-knowledge\\research\\dossiers\\m016_f_000001B0.md. All 5 direct relocation callees (m016_f_00000180 x1, m016_f_00000188 x1, m016_f_00000190 x5, m016_f_00000198 x5, m016_f_000001A0 x5), both vtable indirect call patterns (*(*(ctx+0x00)+0x34) and *(*(ctx+0x04)+0x04)), the post-line-1200 6-iteration loop, and all exit/resume paths were verified directly from the full disassembly."
+        }
+      ],
+      "uncertainty": "Static verification only: the runtime targets of the indirect vtable calls (*(*(ctx+0x00)+0x34) and *(*(ctx+0x04)+0x04)), the concrete contents of the 6-word table referenced via m016_base+0x388, the exact semantic meaning of context slots +0x00..+0x2C and thunk m016_f_00000180..m016_f_000001A0 targets, and any upstream Sango names are unverified at runtime."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_000003d8",
+      "kind": "function",
+      "name": "Dispatch context slots for cleanup",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Passes four context words and then six indexed context words to the same indirect thunk. It clears the four fixed fields and returns the original context pointer.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 984,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_000003D8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_000003D8 @ 0x000003D8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_000003D8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_000003D8.disasm.txt",
+          "sha256": "dec815853b44f1655f3824c4817350b332e0372b0f7bdebc1be7629c9af08ba5",
+          "description": "Bounded disassembly verifies four fixed field loads and clears, the indexed traversal, and five direct relocation sites to m016_f_000001A8."
+        }
+      ],
+      "uncertainty": "The thunk's runtime destination and the slot types are unknown. Clearing the fields is visible; actual resource release or ownership cannot be inferred."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_0000038c",
+      "kind": "function",
+      "name": "Initialize contest context and populate it",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Stores the incoming guest r1 into the first word of the guest r0 context, zeros the next 44 bytes, invokes the context-population routine, and returns the original context pointer.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 908,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_0000038C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_0000038C @ 0x0000038C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_0000038C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_0000038C.disasm.txt",
+          "sha256": "7b92438edbb0de6aba019b3bc79e9a184e88a3f31cf27f3c9fe7d76430eace45",
+          "description": "Bounded disassembly verifies initialization stores, the exact call relocation, and restoration of the original context pointer to guest r0."
+        }
+      ],
+      "uncertainty": "The original class or structure name, the type of the first word, and allocation and ownership responsibilities are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000180",
+      "kind": "function",
+      "name": "Tail-dispatch through module word at 0x184",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads a guest branch target from module offset 0x184 and transfers control indirectly without rewriting guest lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 384,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000180",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000180 @ 0x00000180",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000180) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000180.disasm.txt",
+          "sha256": "8742ff59a4f3d9949f759ef39970257d2d35d3507eb752f91392f649e5e85c15",
+          "description": "Bounded disassembly verifies the module word address and indirect tail dispatch instead of a named guest call."
+        }
+      ],
+      "uncertainty": "The loaded target and its imported function identity depend on runtime contents. Leaf status means there is no direct indexed guest edge, not that control stops at this thunk."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000188",
+      "kind": "function",
+      "name": "Tail-dispatch through module word at 0x18C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads a guest branch target from module offset 0x18C and transfers control indirectly without rewriting guest lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 392,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000188",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000188 @ 0x00000188",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000188) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000188.disasm.txt",
+          "sha256": "516da467cd0a7f07ab2865ffaef43ac5dd4207b905c20933e8d204701bae0f9b",
+          "description": "Bounded disassembly verifies the load at module offset 0x18C and indirect guest transfer with no guest lr rewrite."
+        }
+      ],
+      "uncertainty": "The target is not statically named by this thunk, so its runtime identity and argument contract are unresolved. The Atlas has no direct outgoing edge."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000190",
+      "kind": "function",
+      "name": "Tail-dispatch through module word at 0x194",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads a guest branch target from module offset 0x194 and tail-dispatches without changing guest lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 400,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000190",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000190 @ 0x00000190",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000190) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000190.disasm.txt",
+          "sha256": "f6761f9264fb1a2b5b0c63c72986302a6447981690564dc9d388262180c90fee",
+          "description": "Bounded disassembly verifies the 0x194 word load and indirect transfer; no direct guest callee is indexed."
+        }
+      ],
+      "uncertainty": "The caller has five indexed callsites to this thunk; the loaded target and its argument semantics are not statically established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000198",
+      "kind": "function",
+      "name": "Tail-dispatch through module word at 0x19C",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads a guest branch target from module offset 0x19C and tail-dispatches without changing guest lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 408,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000198",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000198 @ 0x00000198",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000198) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000198.disasm.txt",
+          "sha256": "cdf23a0524190e40b95f511c07e536ee51a06e16790a64ac999970097bb59d5b",
+          "description": "Bounded disassembly verifies the 0x19C word load, mode extraction, and indirect tail dispatch."
+        }
+      ],
+      "uncertainty": "The value in the module slot, target identity, and role in the context-population caller are not statically established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_000001a0",
+      "kind": "function",
+      "name": "Tail-dispatch through module word at 0x1A4",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads a guest branch target from module offset 0x1A4 and tail-dispatches without changing guest lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 416,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_000001A0",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_000001A0 @ 0x000001A0",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_000001A0) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_000001A0.disasm.txt",
+          "sha256": "021a168c5404b869d834a88d9005ab1e8f68fc9dc4ebac96031305ccbfaafb2d",
+          "description": "Bounded disassembly verifies the 0x1A4 word load and indirect jump with no named outgoing guest edge."
+        }
+      ],
+      "uncertainty": "The dynamic target and the meaning of the arguments passed by the context-population caller are unresolved."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_000001a8",
+      "kind": "function",
+      "name": "Tail-dispatch through module word at 0x1AC",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Loads a guest branch target from module offset 0x1AC and tail-dispatches without changing guest lr.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 424,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_000001A8",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_000001A8 @ 0x000001A8",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_000001A8) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_000001A8.disasm.txt",
+          "sha256": "65fac9b87beeb0b936a610cd72de242e90bc1f656ea15db4361feb08aa6704cb",
+          "description": "Bounded disassembly verifies the 0x1AC word load, guest pc update, and indirect tail dispatch."
+        }
+      ],
+      "uncertainty": "The caller supplies context fields during cleanup, but this thunk does not identify the target or prove what happens to those values."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_0000043c",
+      "kind": "function",
+      "name": "Dispatch on Common selector and fill word output",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Selects an output path by guest r1. The translated cases can write one or two words through the original guest r0 pointer and return zero. The out-of-range path instead returns the module word at 0x4E4.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 1084,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_0000043C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_0000043C @ 0x0000043C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_0000043C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_0000043C.disasm.txt",
+          "sha256": "f1c95603d2732933ed25d3f9a15383c1e63297094f45cc0d6fd6f6194272078c",
+          "description": "Bounded disassembly verifies the selector guard, local dispatch and output writes, and absence of direct guest callee relocations."
+        }
+      ],
+      "uncertainty": "The selector meanings, module word contents, and any destinations beyond the local dispatch paths are unknown. Static evidence does not establish an API signature."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000480",
+      "kind": "function",
+      "name": "Fill output from module words at 0x4CC and 0x4D0",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies the words at module offsets 0x4CC and 0x4D0 to the output at guest r0 and guest r0 plus four, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 1152,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000480",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000480 @ 0x00000480",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000480) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000480.disasm.txt",
+          "sha256": "8626b61d41224f23ab41f038f9fa2ea39d85ed255fb5db85576d8286ded7461a",
+          "description": "Bounded disassembly verifies both source offsets, both destination stores, and no direct guest callee relocation."
+        }
+      ],
+      "uncertainty": "The stored words' meaning, output type, and live selector coverage are unknown."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000474",
+      "kind": "function",
+      "name": "Copy pointed-to Common word and return zero",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies a 32-bit word from the address in guest r2 to the address originally passed in guest r0, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 1140,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000474",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000474 @ 0x00000474",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000474) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000474.disasm.txt",
+          "sha256": "5e3031c1e70390cefd3169a35ee177f6bb513b0221913943bff05c1638d59c5d",
+          "description": "Bounded disassembly verifies the r2-directed read, r0-directed store, and zero result without direct guest calls."
+        }
+      ],
+      "uncertainty": "The type and lifetime of the pointed-to value and the set of runtime entry paths are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000464",
+      "kind": "function",
+      "name": "Write module word at offset 0x4C8 to output",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Reads the 32-bit word at module offset 0x4C8, writes it through guest r0 and returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 1124,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000464",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000464 @ 0x00000464",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000464) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000464.disasm.txt",
+          "sha256": "0ebe4c40feb54051cf8e2be914a2b34f54a2c24ef808b75263100b5cb248a552",
+          "description": "Bounded disassembly verifies the 0x4C8 load, output store, and zero result with no direct guest call relocation."
+        }
+      ],
+      "uncertainty": "The source word's semantic type and the lifetime of the output are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_0000046c",
+      "kind": "function",
+      "name": "Store Common guest r0 through guest r2",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Writes the original guest r0 as a 32-bit value at the address supplied in guest r2, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 1132,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_0000046C",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_0000046C @ 0x0000046C",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_0000046C) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_0000046C.disasm.txt",
+          "sha256": "acb2a926e88ba45fe3f828adefa824621f4c3ac9ee9c88249fe73214a509e89e",
+          "description": "Bounded disassembly verifies the single word store and shared return sequence without a direct indexed guest call."
+        }
+      ],
+      "uncertainty": "The semantics of the stored value, the destination's ownership, and whether callers can enter this block directly are not established."
+    },
+    {
+      "schema_version": 1,
+      "id": "function.core.m016_f_00000490",
+      "kind": "function",
+      "name": "Fill output from module words at 0x4D4 and 0x4D8",
+      "game": "ALPHA_SAPPHIRE",
+      "version": "1.4",
+      "status": "STATIC_VERIFIED",
+      "summary": "Copies 32-bit words from module offsets 0x4D4 and 0x4D8 to guest r0 offsets zero and four, then returns zero.",
+      "original_name": "Unknown; descriptive name only",
+      "address": {
+        "space": "module_relative",
+        "value": 1168,
+        "module": "DllContestCommon"
+      },
+      "signature": null,
+      "calling_convention": null,
+      "mapping": {
+        "symbol": "m016_f_00000490",
+        "archive_sha256": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e"
+      },
+      "provenance": [
+        {
+          "repository": "local:alpha-sapphire-recomp",
+          "revision": "cd2c55ff632f146a4607daedef45a4571e8c0d9f6954e5f9bbb4bd2ce4f6b30e",
+          "path": "recomp/alpha_sapphire/code/librecomp.a (code334.o)",
+          "location": "m016_f_00000490 @ 0x00000490",
+          "license": "Proprietary game input; local research only"
+        }
+      ],
+      "verification_evidence": [
+        {
+          "kind": "generated_symbol",
+          "reference": "recomp/alpha_sapphire/code/librecomp.a",
+          "description": "Exact module_relative symbol match (m016_f_00000490) in fingerprinted archive."
+        },
+        {
+          "kind": "independent_static",
+          "reference": ".cache/game-knowledge/research/evidence/m016_f_00000490.disasm.txt",
+          "sha256": "81b5f86ba09f49923d8a8bf0efce593f60f0b5278033fb48dd3def8a7a29f4c3",
+          "description": "Bounded disassembly verifies both source words, destination spacing, and zero result with no direct guest callee relocation."
+        }
+      ],
+      "uncertainty": "The two data words, output fields, and runtime callers are unidentified."
+    }
+  ]
+}

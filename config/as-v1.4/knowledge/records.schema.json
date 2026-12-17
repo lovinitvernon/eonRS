@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:eonrs:game-knowledge:records:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "records"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "records": {"type": "array", "items": {"$ref": "#/$defs/record"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "texts": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["repository", "revision", "path", "location", "license"],
+      "properties": {
+        "repository": {"$ref": "#/$defs/text"}, "revision": {"$ref": "#/$defs/text"},
+        "path": {"$ref": "#/$defs/text"}, "location": {"$ref": "#/$defs/text"},
+        "license": {"$ref": "#/$defs/text"}
+      }
+    },
+    "evidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "reference", "description"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/text"}, "reference": {"$ref": "#/$defs/text"},
+        "description": {"$ref": "#/$defs/text"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "address": {
+      "type": "object", "additionalProperties": false, "required": ["space", "value", "module"],
+      "properties": {
+        "space": {"enum": ["static_guest", "module_relative", "relocated_guest", "unknown"]},
+        "value": {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295},
+        "module": {"type": ["string", "null"]}
+      }
+    },
+    "field": {
+      "type": "object", "additionalProperties": false, "required": ["name", "offset", "type"],
+      "properties": {"name": {"$ref": "#/$defs/text"}, "offset": {"type": ["integer", "null"], "minimum": 0}, "type": {"$ref": "#/$defs/text"}}
+    },
+    "mapping": {
+      "type": ["object", "null"], "additionalProperties": false, "required": ["symbol", "archive_sha256"],
+      "properties": {"symbol": {"$ref": "#/$defs/text"}, "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+    },
+    "record": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "kind", "name", "game", "version", "status", "summary", "provenance", "verification_evidence", "uncertainty"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,127}$"},
+        "kind": {"enum": ["function", "structure", "format", "subsystem"]},
+        "name": {"$ref": "#/$defs/text"}, "game": {"$ref": "#/$defs/text"}, "version": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["EXTERNAL_REFERENCE", "MAPPED", "STATIC_VERIFIED", "RUNTIME_VERIFIED", "CONFLICTING", "UNRESOLVED"]},
+        "summary": {"$ref": "#/$defs/text"}, "uncertainty": {"$ref": "#/$defs/text"},
+        "provenance": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source"}},
+        "verification_evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "original_name": {"$ref": "#/$defs/text"}, "address": {"$ref": "#/$defs/address"},
+        "signature": {"type": ["string", "null"]}, "calling_convention": {"type": ["string", "null"]},
+        "mapping": {"$ref": "#/$defs/mapping"}, "size": {"type": ["integer", "null"], "minimum": 1},
+        "alignment": {"type": ["integer", "null"], "minimum": 1}, "pointer_representation": {"$ref": "#/$defs/text"},
+        "fields": {"type": "array"},
+        "relationships": {"$ref": "#/$defs/texts"}, "parser_reference": {"$ref": "#/$defs/text"},
+        "functions": {"$ref": "#/$defs/texts"}, "structures": {"$ref": "#/$defs/texts"},
+        "formats": {"$ref": "#/$defs/texts"}, "dependencies": {"$ref": "#/$defs/texts"}, "questions": {"$ref": "#/$defs/texts"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "function"}}}, "then": {"required": ["original_name", "address", "signature", "calling_convention", "mapping"]}},
+        {"if": {"properties": {"kind": {"const": "structure"}}}, "then": {"required": ["size", "alignment", "pointer_representation", "fields"], "properties": {"fields": {"items": {"$ref": "#/$defs/field"}}}}},
+        {"if": {"properties": {"kind": {"const": "format"}}}, "then": {"required": ["relationships", "fields", "parser_reference"], "properties": {"fields": {"items": {"$ref": "#/$defs/text"}}}}},
+        {"if": {"properties": {"kind": {"const": "subsystem"}}}, "then": {"required": ["functions", "structures", "formats", "dependencies", "questions"]}}
+      ]
+    }
+  }
+}

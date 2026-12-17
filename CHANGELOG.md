@@ -27,3 +27,8 @@ Detailed engineering history lives in [docs/translator.md](docs/translator.md) a
 - **Documentation & repository polish**:
   - Redesigned `README.md` with a launcher showcase, updated status, controls, and quick-start guide.
   - Added `CHANGELOG.md`, `PROJECT.md`, `GEMINI.md`, `LEGAL.md`, `PRIVACY.md`, `SECURITY.md`, and `CREDITS.md`.
+
+### Changed
+- **Legacy workspace retirement**:
+  - The 854 authored Game Knowledge records moved from the original eonRS workspace into `config/as-v1.4/knowledge/`, read by `eonrs-atlas` and checked by a new `imported_records` test.
+  - `docs/ROADMAP.md` makes retiring the original workspace a completion objective with recorded gates; its history and unique files are preserved in the private research archive.

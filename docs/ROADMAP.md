@@ -1,6 +1,6 @@
 # eonRS roadmap
 
-The Git project owns active development, releases, and acceptance criteria. The original eonRS workspace, a sibling at `../eonRS`, is a read-only reference for prior implementations and gameplay evidence. [PROJECT_STATE.md](PROJECT_STATE.md) tracks the current runtime frontier. [plan.md](plan.md) preserves the original recompiler design.
+The Git project owns active development, releases, and acceptance criteria and is the only active eonRS repository. The original eonRS workspace (formerly the sibling `../eonRS`) is being retired; its history, unique files and evidence are preserved in the private research archive, and nothing here may depend on it (see [Legacy workspace retirement](#legacy-workspace-retirement)). [PROJECT_STATE.md](PROJECT_STATE.md) tracks the current runtime frontier. [plan.md](plan.md) preserves the original recompiler design.
 
 ## Platform direction
 
@@ -13,7 +13,7 @@ The platform has four surfaces. No separate research or issue application is pla
 
 This roadmap, [PROJECT_STATE.md](PROJECT_STATE.md) and [GAME_KNOWLEDGE.md](GAME_KNOWLEDGE.md) stay authoritative. Structured records stay in their stores. The vault shows them as regenerated notes and keeps no second roadmap, status table or knowledge document. No new application or database is planned for research or issues. See [Bug Lab recovery](investigations/bug-lab-recovery.md) for the ownership rules, the legacy inventory and the exporter.
 
-The milestones run in this order. Completing native Play comes first. Recovering existing functionality comes before new architecture.
+The milestones run in this order. Completing native Play comes first. Recovering existing functionality comes before new architecture. Alongside them, **retiring the legacy workspace is a completion objective**: no milestone is complete while a build, runtime, extraction or tooling path still needs that workspace.
 
 | Milestone | Goal | Sections below |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ Evidence comes from the current source and launch paths, a read-only query of th
 | Research and learning automation | **Current and operational** for scripted replays, checkpoint verification and differential analysis at their documented scope. Deterministic report triage and observation-to-knowledge review are **missing or unverified**. | **Legacy and reusable.** Timing analysis, Progress Atlas batch workflows and Game Knowledge verification modules have source and tests. Their active scheduling, currency of the data and integration with current instrumentation remain unverified. |
 | Playable builds and releases | **Current but incomplete.** Documented owned-runtime play reaches the first battle, with curated replays through that point. The release packaging does not contain the lifted boot binary. Fresh launch, save persistence, relaunch and rollback remain acceptance gates. | **Legacy requiring adaptation.** The historically recommended experimental display build has a registry record and the recorded executable exists. The legacy releases directory also has an alpha archive and checksum. These observations establish artifact presence. Fingerprint, dependency, save safety, archive contents and present-day play remain unverified. |
 
-Legacy references include `../eonRS/docs/PROJECT_STATE.md`, `CODEMAP.md`, `BUG_LAB.md`, `GAME_KNOWLEDGE.md`, `WORLD_ATLAS.md` and `RELEASING.md`. Use their observations as historical evidence. The old project roadmap is **superseded** as a statement of Git project priorities.
+Legacy references include the old workspace's `docs/PROJECT_STATE.md`, `CODEMAP.md`, `BUG_LAB.md`, `GAME_KNOWLEDGE.md`, `WORLD_ATLAS.md` and `RELEASING.md`, now read from the archived repository bundle. Use their observations as historical evidence. The old project roadmap is **superseded** as a statement of Git project priorities.
 
 ### Dependencies and instruction conflicts
 
@@ -340,6 +340,21 @@ once Learn produces comparable records.
 | 4 | Connect opt-in Launcher evidence to one intake on the existing Bug Lab record contract. Adapt the case and evidence schema where it fits. Scripts handle investigation and the vault shows generated notes. Studio is not an investigation surface. | A consenting player can file a local report with build identity and bounded diagnostic summaries. Repeated equivalent observations match a known issue while retaining distinct evidence. Default play records no report payload. | Needs comparable build, settings and mod identity. Decide which legacy evidence records can be referenced under the current schema. |
 | 5 | Automate comparison and retain verified outcomes. Reuse replay checkpoints, timing analysis and relevant atlas schemas. | Compare matched scenes and build configurations deterministically, beginning with timing and rendering. Retain provenance, comparison results and review decisions. Export sanitized packets without paths, saves, game assets, disassembly or raw input. | Needs validated instrumentation and stable identifiers. Observations stay provisional until reviewed. Fixes require tests and explicit release acceptance. |
 
+## Legacy workspace retirement
+
+**Objective.** `eonRS-Git` is the only active eonRS repository, and the original workspace can be deleted without losing history, evidence, research, saves or a working path. Retirement does not require every historical feature to be reimplemented: a useful but unfinished capability may instead be archived independently with recovery instructions. The private archive is `research/legacy-eonrs-archive-2026-12-16/` in the docs folder beside the repository; its README lists the contents, what was left out and why, restore steps and where each legacy capability now lives.
+
+Retirement gates (2026-12-16):
+
+- [x] **History preserved.** The legacy repository had no remote. A `git bundle --all` (399 refs, 835 commits, including agent checkpoint refs) restores every ref identically.
+- [x] **Unique files preserved.** Every untracked or ignored file of the workspace and its worktree folder is in the archive manifest: 6,132 unique files (6.0 GB) copied and checksummed, plus duplicates, rebuildable output and unmodified downloads recorded with their reason. Legacy build executables and `librecomp.a`, which need the retired toolchain to rebuild, were kept. Nested clones with local edits or commits are kept as patches or bundles.
+- [x] **Bug Lab evidence archived independently.** Registry, history, schemas and all 418 evidence items, checksummed (see [Bug Lab recovery](investigations/bug-lab-recovery.md)).
+- [x] **Game Knowledge reconciled.** [GAME_KNOWLEDGE.md](GAME_KNOWLEDGE.md) is authoritative, and the 854 authored records are in `config/as-v1.4/knowledge/`, read by the native loader (`cargo test -p eonrs-atlas --test imported_records`). The record audit stays an Improve item.
+- [x] **AMX pipeline preserved.** The bytecode archive's `recover.sh` rebuilds it from the archived bundle (39/39 files identical, 104 tests, 1 skipped). The port onto `eonrs-atlas` stays an Improve item.
+- [x] **Dependencies removed.** No tracked code, build script, generated metadata, build output, installed binary, player setting or save refers to the workspace. oras-modkit's Atlas generator now reads this repository's records (its branch `chore/atlas-from-eonrs-git`); the bytecode recovery script reads the bundle.
+- [x] **Independence check.** With the workspace renamed away: see the validation record below.
+- [ ] **Owner approval to delete.** The workspace stays renamed, not deleted, until the owner approves.
+
 ## Recovery and retirement checklist
 
 - [x] **Identify superseded architecture.** The Git lifter, boot runner, HLE, PICA renderers and live window own native execution. The legacy Zakuro host build chain and historical owned-runtime prototypes have no production role in the Git roadmap. The existing Rust bridge and WPF Launcher own the player entry point.
@@ -350,4 +365,4 @@ once Learn produces comparable records.
 - [ ] **Recover Bug Lab without the application.** The registry, schemas, history and all evidence are archived independently of the legacy workspace, checksummed and exported (2026-12-16). Remaining: adapt the build registry to Git release artifacts, route Launcher reports into schema v1 records, carry World Atlas and Scenario Builder into the modding Studio or have the owner decline them, then ask the owner to approve retiring the Studio research workspaces and the Zakuro session runner. See the retirement gates in [Bug Lab recovery](investigations/bug-lab-recovery.md).
 - [x] **Resolve duplicate knowledge documents.** [GAME_KNOWLEDGE.md](GAME_KNOWLEDGE.md) replaces the legacy and vault copies. The vault copy moved to its superseded folder; script-level traces stay in the private evidence note it cites.
 - [ ] **Preserve diagnostics and archive the remainder.** Bug Lab evidence is already archived with checksums outside both workspaces (see [Bug Lab recovery](investigations/bug-lab-recovery.md)). After migration of selected records, document archive location, contents, provenance, access restrictions, and known omissions. Preserve evidence identifiers or a reversible mapping. Keep private saves, proprietary data and generated artifacts out of Git and external packets.
-- [ ] **Obtain explicit owner approval for retirement.** Leave the original workspace in place until the independence check passes, legacy records and remaining dependencies are accounted for, and the owner approves the archive and retirement. This reconciliation changes only Git documentation.
+- [ ] **Obtain explicit owner approval for retirement.** Tracked under [Legacy workspace retirement](#legacy-workspace-retirement).
