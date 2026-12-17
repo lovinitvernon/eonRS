@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
@@ -28,11 +30,18 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     private string _systemFontStatus = "Checking system font…";
     private string _themeId = ThemePalette.Normalize(SettingsStore.ThemeId);
     private string _resolutionScale = SettingsStore.ResolutionScale;
-    private string _screenLayout = SettingsStore.ScreenLayout;
+    private string _screenLayout = SettingsStore.ScreenLayout switch
+    {
+        "side_by_side" => "Side by side",
+        "top_only" => "Top only",
+        "bottom_only" => "Bottom only",
+        _ => "Stacked",
+    };
     private string _windowMode = SettingsStore.WindowMode;
     private string _presentationFilter = SettingsStore.PresentationFilter;
     private bool _experimentalWidescreen = SettingsStore.ExperimentalWidescreen;
     private bool _useGpuRenderer = SettingsStore.UseGpuRenderer;
+    private bool _muteAudio = SettingsStore.MuteAudio;
     private bool _developerToolsEnabled = SettingsStore.DeveloperToolsEnabled;
     private bool _devRecordSession = SettingsStore.DevRecordSession;
     private bool _devBuildBeforeLaunch = SettingsStore.DevBuildBeforeLaunch;
@@ -102,6 +111,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         BrowseDumpFolderCommand = new RelayCommand(BrowseDumpFolder);
         ValidateDumpCommand = new RelayCommand(() => _ = ValidateDumpAsync(), () => !IsBusy);
         PlayCommand = new RelayCommand(() => _ = PlayAsync(), () => !IsBusy);
+        CapturePerformanceCommand = new RelayCommand(() => _ = LaunchGameAsync(false, true), () => !IsBusy);
         DevLaunchCommand = new RelayCommand(() => _ = LaunchGameAsync(devMode: true), () => !IsBusy);
         BuildDevCommand = new RelayCommand(() => _ = BuildDevAsync(), () => !IsBusy && HasRepoRoot);
         VerifyReplayCommand = new RelayCommand(() => _ = VerifyReplayAsync(), () => !IsBusy && !string.IsNullOrWhiteSpace(DevInputScript));
@@ -139,6 +149,7 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public ICommand BrowseDumpFolderCommand { get; }
     public ICommand ValidateDumpCommand { get; }
     public ICommand PlayCommand { get; }
+    public ICommand CapturePerformanceCommand { get; }
     public ICommand DevLaunchCommand { get; }
     public ICommand BuildDevCommand { get; }
     public ICommand VerifyReplayCommand { get; }
@@ -165,9 +176,19 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public IReadOnlyList<string> HubGameFilters { get; } = ["All games", "Alpha Sapphire", "Omega Ruby"];
 
     public IReadOnlyList<string> ResolutionScales { get; } = ["1x", "2x", "3x", "4x"];
-    public IReadOnlyList<string> ScreenLayouts { get; } = ["large_top", "side_by_side", "stacked", "top_only", "bottom_only"];
+    public IReadOnlyList<string> ScreenLayouts { get; } = ["Stacked", "Side by side", "Top only", "Bottom only"];
     public IReadOnlyList<string> WindowModes { get; } = ["Windowed", "Borderless Fullscreen"];
     public IReadOnlyList<string> PresentationFilters { get; } = ["Linear", "Nearest"];
+
+    public bool MuteAudio
+    {
+        get => _muteAudio;
+        set
+        {
+            if (SetProperty(ref _muteAudio, value))
+                SettingsStore.MuteAudio = value;
+        }
+    }
 
     public string SelectedPage
     {
@@ -305,7 +326,11 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
     public string ScreenLayout
     {
         get => _screenLayout;
-        set { if (SetProperty(ref _screenLayout, value)) SettingsStore.ScreenLayout = value; }
+        set
+        {
+            if (ScreenLayouts.Contains(value) && SetProperty(ref _screenLayout, value))
+                SettingsStore.ScreenLayout = value.ToLowerInvariant().Replace(' ', '_');
+        }
     }
     public string WindowMode
     {
@@ -431,7 +456,10 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         private set
         {
             if (SetProperty(ref _isBusy, value))
+            {
+                ((RelayCommand)CapturePerformanceCommand).RaiseCanExecuteChanged();
                 CommandManager.InvalidateRequerySuggested();
+            }
         }
     }
 
@@ -904,6 +932,11 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             var summary = st.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "" : "";
             StatusHeadline = IsDumpValid ? "Ready to play" : "Dump required";
             StatusDetail = summary;
+            if (IsDumpValid && RepositoryLocator.FindBootExecutable(RepositoryLocator.TryFindRoot()) is null)
+            {
+                StatusHeadline = "Native build required";
+                StatusDetail = BootLauncher.MissingBootMessage;
+            }
         }
         catch (Exception ex)
         {
@@ -1078,9 +1111,16 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         }
     }
 
+    private static StreamWriter OpenPerformanceCapture(out string path)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(WorkPaths.WorkDir, "performance"));
+        path = Path.Combine(directory.FullName, $"capture-{Guid.NewGuid():N}.txt");
+        return new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read));
+    }
+
     private Task PlayAsync() => LaunchGameAsync(devMode: false);
 
-    private async Task LaunchGameAsync(bool devMode)
+    private async Task LaunchGameAsync(bool devMode, bool capturePerformance = false)
     {
         if (!IsDumpValid)
         {
@@ -1102,21 +1142,59 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
 
         IsBusy = true;
         IsGameRunning = true;
+        DirectoryInfo? staging = null;
         try
         {
+            string? overlay = null;
+            string[]? orderedMods = [];
+            if (SettingsStore.EnabledMods.Count > 0)
+            {
+                StatusHeadline = "Preparing enabled mods…";
+                Directory.CreateDirectory(WorkPaths.WorkDir);
+                staging = Directory.CreateDirectory(Path.Combine(WorkPaths.WorkDir, $"launch-mods-{Guid.NewGuid():N}"));
+                var prepared = await _bridge.RequestAsync("build_launch_overlay", ModPayload(new { scratch_dir = staging.FullName }));
+                overlay = prepared.GetProperty("romfs_overlay").GetString();
+                orderedMods = prepared.TryGetProperty("ordered_mods", out var modOrder)
+                    ? modOrder.Deserialize<string[]>() : null;
+            }
             var opts = new BootLaunchOptions(
                 DumpDir: _dumpFolder,
                 UseGpu: _useGpuRenderer,
+                MuteAudio: _muteAudio,
+                WindowScale: _resolutionScale switch { "1x" => 1, "3x" => 3, "4x" => 4, _ => 2 },
+                ScreenLayout: _screenLayout.ToLowerInvariant().Replace(' ', '_'),
+                Fullscreen: _windowMode == "Borderless Fullscreen",
                 DevMode: devMode,
                 DevRecord: devMode && _devRecordSession,
                 BuildBeforeLaunch: devMode && _devBuildBeforeLaunch,
                 InputScript: devMode ? _devInputScript : null,
                 RenderFromVblank: renderFrom,
-                ExtraArgs: devMode ? _devExtraArgs : null);
+                RomFsOverlay: overlay,
+                ExtraArgs: capturePerformance ? "--profile-frames 60" : devMode ? _devExtraArgs : null);
+
+            string? capturePath = null;
+            using var capture = capturePerformance ? OpenPerformanceCapture(out capturePath) : null;
+            var capturedLines = 0;
 
             var res = await _boot.LaunchAsync(
                 opts,
-                AppendDevLog,
+                line =>
+                {
+                    if (capture is not null && (line.StartsWith("perf-present ", StringComparison.Ordinal)
+                        || line.StartsWith("profile VBlank ", StringComparison.Ordinal)))
+                    {
+                        lock (capture)
+                        {
+                            if (capturedLines < 40_000)
+                                capture.WriteLine(line);
+                            else if (capturedLines == 40_000)
+                                capture.WriteLine("capture limit reached");
+                            capturedLines++;
+                        }
+                        return;
+                    }
+                    AppendDevLog(line);
+                },
                 phase =>
                 {
                     Application.Current?.Dispatcher.BeginInvoke(() =>
@@ -1126,7 +1204,20 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
                             ? "Press F5 in-game to mark a checkpoint. Close the window to save the replay."
                             : opts.UseGpu ? "GPU renderer (--gpu)" : "Software renderer";
                     });
+                },
+                onBuildFingerprint: capture is null ? null : fingerprint =>
+                {
+                    var profile = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(SettingsStore.PlayerSavePath))).ToLowerInvariant();
+                    var order = orderedMods is null ? "unknown" : Convert.ToHexString(JsonSerializer.SerializeToUtf8Bytes(orderedMods));
+                    capture.WriteLine($"eonrs-perf v2 boot_sha256={fingerprint} profile_sha256={profile} title={_selectedEdition.Replace(' ', '_')} gpu={opts.UseGpu} mute={opts.MuteAudio} scale={opts.WindowScale} layout={opts.ScreenLayout} fullscreen={opts.Fullscreen} mods={SettingsStore.EnabledMods.Count} ordered_mods_hex={order}");
                 });
+
+            capture?.WriteLine($"capture-end exit={res.ExitCode}");
+            if (capture is not null && capturePath is not null)
+            {
+                capture.Dispose();
+                await IngestPerformanceCaptureAsync(capturePath);
+            }
 
             if (devMode && _devRecordSession)
                 RefreshDevReplays();
@@ -1134,7 +1225,8 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
             if (res.ExitCode == 0)
             {
                 StatusHeadline = res.SavedReplayLine is not null ? "Session saved" : "Ready to play";
-                StatusDetail = res.SavedReplayLine ?? "eonrs-boot exited cleanly.";
+                StatusDetail = capturePath is not null ? $"Performance capture saved to {capturePath}"
+                    : res.SavedReplayLine ?? "eonrs-boot exited cleanly.";
             }
             else
             {
@@ -1150,8 +1242,44 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         }
         finally
         {
+            if (staging is not null)
+            {
+                try { staging.Delete(recursive: true); }
+                catch (IOException ex) { AppendDevLog($"Could not remove mod staging: {ex.Message}"); }
+                catch (UnauthorizedAccessException ex) { AppendDevLog($"Could not remove mod staging: {ex.Message}"); }
+            }
             IsGameRunning = false;
             IsBusy = false;
+        }
+    }
+
+    private async Task IngestPerformanceCaptureAsync(string capturePath)
+    {
+        var script = Environment.GetEnvironmentVariable("EONRS_CAPTURE_INTAKE_SCRIPT");
+        if (string.IsNullOrWhiteSpace(script))
+            return;
+
+        try
+        {
+            var start = new ProcessStartInfo("python")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            start.ArgumentList.Add(script);
+            start.ArgumentList.Add("ingest-capture");
+            start.ArgumentList.Add(capturePath);
+            start.ArgumentList.Add(Path.Combine(WorkPaths.WorkDir, "native-registry.sqlite3"));
+            using var process = Process.Start(start);
+            if (process is null)
+                throw new InvalidOperationException("Could not start Python.");
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0)
+                AppendDevLog($"Performance capture intake exited ({process.ExitCode}).");
+        }
+        catch (Exception ex)
+        {
+            AppendDevLog($"Performance capture intake failed: {ex.Message}");
         }
     }
 

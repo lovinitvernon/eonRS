@@ -18,6 +18,7 @@ public static class SettingsStore
         public string PresentationFilter { get; set; } = "Linear";
         public bool ExperimentalWidescreen { get; set; }
         public bool UseGpuRenderer { get; set; } = true;
+        public bool MuteAudio { get; set; }
         public bool DeveloperToolsEnabled { get; set; }
         public bool DevRecordSession { get; set; } = true;
         public bool DevBuildBeforeLaunch { get; set; } = true;
@@ -34,14 +35,16 @@ public static class SettingsStore
         public List<string> ModOrder { get; set; } = [];
     }
 
-    private static readonly string Folder = Path.Combine(
+    private static readonly string ProfileRoot = Environment.GetEnvironmentVariable("EONRS_PLAYER_PROFILE") is { Length: > 0 } profile
+        ? Path.GetFullPath(profile)
+        : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "eonRS", "Launcher");
+        "eonRS");
+    private static readonly string Folder = Path.Combine(ProfileRoot, "Launcher");
     public static readonly string FilePath = Path.Combine(Folder, "settings.json");
+    public static readonly string PlayerSavePath = Path.Combine(ProfileRoot, "saves", "alpha-sapphire-v1.4.json");
 
-    public static readonly string DefaultModsFolder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "eonRS", "mods");
+    public static readonly string DefaultModsFolder = Path.Combine(ProfileRoot, "mods");
     private static Settings _settings = Load();
 
     public static string BaseGamePath
@@ -101,6 +104,11 @@ public static class SettingsStore
     {
         get => _settings.UseGpuRenderer;
         set { _settings.UseGpuRenderer = value; Save(); }
+    }
+    public static bool MuteAudio
+    {
+        get => _settings.MuteAudio;
+        set { _settings.MuteAudio = value; Save(); }
     }
     public static bool DeveloperToolsEnabled
     {

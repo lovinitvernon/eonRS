@@ -19,6 +19,7 @@
 //! last wins), as `eonrs_mods::ordered` gives them.
 
 use std::path::Path;
+use std::{fs, io::Write, path::PathBuf, process::Command};
 
 use serde::Serialize;
 
@@ -83,4 +84,93 @@ pub fn apply_mods(prepared_dir: &Path, enabled_mods: &[&InstalledMod]) -> Result
         applied_any: mods.iter().any(|m| m.applied),
         mods,
     })
+}
+
+/// Run the existing builder in a launch-owned directory. Source packages and
+/// prepared game files are read-only. Physical staging lets the builder accept
+/// both installed folders and ZIP mods through the same validation path.
+pub fn build_overlay(builder: &Path, prepared: &Path, scratch: &Path, mods: &[&InstalledMod], title_id: &str) -> Result<PathBuf> {
+    let io_error = |e: std::io::Error| crate::Error::Io(scratch.display().to_string(), e);
+    let inputs = scratch.join("mods");
+    stage_builder_inputs(&inputs, mods)?;
+    let out_dir = scratch.join("build");
+    let result = Command::new(builder).arg("build").arg("--game").arg(prepared)
+        .arg("--mods").arg(inputs).arg("--out").arg(&out_dir).output().map_err(io_error)?;
+    if !result.status.success() {
+        return Err(crate::Error::Invalid(String::from_utf8_lossy(&result.stderr).trim().to_owned()));
+    }
+    let title = out_dir.join("luma").join("titles").join(title_id);
+    let romfs = title.join("romfs");
+    if title.join("code.ips").exists() || !romfs.is_dir() {
+        return Err(crate::Error::Invalid("The mod builder did not produce a RomFS-only overlay.".into()));
+    }
+    Ok(romfs)
+}
+
+fn stage_builder_inputs(inputs: &Path, mods: &[&InstalledMod]) -> Result<()> {
+    let io_error = |e: std::io::Error| crate::Error::Io(inputs.display().to_string(), e);
+    fs::create_dir(&inputs).map_err(io_error)?;
+    for (index, m) in mods.iter().enumerate() {
+        let source = m.source.as_ref().ok_or_else(|| crate::Error::Invalid(format!("{} has no mod source", m.id)))?;
+        let root = inputs.join(&m.id);
+        fs::create_dir(&root).map_err(io_error)?;
+        let mut manifest: toml::Table = source.read_string("mod.toml")?.parse()
+            .map_err(|e: toml::de::Error| crate::Error::Invalid(e.to_string()))?;
+        // Older oras-mod builds infer types from the layout. The launcher
+        // already validated the declared types before making this copy.
+        manifest.remove("type");
+        manifest.insert("load_order".into(), toml::Value::Integer(index as i64));
+        manifest.insert("enabled".into(), toml::Value::Boolean(true));
+        fs::write(root.join("mod.toml"), manifest.to_string()).map_err(io_error)?;
+        for file in &m.files {
+            if !file.path.starts_with("assets/") && !file.path.starts_with("data/") {
+                continue;
+            }
+            if file.path.split('/').any(|part| part.is_empty() || part == "." || part == ".."
+                || part.ends_with(['.', ' ']) || part.contains(['\\', ':']))
+            {
+                return Err(crate::Error::Invalid(format!("Unsafe mod file path in {}", m.id)));
+            }
+            let target = root.join(&file.path);
+            fs::create_dir_all(target.parent().expect("staged file parent")).map_err(io_error)?;
+            let bytes = source.read(&file.path)?;
+            fs::OpenOptions::new().write(true).create_new(true).open(target)
+                .and_then(|mut output| output.write_all(&bytes)).map_err(io_error)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stages_saved_order_without_changing_installed_manifests() {
+        let root = std::env::temp_dir().join(format!("eonrs-stage-order-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let load = |id: &str| {
+            let dir = root.join(id);
+            fs::create_dir_all(dir.join("assets")).unwrap();
+            fs::write(dir.join("assets/test.bin"), id).unwrap();
+            fs::write(dir.join("mod.toml"), format!(
+                "id = {id:?}\nname = {id:?}\nauthor = 'test'\nversion = '1.0.0'\ngame = 'as'\ntype = 'assets'\nenabled = false\nload_order = 90\n"
+            )).unwrap();
+            crate::load_mod(&dir, None)
+        };
+        let first = load("first");
+        let second = load("second");
+        let staged = root.join("output");
+        stage_builder_inputs(&staged, &[&second, &first]).unwrap();
+        for (id, order) in [("second", 0), ("first", 1)] {
+            let raw = fs::read_to_string(staged.join(id).join("mod.toml")).unwrap();
+            let manifest: toml::Table = raw.parse().unwrap();
+            assert_eq!(manifest["load_order"].as_integer(), Some(order));
+            assert_eq!(manifest["enabled"].as_bool(), Some(true));
+            assert!(!manifest.contains_key("type"));
+            assert_eq!(fs::read_to_string(staged.join(id).join("assets/test.bin")).unwrap(), id);
+            assert!(fs::read_to_string(root.join(id).join("mod.toml")).unwrap().contains("enabled = false"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }

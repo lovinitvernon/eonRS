@@ -335,6 +335,7 @@ fn dispatch(operation: &str, payload: &Value) -> Result<Value, (String, String)>
         "set_mod_order" => mods_ops::set_mod_order(payload, &default_user_data_dir()),
         "check_conflicts" => mods_ops::check_conflicts(payload, &default_user_data_dir()),
         "install_mod" => mods_ops::install_mod(payload, &default_user_data_dir()),
+        "build_launch_overlay" => mods_ops::build_launch_overlay(payload, &default_user_data_dir()),
         "launch" => {
             // Hand the enabled mods to the apply hook first; it applies nothing yet.
             let mods_note = match mods_ops::apply_enabled(payload, &default_user_data_dir()) {

@@ -30,6 +30,7 @@ pub mod shader;
 pub mod tev;
 pub mod texture;
 pub mod vertex;
+pub mod vs_probe;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -47,6 +48,14 @@ pub trait GpuMem {
     fn read(&mut self, paddr: u32, out: &mut [u8]) -> bool;
     /// Write `data` at `paddr`; `false` if any byte is not backed by memory.
     fn write(&mut self, paddr: u32, data: &[u8]) -> bool;
+    /// Advance and return a monotonic write epoch, if the backing memory tracks page writes.
+    fn advance_write_epoch(&mut self) -> Option<u64> {
+        None
+    }
+    /// True if any byte in `[addr, addr + len)` may have been written at or after `since`.
+    fn range_written_since(&mut self, _paddr: u32, _len: u32, _since: u64) -> bool {
+        true
+    }
 }
 
 /// Counters for the boot report.
@@ -104,6 +113,10 @@ pub struct StageTimes {
     /// The part of `raster` spent shading batches (fragments; on the thread pool when a
     /// batch is split), the rest is triangle setup on the calling thread.
     pub shade: Duration,
+    /// Command traversal, including work triggered by register writes.
+    pub command_walk: Duration,
+    /// Final batch flush and sink end-of-list work.
+    pub list_finish: Duration,
     /// The slowest single command list.
     pub max_list: Duration,
 }
@@ -129,6 +142,8 @@ pub struct Pica {
     /// Debug probe (off by default): print the clip-space positions of this many
     /// triangles that clipping removes entirely, with the draw's shader setup.
     pub probe_clipped: u32,
+    /// Debug probe `EONRS_PROBE_VS_DIR` (see `vs_probe`).
+    vs_probe: Option<vs_probe::VsProbe>,
     /// Fragment lighting lookup tables (`LIGHTING_LUT_DATA`).
     pub luts: lighting::Luts,
     /// Debug trace (off by default): print each draw's render target, viewport, scissor
@@ -144,6 +159,7 @@ pub struct Pica {
     /// Threads that shade a batch (1 = shade on the calling thread). Defaults to the
     /// number of logical CPUs.
     pub threads: usize,
+    pub profile_lists: bool,
     pool: Option<rayon::ThreadPool>,
     /// Another renderer for batches (`eonrs-gpu`, feature `wgpu`): an observer that sees
     /// every batch before it is shaded here, or (when it [replaces shading]) the renderer
@@ -170,12 +186,14 @@ impl Default for Pica {
             assembler: PrimitiveAssembler::default(),
             stats: PicaStats::default(),
             probe_clipped: 0,
+            vs_probe: vs_probe::dir().map(|_| vs_probe::VsProbe::default()),
             luts: lighting::Luts::default(),
             trace_draws: false,
             skip_draws: false,
             textures: TextureCache::default(),
             batch: None,
             threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
+            profile_lists: false,
             pool: None,
             sink: None,
         }
@@ -233,6 +251,19 @@ impl Pica {
         self.stats.time.total += start.elapsed();
     }
 
+    /// Guest memory at `[addr, addr + len)` (physical) is about to be completely
+    /// overwritten outside a command list (e.g. `GX::MemoryFill`): discard fully-covered
+    /// GPU targets without a read-back, and sync only partially-overlapping ones.
+    pub fn sync_for_overwrite(&mut self, mem: &mut dyn GpuMem, addr: u32, len: u32) {
+        let Some(sink) = self.sink.as_mut().filter(|s| s.replaces_shading()) else { return };
+        let start = Instant::now();
+        sink.sync_for_overwrite(mem, addr, len);
+        for (a, l) in sink.take_written() {
+            self.textures.evict(a, l);
+        }
+        self.stats.time.total += start.elapsed();
+    }
+
     /// Decoded textures that overlap render targets just written back are stale.
     pub(crate) fn evict_written(&mut self, frame: &mut Frame) {
         for (a, l) in frame.targets.take_written() {
@@ -259,6 +290,7 @@ impl Pica {
         // that execution starts at the buffer's address); a buffer returns by jumping back.
         let mut list: std::borrow::Cow<[u32]> = std::borrow::Cow::Borrowed(words);
         let mut jumps = 0u64;
+        let walk_start = self.profile_lists.then(Instant::now);
         'lists: loop {
             let mut i = 0;
             let mut jump = None;
@@ -303,11 +335,19 @@ impl Pica {
                 }
             }
         }
+        let finish_start = walk_start.map(|walk_start| {
+            let now = Instant::now();
+            self.stats.time.command_walk += now.duration_since(walk_start);
+            now
+        });
         self.stats.cmdbuf_jumps += jumps;
         self.flush_batch(&mut frame);
         frame.targets.flush(frame.mem);
         if let Some(sink) = &mut self.sink {
             sink.end_list(frame.mem);
+        }
+        if let Some(start) = finish_start {
+            self.stats.time.list_finish += start.elapsed();
         }
         let took = start.elapsed();
         self.stats.time.total += took;
@@ -507,7 +547,7 @@ impl Pica {
         let tex = r[id::TEXUNIT_CONFIG as usize];
         let t0 = texture::Unit::from_regs(r, 0);
         eprintln!(
-            "pica draw #{} {} n={} cb 0x{:08X} {}x{} fmt {} db 0x{:08X} | vp {}x{} at ({},{}) | scissor mode {} ({},{})-({},{}) | tex 0x{:X} t0 0x{:08X} {}x{} fmt {} | light {} gs {} cull {}",
+            "pica draw #{} {} n={} cb 0x{:08X} {}x{} fmt {} db 0x{:08X} | vp {}x{} at ({},{}) | scissor mode {} ({},{})-({},{}) | tex 0x{:X} t0 0x{:08X} {}x{} fmt {} wrap {}/{} | blend {:X}/{:X} alpha {:X} stencil {:X} depth {:X} | light {} gs {} cull {}",
             self.stats.draws,
             if indexed { "elements" } else { "arrays" },
             r[id::NUMVERTICES as usize],
@@ -530,6 +570,13 @@ impl Pica {
             t0.width,
             t0.height,
             t0.format,
+            t0.wrap_s,
+            t0.wrap_t,
+            r[id::COLOR_OPERATION as usize],
+            r[id::BLEND_FUNC as usize],
+            r[id::ALPHA_TEST as usize],
+            r[id::STENCIL_TEST as usize],
+            r[id::DEPTH_COLOR_MASK as usize],
             r[id::LIGHTING_ENABLE as usize] & 1,
             u8::from(regs::geometry_shader_enabled(r)),
             r[id::FACECULLING_CONFIG as usize] & 3,
@@ -639,6 +686,7 @@ impl Pica {
         let load = Instant::now();
         let inputs: Vec<[Vec4; 16]> = distinct.iter().map(|&i| loader.load(i, &self.regs, frame.mem)).collect();
         self.stats.time.vertex_load += load.elapsed();
+        let vs_start = Instant::now();
         let outputs: Vec<[Vec4; 16]> = if self.threads > 1 && inputs.len() >= PARALLEL_MIN_VERTICES {
             if self.pool.as_ref().is_none_or(|p| p.current_num_threads() != self.threads) {
                 self.pool = rayon::ThreadPoolBuilder::new().num_threads(self.threads).thread_name(|i| format!("pica-raster-{i}")).build().ok();
@@ -654,7 +702,17 @@ impl Pica {
         } else {
             inputs.iter().map(|i| self.vs.run(i)).collect()
         };
+        let vs_time = vs_start.elapsed();
         self.stats.time.vertex += start.elapsed();
+        if let Some(probe) = self.vs_probe.as_mut() {
+            let h = Instant::now();
+            let _ = vs_probe::program_hash(&self.vs);
+            let hash_time = h.elapsed();
+            probe.record(&self.vs, &inputs, vs_time, hash_time);
+            if self.stats.draws % 20_000 == 0 {
+                probe.flush();
+            }
+        }
         for &slot in &slots {
             self.assemble(&outputs[slot as usize], assembler, frame);
         }
@@ -695,6 +753,25 @@ impl Pica {
         let Some((state, tris)) = self.batch.take() else { return };
         if tris.is_empty() {
             return;
+        }
+        if self.trace_draws {
+            let (mut x0, mut x1, mut y0, mut y1) = (u32::MAX, 0u32, u32::MAX, 0u32);
+            let (mut u0, mut u1, mut v0, mut v1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+            for t in &tris {
+                x0 = x0.min(t.min_x);
+                x1 = x1.max(t.max_x);
+                y0 = y0.min(t.min_y);
+                y1 = y1.max(t.max_y);
+                for v in &t.v {
+                    let s = v.attr[raster::sem::TC0] / v.inv_w;
+                    let tt = v.attr[raster::sem::TC0 + 1] / v.inv_w;
+                    u0 = u0.min(s);
+                    u1 = u1.max(s);
+                    v0 = v0.min(tt);
+                    v1 = v1.max(tt);
+                }
+            }
+            eprintln!("  -> batch tris={} screen ({x0}..{x1}, {y0}..{y1}) uv ({u0:.3}..{u1:.3}, {v0:.3}..{v1:.3})", tris.len());
         }
         let start = Instant::now();
         self.stats.batches += 1;

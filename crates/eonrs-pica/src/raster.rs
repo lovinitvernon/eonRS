@@ -177,8 +177,8 @@ pub(crate) struct Screen {
     x: f32,
     y: f32,
     z: f32,
-    inv_w: f32,
-    attr: [f32; sem::COUNT],
+    pub(crate) inv_w: f32,
+    pub(crate) attr: [f32; sem::COUNT],
 }
 
 fn edge(a: &Screen, b: &Screen, x: f32, y: f32) -> f32 {
@@ -207,7 +207,7 @@ pub(crate) struct DrawState {
 
 /// A triangle ready to rasterize: counter-clockwise, with its pixel bounding box.
 pub(crate) struct Tri {
-    v: [Screen; 3],
+    pub(crate) v: [Screen; 3],
     area: f32,
     pub(crate) min_x: u32,
     pub(crate) max_x: u32,
@@ -268,9 +268,15 @@ pub trait BatchSink: Send {
     fn begin_list(&mut self) {}
     /// A command list ended.
     fn end_list(&mut self, _mem: &mut dyn crate::GpuMem) {}
-    /// Something is about to read or write `[addr, addr + len)` (physical) in guest
-    /// memory: write back what the sink rendered there.
+    /// Something is about to read `[addr, addr + len)` (physical) in guest memory: write
+    /// back what the sink rendered there.
     fn sync_for_read(&mut self, _mem: &mut dyn crate::GpuMem, _addr: u32, _len: u32) {}
+    /// Something is about to completely overwrite `[addr, addr + len)` (physical) in guest
+    /// memory (e.g. `GX::MemoryFill`): discard any dirty targets fully contained in the
+    /// range, and only write back targets that partially overlap it.
+    fn sync_for_overwrite(&mut self, mem: &mut dyn crate::GpuMem, addr: u32, len: u32) {
+        self.sync_for_read(mem, addr, len);
+    }
     /// `RENDERBUFFER_FLUSH`/`INVALIDATE`: write every rendered target back.
     fn flush(&mut self, _mem: &mut dyn crate::GpuMem) {}
     /// Ranges written back to guest memory since the last call.

@@ -1,6 +1,8 @@
 param(
     [string]$Version = "",
-    [string]$OutputDir = "dist"
+    [string]$OutputDir = "dist",
+    [switch]$LocalPlayer,
+    [string]$ModBuilder = ""
 )
 
 Set-StrictMode -Version Latest
@@ -22,16 +24,15 @@ try {
     }
 
     $distRoot = Join-Path $repoRoot $OutputDir
-    $stageDir = Join-Path $distRoot "stage-$Version-win-x64"
-    $publishDir = Join-Path $distRoot "publish-launcher"
-    $zipName = "eonRS-$Version-win-x64.zip"
+    $suffix = if ($LocalPlayer) { "-local-player" } else { "" }
+    $package = "eonRS-$Version-win-x64$suffix"
+    $runId = [Guid]::NewGuid().ToString("N")
+    $stageDir = Join-Path $distRoot "stage-$runId"
+    $publishDir = Join-Path $distRoot "publish-$runId"
+    $zipName = "$package.zip"
     $zipPath = Join-Path $distRoot $zipName
 
-    foreach ($dir in @($stageDir, $publishDir)) {
-        if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-    }
     New-Item -ItemType Directory -Force -Path $stageDir, $publishDir | Out-Null
-    if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 
     Write-Host "==> Building eonrs-cli (release)..."
     cargo build --release -p eonrs-cli
@@ -61,11 +62,32 @@ try {
     Copy-Item -Force $cliExe (Join-Path $stageDir "eonrs-cli.exe")
     Copy-Item -Force (Join-Path $repoRoot "README.md") (Join-Path $stageDir "README.md")
 
-    # Strict safety gate: verify ONLY allowed files exist in stageDir (no game files or lifted code).
     $allowed = @("EonRS.Launcher.exe", "eonrs-cli.exe", "README.md")
+    if ($LocalPlayer) {
+        Write-Host "==> Building private player boot executable from the local lift..."
+        cargo build --release -p eonrs-boot --features window
+        if ($LASTEXITCODE -ne 0) { throw "Building the local player boot executable failed." }
+        $bootExe = Join-Path $targetDir "release\eonrs-boot.exe"
+        & $bootExe --check-player-build
+        if ($LASTEXITCODE -ne 0) { throw "Run cargo lift with your configured Alpha Sapphire v1.4 inputs first." }
+        Copy-Item -LiteralPath $bootExe -Destination $stageDir
+        $allowed += "eonrs-boot.exe"
+        if ($ModBuilder) {
+            $builderExe = (Resolve-Path -LiteralPath $ModBuilder).Path
+            Copy-Item -LiteralPath $builderExe -Destination (Join-Path $stageDir "oras-mod.exe")
+            $allowed += "oras-mod.exe"
+        }
+    }
+    $packageFiles = $allowed
+    if ($LocalPlayer) {
+        foreach ($installer in @("Install-eonRS.cmd", "install-local-player.ps1")) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $installer) -Destination $stageDir
+            $packageFiles += $installer
+        }
+    }
     $stagedFiles = Get-ChildItem -Recurse -File $stageDir
     foreach ($f in $stagedFiles) {
-        if ($allowed -notcontains $f.Name) {
+        if ($packageFiles -notcontains $f.Name) {
             throw "Safety gate blocked unexpected staged file: $($f.FullName)"
         }
     }
@@ -78,12 +100,21 @@ try {
     Set-Content -Path (Join-Path $stageDir "SHA256SUMS.txt") -Value $hashes -Encoding ascii
 
     Write-Host "==> Creating $zipPath..."
-    Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+    $temporaryZip = Join-Path $distRoot "$runId.zip"
+    Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $temporaryZip -CompressionLevel Optimal
 
-    $zipHash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLowerInvariant()
+    $zipHash = (Get-FileHash -Algorithm SHA256 $temporaryZip).Hash.ToLowerInvariant()
+    Move-Item -LiteralPath $temporaryZip -Destination $zipPath -Force
     Set-Content -Path (Join-Path $distRoot "$zipName.sha256") -Value "$zipHash  $zipName" -Encoding ascii
 
-    Remove-Item -Recurse -Force $stageDir, $publishDir
+    $resolvedDist = (Resolve-Path -LiteralPath $distRoot).Path
+    foreach ($stagingPath in @($stageDir, $publishDir)) {
+        $resolvedStage = (Resolve-Path -LiteralPath $stagingPath).Path
+        if ((Split-Path -Parent $resolvedStage) -ne $resolvedDist) {
+            throw "Unexpected staging directory: $resolvedStage"
+        }
+        Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+    }
 
     Write-Host "==> Packaged successfully:"
     Write-Host "    $zipPath ($((Get-Item $zipPath).Length) bytes)"

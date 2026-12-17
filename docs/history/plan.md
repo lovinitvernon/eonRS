@@ -1,6 +1,6 @@
 # eonRS Static Recompilation & `oras-decomp` Replacement Plan
 
-> Status: Step 1 architecture plan. No CPU translator is implemented yet.
+> Historical Step 1 design proposal. See [Project state](../PROJECT_STATE.md) for implemented runtime behavior and [Roadmap](../ROADMAP.md) for current priorities.
 
 ## 1. Goal
 

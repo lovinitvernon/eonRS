@@ -33,10 +33,27 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--check-player-build"] {
+        if cfg!(all(feature = "window", not(feature = "dev")))
+            && eonrs_game::HAS_LIFTED_CODE
+            && !eonrs_game::functions().is_empty()
+            && !eonrs_game::lift_is_stale()
+        {
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("error: a player build requires current lifted code and the window feature");
+        return ExitCode::FAILURE;
+    }
     let mut orig = eonrs_game::ORIG_DIR.map(PathBuf::from);
     let mut out = eonrs_loader::paths::work_dir().join("boot-report");
     let mut max_blocks = None;
     let mut window = false;
+    let mut mute = false;
+    let mut window_scale = 2u32;
+    let mut fullscreen = false;
+    let mut screen_layout = "stacked";
+    let mut player_save = None;
+    let mut romfs_overlay = None;
     let mut shared_font = None;
     let mut debug = eonrs_boot::DebugOptions::default();
     let mut exec = eonrs_boot::ExecMode::default();
@@ -243,6 +260,44 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
+            "--mute" => mute = true,
+            "--fullscreen" => fullscreen = true,
+            "--screen-layout" => {
+                i += 1;
+                match args.get(i).map(String::as_str) {
+                    Some(mode @ ("stacked" | "side_by_side" | "top_only" | "bottom_only")) => screen_layout = mode,
+                    _ => {
+                        eprintln!("--screen-layout requires stacked, side_by_side, top_only, or bottom_only");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--romfs-overlay" => {
+                i += 1;
+                let Some(path) = args.get(i).filter(|path| !path.is_empty() && !path.starts_with("--")) else {
+                    eprintln!("--romfs-overlay requires a path to a built RomFS directory");
+                    return ExitCode::FAILURE;
+                };
+                romfs_overlay = Some(PathBuf::from(path));
+            }
+            "--player-save" => {
+                i += 1;
+                let Some(path) = args.get(i).filter(|path| !path.is_empty() && !path.starts_with("--")) else {
+                    eprintln!("--player-save requires a snapshot path");
+                    return ExitCode::FAILURE;
+                };
+                player_save = Some(PathBuf::from(path));
+            }
+            "--window-scale" => {
+                i += 1;
+                match args.get(i).and_then(|value| value.parse::<u32>().ok()) {
+                    Some(value @ 1..=4) => window_scale = value,
+                    _ => {
+                        eprintln!("--window-scale requires an integer from 1 through 4");
+                        std::process::exit(2);
+                    }
+                }
+            }
             "--trace-calls" => debug.trace_calls = true,
             "--interp" => exec = eonrs_boot::ExecMode::Interp,
             "--compare" => exec = eonrs_boot::ExecMode::Compare,
@@ -251,7 +306,9 @@ fn main() -> ExitCode {
                 eprintln!("       debugging (off by default, observe only): [--watch-mem 0xADDR[:LEN]]... [--trace-gx] [--trace-hle] [--trace-calls] [--trace-from-vblank N] [--trace-until-vblank N] [--trace-draws] [--render-from-vblank N] [--stop-at-vblank N] [--trace-entry 0xADDR]... [--peek 0xADDR]... [--dump-mem 0xADDR:LEN]...");
                 eprintln!("       frames: [--dump-frames N] write up to N presented frames as PNGs [--dump-every K] at least K VBlanks apart [--frames-dir DIR] (default <work>\\frames)");
                 eprintln!("       input: [--input-script FILE] lines `<vblank> <A+B+..|none> [touch X Y] [circle X Y]` fed to the HID rings; [--input-record FILE] save the input in that format; [--input-follow FILE] also apply lines appended to FILE while running (current VBlank in FILE.vblank; while FILE.until holds a VBlank the run has reached, it waits there and writes the screens to FILE.png)");
-                eprintln!("       live: [--window] play in a window at 60 Hz (needs --features window; no block budget unless --max-blocks)");
+                eprintln!("       live: [--window] [--window-scale 1..4] [--fullscreen] [--mute] (needs --features window; no block budget unless --max-blocks)");
+                eprintln!("       screens: [--screen-layout stacked|side_by_side|top_only|bottom_only]");
+                eprintln!("       mods: [--romfs-overlay DIR] mount a built LayeredFS RomFS directory");
                 eprintln!("       renderer: [--render-threads N] software renderer threads (default: one per logical CPU; 1 = none); [--gpu] shade on the GPU (wgpu; needs --features gpu or window) [--gpu-sync-flush] with --gpu, also write render targets back at every RENDERBUFFER_FLUSH (slow); [--profile-frames N] print where the emulation thread's time goes (game code, HLE, renderer stages, GPU wait, pacing) every N VBlanks");
                 #[cfg(feature = "dev")]
                 eprintln!("       dev: [--dev-record] with --window, record the session to replays/auto/<UTC time>.txt, F5 marks a checkpoint; [--verify-checkpoints FILE] replay FILE headless and check its checkpoints' frames");
@@ -297,15 +354,26 @@ fn main() -> ExitCode {
     };
     #[cfg(feature = "dev")]
     if let Some(file) = verify_checkpoints {
-        return verify(file, orig, out, max_blocks, shared_font, debug, exec);
+        return verify(file, orig, out, max_blocks, shared_font, romfs_overlay, debug, exec);
     }
     let max_blocks = max_blocks.unwrap_or(if window { 0 } else { 200_000_000 });
-    let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks, log_limit: 200_000, shared_font, debug, exec };
+    let opts = eonrs_boot::BootOptions { orig_dir: orig, player_save, romfs_overlay, max_blocks, log_limit: 200_000, shared_font, debug, exec };
+    #[cfg(not(feature = "window"))]
+    let _ = (mute, window_scale, fullscreen, screen_layout);
     if window {
         #[cfg(feature = "window")]
         {
+            use eonrs_boot::live::ScreenLayout;
+            let screen_layout = match screen_layout {
+                "side_by_side" => ScreenLayout::SideBySide,
+                "top_only" => ScreenLayout::TopOnly,
+                "bottom_only" => ScreenLayout::BottomOnly,
+                _ => ScreenLayout::Stacked,
+            };
             #[allow(unused_mut)]
-            let mut options = eonrs_boot::live::Options::default();
+            let mut options = eonrs_boot::live::Options {
+                mute, window_scale: Some(window_scale), fullscreen, screen_layout, ..Default::default()
+            };
             #[cfg(feature = "dev")]
             let recorded = opts.debug.input_record.clone().filter(|_| checkpoints.is_some());
             #[cfg(feature = "dev")]
@@ -319,9 +387,17 @@ fn main() -> ExitCode {
                 move |live| match eonrs_boot::boot_with(&opts, Some(live)) {
                     Ok(report) => {
                         write_reports(&out, &report);
-                        format!("{}: {}", report.stop_kind, report.stop_detail)
+                        let why = format!("{}: {}", report.stop_kind, report.stop_detail);
+                        if report.stop_kind == "returned"
+                            || (report.stop_kind == "kernel stop" && report.stop_detail == "live window closed")
+                            || (max_blocks > 0 && report.stop_kind == "block budget exhausted")
+                        {
+                            Ok(why)
+                        } else {
+                            Err(why)
+                        }
                     }
-                    Err(e) => format!("boot failed to start: {e}"),
+                    Err(e) => Err(e),
                 },
                 options,
             );
@@ -340,7 +416,7 @@ fn main() -> ExitCode {
             return match r {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("--window: {e}");
+                    eprintln!("error: {e}");
                     ExitCode::FAILURE
                 }
             };
@@ -373,6 +449,7 @@ fn verify(
     out: PathBuf,
     max_blocks: Option<u32>,
     shared_font: Option<PathBuf>,
+    romfs_overlay: Option<PathBuf>,
     mut debug: eonrs_boot::DebugOptions,
     exec: eonrs_boot::ExecMode,
 ) -> ExitCode {
@@ -399,7 +476,7 @@ fn verify(
     if debug.stop_at_vblank == 0 || debug.stop_at_vblank > last {
         debug.stop_at_vblank = last;
     }
-    let opts = eonrs_boot::BootOptions { orig_dir: orig, max_blocks: max_blocks.unwrap_or(0), log_limit: 200_000, shared_font, debug, exec };
+    let opts = eonrs_boot::BootOptions { orig_dir: orig, player_save: None, romfs_overlay, max_blocks: max_blocks.unwrap_or(0), log_limit: 200_000, shared_font, debug, exec };
     let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let verifier = dev::Verifier::new(points.clone(), results.clone());
     let handle = std::thread::Builder::new()

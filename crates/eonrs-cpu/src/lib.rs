@@ -499,7 +499,7 @@ pub struct ModuleFns {
     pub funcs: &'static [(u32, bool, LiftedFn)],
 }
 
-/// Canonical lifted function signature (see `docs/translator.md`).
+/// Canonical lifted function signature (see `docs/history/translator.md`).
 pub type LiftedFn = fn(&mut CpuState, &mut GuestMemory, &mut dyn Rt);
 
 /// What lifted code needs from the runtime. `eonrs_runtime::RuntimeCtx` implements it; the

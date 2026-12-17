@@ -69,6 +69,8 @@ struct Surface {
     dirty: bool,
     /// List epoch of the last check against memory.
     checked: u64,
+    /// Write-tracking epoch when `snapshot` was last synced with guest memory.
+    synced_epoch: Option<u64>,
 }
 
 impl Surface {
@@ -191,6 +193,11 @@ pub struct GpuRenderer {
     /// Host time waiting for read-backs, and converting them into guest memory.
     wait: Duration,
     convert: Duration,
+    pub profile_lists: bool,
+    encode_cpu: Duration,
+    submit_cpu: Duration,
+    texture_readback: Duration,
+    cache_save: Duration,
     /// Host time checking surfaces against memory and uploading them.
     check: Duration,
     /// Host time compiling shaders and pipelines.
@@ -308,6 +315,11 @@ impl GpuRenderer {
             counters: Counters::default(),
             wait: Duration::ZERO,
             convert: Duration::ZERO,
+            profile_lists: false,
+            encode_cpu: Duration::ZERO,
+            submit_cpu: Duration::ZERO,
+            texture_readback: Duration::ZERO,
+            cache_save: Duration::ZERO,
             check: Duration::ZERO,
             pipeline_time: Duration::ZERO,
             replace: true,
@@ -327,7 +339,15 @@ impl GpuRenderer {
     fn submit(&mut self) {
         self.encode_pending();
         if let Some(enc) = self.encoder.take() {
-            self.queue.submit([enc.finish()]);
+            self.submit_encoder(enc);
+        }
+    }
+
+    fn submit_encoder(&mut self, encoder: wgpu::CommandEncoder) {
+        let start = self.profile_lists.then(Instant::now);
+        self.queue.submit([encoder.finish()]);
+        if let Some(start) = start {
+            self.submit_cpu += start.elapsed();
         }
     }
 
@@ -337,6 +357,7 @@ impl GpuRenderer {
         if self.pending.is_empty() {
             return;
         }
+        let start = self.profile_lists.then(Instant::now);
         let pending = std::mem::take(&mut self.pending);
         let vbytes: Vec<u8> = self.vertex_data.drain(..).flat_map(f32::to_le_bytes).collect();
         let ubytes: Vec<u8> = self.uniform_data.drain(..).flat_map(u32::to_le_bytes).collect();
@@ -405,6 +426,9 @@ impl GpuRenderer {
             i = end;
         }
         self.passes += passes;
+        if let Some(start) = start {
+            self.encode_cpu += start.elapsed();
+        }
     }
 
     fn pipeline(&mut self, key: PipelineKey) -> wgpu::RenderPipeline {
@@ -491,7 +515,7 @@ impl GpuRenderer {
             Some(i) => i,
             None => {
                 let texture = self.make_texture(width, height, depth);
-                self.surfaces.push(Surface { addr, width, height, format, depth, texture, snapshot: Vec::new(), dirty: false, checked: 0 });
+                self.surfaces.push(Surface { addr, width, height, format, depth, texture, snapshot: Vec::new(), dirty: false, checked: 0, synced_epoch: None });
                 self.surfaces.len() - 1
             }
         };
@@ -502,6 +526,14 @@ impl GpuRenderer {
         let len = self.surfaces[idx].len();
         let others: Vec<usize> = (0..self.surfaces.len()).filter(|&j| j != idx && self.surfaces[j].dirty && overlaps(self.surfaces[j].addr, self.surfaces[j].len(), addr, len)).collect();
         self.write_back(mem, &others, Cause::Alias);
+        if found.is_some() {
+            if let Some(since) = self.surfaces[idx].synced_epoch {
+                if !mem.range_written_since(addr, len, since) {
+                    self.surfaces[idx].checked = self.epoch;
+                    return Some(idx);
+                }
+            }
+        }
         let check = Instant::now();
         let mut bytes = vec![0u8; len as usize];
         if addr == 0 || !mem.read(addr, &mut bytes) {
@@ -510,8 +542,10 @@ impl GpuRenderer {
             }
             return None;
         }
+        let synced_epoch = mem.advance_write_epoch();
         let s = &mut self.surfaces[idx];
         s.checked = self.epoch;
+        s.synced_epoch = synced_epoch;
         if s.snapshot != bytes || found.is_none() {
             if s.dirty {
                 self.counters.conflicts += 1;
@@ -525,27 +559,75 @@ impl GpuRenderer {
         Some(idx)
     }
 
-    /// Load guest bytes into a surface.
+    /// Load guest bytes into a surface. Uniformly filled buffers (the common `GX::MemoryFill`
+    /// clear case) use a GPU `LoadOp::Clear` pass directly without untiling or uploading.
     fn upload_surface(&mut self, idx: usize, bytes: &[u8]) {
         self.counters.uploads += 1;
-        // Texture writes land before the next submit: earlier draws go first.
-        self.submit();
         let (width, height, format, depth) = {
             let s = &self.surfaces[idx];
             (s.width, s.height, s.format, s.depth)
         };
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         if !depth {
+            if let Some(raw) = formats::uniform_pixel(bytes, formats::color_bpp(format)) {
+                self.encode_pending();
+                let px = formats::decode_pixel(format, &raw);
+                let view = self.surfaces[idx].texture.create_view(&Default::default());
+                let enc = self.encoder();
+                let _pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("color clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: f64::from(px[0]) / 255.0,
+                                g: f64::from(px[1]) / 255.0,
+                                b: f64::from(px[2]) / 255.0,
+                                a: f64::from(px[3]) / 255.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                return;
+            }
+            // Texture writes land before the next submit: earlier draws go first.
+            self.submit();
+            let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
             let px = formats::untile_color(bytes, width, height, format);
-            let flat: Vec<u8> = px.iter().flatten().copied().collect();
             self.queue.write_texture(
                 self.surfaces[idx].texture.as_image_copy(),
-                &flat,
+                px.as_flattened(),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
                 size,
             );
             return;
         }
+        if let Some(raw) = formats::uniform_pixel(bytes, formats::depth_bpp(format)) {
+            self.encode_pending();
+            let word = u32::from_le_bytes(raw);
+            let d = (word & formats::depth_max(format)) as f32 * formats::DEPTH_UNIT;
+            let st = if format == 3 { word >> 24 } else { 0 };
+            let view = self.surfaces[idx].texture.create_view(&Default::default());
+            let has_stencil = self.has_stencil;
+            let enc = self.encoder();
+            let _pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("depth clear"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(d), store: wgpu::StoreOp::Store }),
+                    stencil_ops: has_stencil.then_some(wgpu::Operations { load: wgpu::LoadOp::Clear(st), store: wgpu::StoreOp::Store }),
+                }),
+                ..Default::default()
+            });
+            return;
+        }
+        // Texture writes land before the next submit: earlier draws go first.
+        self.submit();
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let (d, st) = formats::untile_depth(bytes, width, height, format);
         let make = |format, data: &[u8], bpp: u32| {
             let t = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -645,7 +727,7 @@ impl GpuRenderer {
             }
             reads.push((i, bufs));
         }
-        self.queue.submit([enc.finish()]);
+        self.submit_encoder(enc);
         for (_, bufs) in &reads {
             for (b, _, _) in bufs {
                 b.slice(..).map_async(wgpu::MapMode::Read, |_| {});
@@ -659,23 +741,21 @@ impl GpuRenderer {
                 let s = &self.surfaces[i];
                 (s.width, s.height, s.format, s.depth)
             };
-            let rows = |k: usize| -> Vec<u8> {
-                let (b, bpp, row) = &bufs[k];
-                let data = b.slice(..).get_mapped_range().expect("mapped read-back");
-                let mut out = Vec::with_capacity((w * h * bpp) as usize);
-                for y in 0..h {
-                    out.extend_from_slice(&data[(y * row) as usize..][..(w * bpp) as usize]);
-                }
-                out
-            };
             let bytes = if !depth {
-                let flat = rows(0);
-                let px: Vec<[u8; 4]> = flat.as_chunks::<4>().0.to_vec();
-                formats::tile_color(&px, w, h, format)
+                let (b, _, row) = &bufs[0];
+                let data = b.slice(..).get_mapped_range().expect("mapped read-back");
+                formats::tile_color_strided(&data, *row, w, h, format)
             } else {
-                let d: Vec<u32> = rows(0).as_chunks::<4>().0.iter().map(|c| (f32::from_le_bytes(*c) / formats::DEPTH_UNIT) as u32).collect();
-                let st = if bufs.len() > 1 { rows(1) } else { self.surfaces[i].snapshot_stencil(w, h, format) };
-                formats::tile_depth(&d, &st, w, h, format)
+                let (db, _, drow) = &bufs[0];
+                let ddata = db.slice(..).get_mapped_range().expect("mapped read-back");
+                if bufs.len() > 1 {
+                    let (sb, _, srow) = &bufs[1];
+                    let sdata = sb.slice(..).get_mapped_range().expect("mapped read-back");
+                    formats::tile_depth_strided(&ddata, *drow, Some((&sdata, *srow)), &[], w, h, format)
+                } else {
+                    let fallback = self.surfaces[i].snapshot_stencil(w, h, format);
+                    formats::tile_depth_strided(&ddata, *drow, None, &fallback, w, h, format)
+                }
             };
             for (b, _, _) in &bufs {
                 b.unmap();
@@ -685,18 +765,24 @@ impl GpuRenderer {
                 self.counters.write_backs += 1;
                 self.written.push((addr, bytes.len() as u32));
             }
+            let synced_epoch = mem.advance_write_epoch();
             let len = bytes.len() as u32;
             let s = &mut self.surfaces[i];
             s.snapshot = bytes;
             s.dirty = false;
+            s.synced_epoch = synced_epoch;
             // Surfaces over the same memory see the new bytes at their next use.
             for (j, o) in self.surfaces.iter_mut().enumerate() {
                 if j != i && overlaps(o.addr, o.len(), addr, len) {
                     o.checked = 0;
+                    o.synced_epoch = None;
                 }
             }
         }
         self.convert += convert.elapsed();
+        if self.profile_lists && matches!(cause, Cause::Texture) {
+            self.texture_readback += start.elapsed();
+        }
     }
 
     fn sampled(&mut self, tex: &Arc<Texture>) -> wgpu::TextureView {
@@ -814,6 +900,10 @@ impl GpuRenderer {
             ("shaders", self.modules.len() as u64),
             ("surfaces", self.surfaces.len() as u64),
             ("write-back conversion ms", self.convert.as_millis() as u64),
+            ("GPU submission us", self.submit_cpu.as_micros() as u64),
+            ("GPU draw encoding us", self.encode_cpu.as_micros() as u64),
+            ("texture read-back us", self.texture_readback.as_micros() as u64),
+            ("pipeline cache save us", self.cache_save.as_micros() as u64),
             ("surface check + upload ms", self.check.as_millis() as u64),
             ("pipeline creation ms", self.pipeline_time.as_millis() as u64),
             ("pipeline cache bytes loaded", self.cache.as_ref().map_or(0, |c| c.loaded as u64)),
@@ -848,12 +938,41 @@ impl BatchSink for GpuRenderer {
         self.submit();
         self.trim();
         if let Some(c) = &mut self.cache {
+            let start = self.profile_lists.then(Instant::now);
             c.save();
+            if let Some(start) = start {
+                self.cache_save += start.elapsed();
+            }
         }
     }
     fn sync_for_read(&mut self, mem: &mut dyn GpuMem, addr: u32, len: u32) {
         let hit: Vec<usize> = (0..self.surfaces.len()).filter(|&i| self.surfaces[i].dirty && overlaps(self.surfaces[i].addr, self.surfaces[i].len(), addr, len)).collect();
         self.write_back(mem, &hit, if self.in_list { Cause::Texture } else { Cause::Gx });
+    }
+    fn sync_for_overwrite(&mut self, mem: &mut dyn GpuMem, addr: u32, len: u32) {
+        let end = u64::from(addr) + u64::from(len);
+        let mut partial = Vec::new();
+        for (i, s) in self.surfaces.iter_mut().enumerate() {
+            let s_start = u64::from(s.addr);
+            let s_end = s_start + u64::from(s.len());
+            if s_start < end && u64::from(addr) < s_end {
+                if s_start >= u64::from(addr) && s_end <= end {
+                    // Completely overwritten: discard GPU pixels without a PCIe read-back.
+                    s.dirty = false;
+                    s.checked = 0;
+                    s.synced_epoch = None;
+                    s.snapshot.clear();
+                } else if s.dirty {
+                    partial.push(i);
+                } else {
+                    s.checked = 0;
+                    s.synced_epoch = None;
+                }
+            }
+        }
+        if !partial.is_empty() {
+            self.write_back(mem, &partial, Cause::Gx);
+        }
     }
     fn flush(&mut self, mem: &mut dyn GpuMem) {
         self.counters.flushes += 1;

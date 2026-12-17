@@ -17,6 +17,7 @@
 //! - gamepad (positional, Nintendo layout): East = A, South = B, North = X, West = Y,
 //!   LB = L, RB = R, Start, Select/Back, D-pad, left stick = circle pad;
 //! - mouse: left button held on the bottom screen = touch.
+//! - F11: toggle borderless fullscreen.
 //!
 //! Developer builds (feature `dev`) with `--dev-record` show "REC" and the replay file in
 //! the title, and F5 marks a checkpoint (see [`crate::dev`]).
@@ -32,7 +33,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 /// The composed frame: top screen over the bottom one.
 pub const FRAME_W: u32 = 400;
@@ -43,7 +44,7 @@ const POLL: Duration = Duration::from_millis(8);
 
 enum UiEvent {
     Frame,
-    Stopped(String),
+    Stopped(Result<String, String>),
 }
 
 /// What the window shows besides the game.
@@ -51,6 +52,11 @@ enum UiEvent {
 pub struct Options {
     /// Put in front of the statistics in the title (e.g. "REC 2026-12-10_183005Z.txt").
     pub title_prefix: String,
+    /// Disable host audio output (`--mute`).
+    pub mute: bool,
+    pub window_scale: Option<u32>,
+    pub fullscreen: bool,
+    pub screen_layout: ScreenLayout,
     /// `--dev-record`: F5 adds a checkpoint here (feature `dev`).
     #[cfg(feature = "dev")]
     pub checkpoints: Option<crate::dev::Checkpoints>,
@@ -61,7 +67,8 @@ pub struct Options {
 struct Shared {
     /// 400x480 pixels, `0x00RRGGBB`.
     frame: Vec<u32>,
-    /// Frames presented so far.
+    frame_vblank: u64,
+    /// Frames handed off by the guest so far.
     frames: u64,
     vblank: u64,
     input: InputState,
@@ -75,6 +82,7 @@ struct Shared {
 pub struct Pacer {
     shared: Arc<Mutex<Shared>>,
     proxy: EventLoopProxy<UiEvent>,
+    audio: Option<crate::audio::AudioSink>,
     /// Real time at which VBlank `base_vblank` was due.
     base: Option<(Instant, u64)>,
     #[cfg(feature = "dev")]
@@ -82,6 +90,12 @@ pub struct Pacer {
 }
 
 impl Live for Pacer {
+    fn audio(&mut self, samples: &[[i16; 2]]) {
+        if let Some(sink) = &self.audio {
+            sink.push(samples);
+        }
+    }
+
     fn vblank(&mut self, vblank: u64, frame: Option<Vec<u8>>) -> LiveInput {
         let new_frame = frame.is_some();
         #[cfg(feature = "dev")]
@@ -102,6 +116,7 @@ impl Live for Pacer {
             if let Some(f) = frame {
                 s.frame = f.as_chunks::<4>().0.iter().map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])).collect();
                 s.frames += 1;
+                s.frame_vblank = vblank;
             }
             s.vblank = vblank;
             (s.input, s.quit)
@@ -123,21 +138,57 @@ impl Live for Pacer {
     }
 }
 
-/// Where the 400x480 frame sits in a `w` x `h` window: scale and top-left corner.
-pub fn layout(w: u32, h: u32) -> (f64, u32, u32, u32, u32) {
-    let scale = (f64::from(w) / f64::from(FRAME_W)).min(f64::from(h) / f64::from(FRAME_H));
-    let dw = ((f64::from(FRAME_W) * scale).round() as u32).clamp(1, w.max(1));
-    let dh = ((f64::from(FRAME_H) * scale).round() as u32).clamp(1, h.max(1));
+/// Where the selected screen arrangement sits inside the window.
+pub fn layout(w: u32, h: u32, layout: ScreenLayout) -> (f64, u32, u32, u32, u32) {
+    let (fw, fh) = layout.size();
+    let scale = (f64::from(w) / f64::from(fw)).min(f64::from(h) / f64::from(fh));
+    let dw = ((f64::from(fw) * scale).round() as u32).clamp(1, w.max(1));
+    let dh = ((f64::from(fh) * scale).round() as u32).clamp(1, h.max(1));
     (scale, (w - dw) / 2, (h - dh) / 2, dw, dh)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScreenLayout {
+    #[default]
+    Stacked,
+    SideBySide,
+    TopOnly,
+    BottomOnly,
+}
+
+impl ScreenLayout {
+    fn size(self) -> (u32, u32) {
+        match self {
+            Self::Stacked => (FRAME_W, FRAME_H),
+            Self::SideBySide => (720, 240),
+            Self::TopOnly => (400, 240),
+            Self::BottomOnly => (320, 240),
+        }
+    }
+
+    fn source(self, x: u32, y: u32) -> (u32, u32) {
+        match self {
+            Self::SideBySide if x >= 400 => (x - 400 + 40, y + 240),
+            Self::BottomOnly => (x + 40, y + 240),
+            _ => (x, y),
+        }
+    }
+}
+
 /// The bottom-screen pixel under window point `(x, y)`, if any.
-pub fn touch_at(w: u32, h: u32, x: f64, y: f64) -> Option<(u16, u16)> {
-    let (_, ox, oy, dw, dh) = layout(w, h);
-    let fx = (x - f64::from(ox)) * f64::from(FRAME_W) / f64::from(dw);
-    let fy = (y - f64::from(oy)) * f64::from(FRAME_H) / f64::from(dh);
-    let (bx, by) = (fx - 40.0, fy - 240.0);
-    ((0.0..320.0).contains(&bx) && (0.0..240.0).contains(&by)).then_some((bx as u16, by as u16))
+pub fn touch_at(w: u32, h: u32, x: f64, y: f64, mode: ScreenLayout) -> Option<(u16, u16)> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let (_, ox, oy, dw, dh) = layout(w, h, mode);
+    let (fw, fh) = mode.size();
+    let fx = (x - f64::from(ox)) * f64::from(fw) / f64::from(dw);
+    let fy = (y - f64::from(oy)) * f64::from(fh) / f64::from(dh);
+    if !(0.0..f64::from(fw)).contains(&fx) || !(0.0..f64::from(fh)).contains(&fy) {
+        return None;
+    }
+    let (sx, sy) = mode.source(fx as u32, fy as u32);
+    ((40..360).contains(&sx) && (240..480).contains(&sy)).then(|| ((sx - 40) as u16, (sy - 240) as u16))
 }
 
 fn key_button(k: KeyCode) -> u32 {
@@ -172,6 +223,9 @@ fn key_circle(k: KeyCode) -> u8 {
 struct App {
     shared: Arc<Mutex<Shared>>,
     title_prefix: String,
+    window_scale: u32,
+    fullscreen: bool,
+    screen_layout: ScreenLayout,
     #[cfg(feature = "dev")]
     recording: bool,
     window: Option<Arc<Window>>,
@@ -184,6 +238,7 @@ struct App {
     stopped: Option<String>,
     /// Title statistics since `stat_at`.
     stat_at: Instant,
+    last_present: Option<Instant>,
     stat_frames: u64,
     stat_vblank: u64,
 }
@@ -227,7 +282,7 @@ impl App {
         if self.mouse_down {
             if let (Some(w), Some(p)) = (&self.window, self.cursor) {
                 let size = w.inner_size();
-                st.touch = touch_at(size.width, size.height, p.x, p.y);
+                st.touch = touch_at(size.width, size.height, p.x, p.y, self.screen_layout);
             }
         }
         self.shared.lock().unwrap().input = st;
@@ -243,20 +298,28 @@ impl App {
         let t = eonrs_runtime::hle::profile::start();
         let Ok(mut buf) = surface.buffer_mut() else { return };
         buf.fill(0);
-        let (_, ox, oy, dw, dh) = layout(w.get(), h.get());
+        let (_, ox, oy, dw, dh) = layout(w.get(), h.get(), self.screen_layout);
+        let (fw, fh) = self.screen_layout.size();
         let s = self.shared.lock().unwrap();
         if s.frame.len() == (FRAME_W * FRAME_H) as usize {
-            let sx: Vec<usize> = (0..dw).map(|x| (x * FRAME_W / dw) as usize).collect();
+            let sx: Vec<u32> = (0..dw).map(|x| x * fw / dw).collect();
             for y in 0..dh {
-                let src = &s.frame[((y * FRAME_H / dh) * FRAME_W) as usize..][..FRAME_W as usize];
+                let sy = y * fh / dh;
                 let row = ((oy + y) * w.get() + ox) as usize;
                 for (d, &x) in buf[row..row + dw as usize].iter_mut().zip(&sx) {
-                    *d = src[x];
+                    let (source_x, source_y) = self.screen_layout.source(x, sy);
+                    *d = s.frame[(source_y * FRAME_W + source_x) as usize];
                 }
             }
         }
+        let (sequence, frame_vblank, vblank) = (s.frames, s.frame_vblank, s.vblank);
         drop(s);
-        let _ = buf.present();
+        if buf.present().is_ok() && t.is_some() {
+            let now = Instant::now();
+            let interval_us = self.last_present.replace(now)
+                .map_or(0, |last| now.duration_since(last).as_micros());
+            eprintln!("perf-present seq={sequence} source_vblank={frame_vblank} guest_vblank={vblank} interval_us={interval_us}");
+        }
         eonrs_runtime::hle::profile::end(eonrs_runtime::hle::profile::Cat::Present, t);
     }
 
@@ -289,25 +352,32 @@ impl ApplicationHandler<UiEvent> for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("eonRS").with_inner_size(LogicalSize::new(FRAME_W * 2, FRAME_H * 2));
+        let attrs = Window::default_attributes()
+            .with_title("eonRS")
+            .with_inner_size({
+                let (w, h) = self.screen_layout.size();
+                LogicalSize::new(w * self.window_scale, h * self.window_scale)
+            })
+            .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)));
         let window = Arc::new(el.create_window(attrs).expect("create window"));
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("softbuffer surface"));
         self.window = Some(window);
     }
 
-    fn user_event(&mut self, _el: &ActiveEventLoop, ev: UiEvent) {
+    fn user_event(&mut self, el: &ActiveEventLoop, ev: UiEvent) {
         match ev {
             UiEvent::Frame => {
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
             }
-            UiEvent::Stopped(why) => {
+            UiEvent::Stopped(Ok(why)) => {
                 eprintln!("live: run stopped: {why}");
                 self.stopped = Some(why);
                 self.update_title();
             }
+            UiEvent::Stopped(Err(_)) => el.exit(),
         }
     }
 
@@ -324,6 +394,15 @@ impl ApplicationHandler<UiEvent> for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.physical_key == PhysicalKey::Code(KeyCode::F11) {
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        if let Some(window) = &self.window {
+                            let fullscreen = window.fullscreen().is_none();
+                            window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
+                        }
+                    }
+                    return;
+                }
                 #[cfg(feature = "dev")]
                 {
                     let f5 = event.physical_key == PhysicalKey::Code(KeyCode::F5)
@@ -380,15 +459,62 @@ impl ApplicationHandler<UiEvent> for App {
 /// [`Pacer`] hook, and the window on this thread until it is closed. `boot` returns a
 /// one-line stop summary shown in the title. Closing the window stops the run at its next
 /// VBlank; this returns once the worker has finished (reports written).
+/// On Windows, the default `std::thread::sleep` resolution is 15.625 ms, which makes a
+/// 3 ms VBlank sleep overshoot by up to 12 ms and drop a 60 FPS scene to ~35 FPS. Raise
+/// the multimedia timer resolution to 1 ms for the duration of the live window.
+#[cfg(windows)]
+struct HighResTimer;
+
+#[cfg(windows)]
+impl HighResTimer {
+    fn acquire() -> Self {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn timeBeginPeriod(uPeriod: u32) -> u32;
+        }
+        unsafe {
+            timeBeginPeriod(1);
+        }
+        Self
+    }
+}
+
+#[cfg(windows)]
+impl Drop for HighResTimer {
+    fn drop(&mut self) {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn timeEndPeriod(uPeriod: u32) -> u32;
+        }
+        unsafe {
+            timeEndPeriod(1);
+        }
+    }
+}
+
 pub fn run<F>(boot: F, options: Options) -> Result<(), String>
 where
-    F: FnOnce(Box<dyn Live>) -> String + Send + 'static,
+    F: FnOnce(Box<dyn Live>) -> Result<String, String> + Send + 'static,
 {
+    #[cfg(windows)]
+    let _timer_guard = HighResTimer::acquire();
     let event_loop = EventLoop::<UiEvent>::with_user_event().build().map_err(|e| e.to_string())?;
     let shared = Arc::new(Mutex::new(Shared::default()));
+    let _audio_out = if options.mute {
+        None
+    } else {
+        match crate::audio::AudioOut::open() {
+            Ok(a) => Some(a),
+            Err(e) => {
+                eprintln!("live: audio disabled: {e}");
+                None
+            }
+        }
+    };
     let pacer = Pacer {
         shared: shared.clone(),
         proxy: event_loop.create_proxy(),
+        audio: _audio_out.as_ref().map(crate::audio::AudioOut::sink),
         base: None,
         #[cfg(feature = "dev")]
         checkpoints: options.checkpoints.clone().map(|c| (c, crate::dev::FrameTracker::default())),
@@ -397,8 +523,9 @@ where
     let worker = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {
-            let why = boot(Box::new(pacer));
-            let _ = done.send_event(UiEvent::Stopped(why));
+            let result = boot(Box::new(pacer));
+            let _ = done.send_event(UiEvent::Stopped(result.clone()));
+            result
         })
         .map_err(|e| e.to_string())?;
     let gilrs = match gilrs::Gilrs::new() {
@@ -411,6 +538,9 @@ where
     let mut app = App {
         shared,
         title_prefix: options.title_prefix,
+        window_scale: options.window_scale.unwrap_or(2),
+        fullscreen: options.fullscreen,
+        screen_layout: options.screen_layout,
         #[cfg(feature = "dev")]
         recording: options.checkpoints.is_some(),
         window: None,
@@ -422,12 +552,13 @@ where
         gilrs,
         stopped: None,
         stat_at: Instant::now(),
+        last_present: None,
         stat_frames: 0,
         stat_vblank: 0,
     };
     let r = event_loop.run_app(&mut app).map_err(|e| e.to_string());
-    worker.join().map_err(|_| "boot thread panicked".to_string())?;
-    r
+    let boot_result = worker.join().map_err(|_| "boot thread panicked".to_string())?;
+    r.and(boot_result.map(|_| ()))
 }
 
 #[cfg(test)]
@@ -437,11 +568,11 @@ mod tests {
     #[test]
     fn frame_is_centred_with_equal_bars() {
         // Wide window: bars left and right.
-        let (scale, ox, oy, dw, dh) = layout(1600, 960);
+        let (scale, ox, oy, dw, dh) = layout(1600, 960, ScreenLayout::Stacked);
         assert_eq!((scale, dw, dh, oy), (2.0, 800, 960, 0));
         assert_eq!(ox, (1600 - 800) / 2);
         // Tall window: bars top and bottom.
-        let (_, ox, oy, dw, dh) = layout(400, 1000);
+        let (_, ox, oy, dw, dh) = layout(400, 1000, ScreenLayout::Stacked);
         assert_eq!((ox, dw, dh), (0, 400, 480));
         assert_eq!(oy * 2 + dh, 1000);
     }
@@ -449,11 +580,24 @@ mod tests {
     #[test]
     fn mouse_maps_to_bottom_screen_pixels() {
         // 2x in an 800x960 window: the bottom screen spans x 80..720, y 480..960.
-        assert_eq!(touch_at(800, 960, 80.0, 480.0), Some((0, 0)));
-        assert_eq!(touch_at(800, 960, 719.0, 959.0), Some((319, 239)));
-        assert_eq!(touch_at(800, 960, 79.0, 600.0), None);
-        assert_eq!(touch_at(800, 960, 400.0, 479.0), None);
+        let stacked = ScreenLayout::Stacked;
+        assert_eq!(touch_at(800, 960, 80.0, 480.0, stacked), Some((0, 0)));
+        assert_eq!(touch_at(800, 960, 719.0, 959.0, stacked), Some((319, 239)));
+        assert_eq!(touch_at(800, 960, 79.0, 600.0, stacked), None);
+        assert_eq!(touch_at(800, 960, 400.0, 479.0, stacked), None);
         // With bars: 1600x960 puts the frame at x 400..1200.
-        assert_eq!(touch_at(1600, 960, 480.0, 480.0), Some((0, 0)));
+        assert_eq!(touch_at(1600, 960, 480.0, 480.0, stacked), Some((0, 0)));
+    }
+
+    #[test]
+    fn alternate_layouts_keep_touch_on_the_bottom_screen() {
+        let side = ScreenLayout::SideBySide;
+        assert_eq!(side.source(399, 0), (399, 0));
+        assert_eq!(side.source(400, 0), (40, 240));
+        assert_eq!(touch_at(720, 480, 399.0, 120.0, side), None);
+        assert_eq!(touch_at(720, 480, 400.0, 120.0, side), Some((0, 0)));
+        assert_eq!(touch_at(720, 480, 719.0, 359.0, side), Some((319, 239)));
+        assert_eq!(touch_at(640, 480, 639.0, 479.0, ScreenLayout::BottomOnly), Some((319, 239)));
+        assert_eq!(touch_at(400, 240, 200.0, 120.0, ScreenLayout::TopOnly), None);
     }
 }

@@ -48,6 +48,8 @@ struct CacheEntry {
     raw: Vec<u8>,
     texture: Option<Arc<Texture>>,
     checked: u64,
+    /// Write-tracking epoch when `raw` was last verified against guest memory.
+    synced_epoch: Option<u64>,
 }
 
 /// Drop every entry once the raw copies exceed this.
@@ -70,6 +72,7 @@ impl TextureCache {
         for (&(a, w, h, f), e) in self.entries.iter_mut() {
             if crate::fragment::overlaps(a, w * h * bits_per_texel(f) / 8, addr, len) {
                 e.checked = 0;
+                e.synced_epoch = None;
             }
         }
     }
@@ -77,22 +80,32 @@ impl TextureCache {
     pub fn get(&mut self, mem: &mut dyn GpuMem, addr: u32, width: u32, height: u32, format: u32) -> Option<Arc<Texture>> {
         let key = (addr, width, height, format);
         let epoch = self.epoch;
+        if width == 0 || height == 0 || width > 1024 || height > 1024 || format > 0xD {
+            return None;
+        }
+        let raw_len = width * height * bits_per_texel(format) / 8;
         if let Some(e) = self.entries.get_mut(&key) {
             if e.checked == epoch {
                 self.reuses += 1;
                 return e.texture.clone();
             }
+            if let Some(since) = e.synced_epoch {
+                if !mem.range_written_since(addr, raw_len, since) {
+                    e.checked = epoch;
+                    self.reuses += 1;
+                    return e.texture.clone();
+                }
+            }
         }
-        if width == 0 || height == 0 || width > 1024 || height > 1024 || format > 0xD {
-            return None;
-        }
-        let mut raw = vec![0u8; (width * height * bits_per_texel(format) / 8) as usize];
+        let mut raw = vec![0u8; raw_len as usize];
         if !mem.read(addr, &mut raw) {
             return None;
         }
+        let synced_epoch = mem.advance_write_epoch();
         if let Some(e) = self.entries.get_mut(&key) {
             if e.raw == raw {
                 e.checked = epoch;
+                e.synced_epoch = synced_epoch;
                 self.reuses += 1;
                 return e.texture.clone();
             }
@@ -104,7 +117,7 @@ impl TextureCache {
             self.raw_bytes = 0;
         }
         self.raw_bytes += raw.len();
-        if let Some(old) = self.entries.insert(key, CacheEntry { raw, texture: texture.clone(), checked: epoch }) {
+        if let Some(old) = self.entries.insert(key, CacheEntry { raw, texture: texture.clone(), checked: epoch, synced_epoch }) {
             self.raw_bytes -= old.raw.len();
         }
         texture

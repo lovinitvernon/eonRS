@@ -1,11 +1,14 @@
 //! First boot: map the player's prepared ORAS files into a paged guest address space, start
 //! the lifted code at the entry point under the HLE kernel, and report how far it gets.
 
+#[cfg(feature = "window")]
+pub mod audio;
 #[cfg(feature = "dev")]
 pub mod dev;
 pub mod exec;
 #[cfg(feature = "window")]
 pub mod live;
+mod player_save;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -26,6 +29,8 @@ pub const INITIAL_FPSCR: u32 = 0x03C0_0000;
 #[derive(Debug, Clone)]
 pub struct BootOptions {
     pub orig_dir: PathBuf,
+    pub player_save: Option<PathBuf>,
+    pub romfs_overlay: Option<PathBuf>,
     /// Basic-block budget before the run is stopped as a probable spin loop.
     pub max_blocks: u32,
     pub log_limit: usize,
@@ -493,7 +498,7 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         },
     };
     let cfg = BootConfig {
-        romfs_dir: Some(load.romfs_dir.clone()),
+        romfs_dir: opts.romfs_overlay.is_none().then(|| load.romfs_dir.clone()),
         log_limit: opts.log_limit,
         shared_font,
         kernel_version: read_kernel_version(&load),
@@ -515,6 +520,15 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         input_follow: opts.debug.input_follow.clone(),
     };
     let mut os = Box::new(Os::new(&cfg, modules));
+    if let Some(overlay) = &opts.romfs_overlay {
+        os.romfs = eonrs_runtime::hle::romfs::RomFsImage::build_with_overlay(&load.romfs_dir, overlay)
+            .map_err(|e| format!("mounting RomFS overlay: {e}"))?;
+        os.romfs_files = os.romfs.file_count();
+    }
+    let player_save = opts.player_save.as_deref()
+        .map(|path| player_save::PlayerSave::load(path, &mut os))
+        .transpose()
+        .map_err(|e| format!("opening player save: {e}"))?;
     os.live = live;
     let mut rt = RuntimeCtx { os: Some(os), max_blocks: opts.max_blocks, ..Default::default() };
     rt.module_bases = vec![0; modules.len()];
@@ -682,6 +696,11 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
             st.lifted_only_calls.load(Ordering::Relaxed)
         ),
     };
+    if let Some(save) = player_save {
+        if stop_kind == "returned" || (stop_kind == "kernel stop" && stop_detail == "live window closed") {
+            save.store(&os).map_err(|e| format!("writing player save: {e}"))?;
+        }
+    }
     Ok(BootReport {
         orig_dir: opts.orig_dir.display().to_string(),
         exec_mode,
@@ -868,7 +887,7 @@ mod tests {
         assert_eq!(super::parse_watch("0x1000:0x100000"), Some((0x1000, 0x10_0000)));
         assert_eq!(super::parse_watch("0x1000:0x100001"), None);
         assert_eq!(super::parse_watch("0x1000:0"), None);
-        assert_eq!(super::BootOptions { orig_dir: Default::default(), max_blocks: 0, log_limit: 0, shared_font: None, debug: Default::default(), exec: Default::default() }.exec, super::ExecMode::Lifted);
+        assert_eq!(super::BootOptions { orig_dir: Default::default(), player_save: None, romfs_overlay: None, max_blocks: 0, log_limit: 0, shared_font: None, debug: Default::default(), exec: Default::default() }.exec, super::ExecMode::Lifted);
         let d = super::DebugOptions::default();
         assert!(d.watch_mem.is_empty() && !d.trace_gx && !d.trace_hle && !d.trace_calls && d.trace_entries.is_empty() && d.peek.is_empty());
     }

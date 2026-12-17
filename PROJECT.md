@@ -2,6 +2,8 @@
 
 The guide to working on **eonRS**: what the project is, how the crates and launcher are laid out, the core rules, and how to keep code and public docs in sync. Read this alongside [AGENTS.md](AGENTS.md) before making changes.
 
+This Git repository owns native runtime development. Follow [docs/ROADMAP.md](docs/ROADMAP.md) for platform priorities and migration gates. The private research archive supplies historical evidence from the retired workspace. Use [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md) for the current runtime frontier.
+
 ## 1. What eonRS is
 
 eonRS is a clean-room Rust static recompiler + HLE 3DS runtime + Windows WPF launcher for **Pokémon Alpha Sapphire v1.4** (and Omega Ruby later). No third-party emulator runtime is used.
@@ -18,7 +20,7 @@ eonRS is a clean-room Rust static recompiler + HLE 3DS runtime + Windows WPF lau
 | Mods & CLI bridge | `crates/eonrs-mods`, `crates/eonrs-cli` | Mod discovery/validation/conflict checks and JSON-lines stdio bridge |
 | Windows launcher | `launcher/` | .NET 10 WPF app: Setup, Mods (installed + hub), Settings, direct Play, opt-in Developer Tools |
 
-Full file-level ownership: [docs/CODEMAP.md](docs/CODEMAP.md).
+Full file-level ownership: [docs/development/CODEMAP.md](docs/development/CODEMAP.md).
 
 ## 2. Core engineering rules
 
@@ -26,7 +28,7 @@ Full file-level ownership: [docs/CODEMAP.md](docs/CODEMAP.md).
 2. **No machine-local paths in tracked files.** Always use `<repo>`, `<work>`, `%TEMP%`, or relative paths. Enforced by `cargo test -p eonrs-loader --test no_abs_paths` and `.githooks/pre-commit`.
 3. **One module, one clear job.** Keep shared runtime code free of game-specific addresses (title/version tables live separately), keep reusable math apart from game policy, and never hand-edit generated shard files.
 4. **Runtime & probe discipline.** Debug probes, trace flags, stub shortcuts, and `--features dev` tools stay behind explicit opt-in flags (off by default) and never leak into player builds. Stubs that fake success must log that they were hit.
-5. **Measure before fixing.** Follow the root-cause debugging protocol in [AGENTS.md](AGENTS.md) (separate observation from hypothesis, list 3 mechanisms, measure first, two-strike rule).
+5. **Measure before fixing.** Follow the root-cause debugging protocol in [development workflow](docs/development/development-workflow.md) (separate observation from hypothesis, list 3 mechanisms, measure first, two-strike rule).
 
 ## 3. Keeping public docs in sync (README, CHANGELOG, PROJECT_STATE)
 
@@ -40,7 +42,7 @@ Whenever a task completes an item from the roadmap / "Where it's at" / "Up next"
    - Add a short, plain-English bullet under `## Unreleased` (`Added` / `Changed` / `Fixed` / `Removed`).
 3. **Update [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md):**
    - Update the **Milestone**, **Boot frontier**, or **Open problems** table when status changes.
-4. **Update [docs/CODEMAP.md](docs/CODEMAP.md)** if a new crate, launcher service, or folder changed ownership.
+4. **Update [docs/development/CODEMAP.md](docs/development/CODEMAP.md)** if a new crate, launcher service, or folder changed ownership.
 
 Do not leave `README.md` describing a milestone that has already been passed.
 
@@ -73,7 +75,7 @@ dotnet build launcher/EonRS.Launcher.csproj -c Release --no-restore
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Contributor setup, PR checklist, and style guide |
 | [LEGAL.md](LEGAL.md) / [PRIVACY.md](PRIVACY.md) / [SECURITY.md](SECURITY.md) / [CREDITS.md](CREDITS.md) | Legal boundaries, network/privacy transparency, vulnerability reporting, attributions |
 | [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md) | Detailed milestone, boot frontier, and open bugs table |
-| [docs/CODEMAP.md](docs/CODEMAP.md) | Crate and folder ownership |
-| [docs/translator.md](docs/translator.md) | Deep design log and step-by-step engineering history |
-| [docs/GAME_KNOWLEDGE.md](docs/GAME_KNOWLEDGE.md) | Authoritative summary of game internals knowledge, with static, native, historical and outside evidence separated |
-| [docs/dev-play.md](docs/dev-play.md) / [docs/mods.md](docs/mods.md) | Replay recording & verification guide; mod format and hub guide |
+| [docs/development/CODEMAP.md](docs/development/CODEMAP.md) | Crate and folder ownership |
+| [docs/history/translator.md](docs/history/translator.md) | Deep design log and step-by-step engineering history |
+| [docs/research/GAME_KNOWLEDGE.md](docs/research/GAME_KNOWLEDGE.md) | Authoritative summary of game internals knowledge, with static, native, historical and outside evidence separated |
+| [docs/player/dev-play.md](docs/player/dev-play.md) / [docs/modding/mods.md](docs/modding/mods.md) | Replay recording & verification guide; mod format and hub guide |

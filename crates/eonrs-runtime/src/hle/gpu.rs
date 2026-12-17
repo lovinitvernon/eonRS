@@ -40,6 +40,15 @@ impl GpuMem for PhysMem<'_> {
             _ => false,
         }
     }
+    fn advance_write_epoch(&mut self) -> Option<u64> {
+        Some(self.mem.pages().advance_write_epoch())
+    }
+    fn range_written_since(&mut self, paddr: u32, len: u32, since: u64) -> bool {
+        match self.map(paddr, len as usize) {
+            Some(v) => self.mem.pages().range_written_since(v, len, since),
+            None => true,
+        }
+    }
 }
 
 impl Os {
@@ -54,6 +63,7 @@ impl Os {
         match eonrs_gpu::device::GpuRenderer::with_cache_dir(Some(&eonrs_loader::paths::work_dir().join("gpu-cache"))) {
             Ok(mut g) => {
                 g.sync_on_flush = cfg.gpu_sync_flush;
+                g.profile_lists = cfg.profile_every > 0;
                 self.renderer_note = format!("GPU: {}{}", g.adapter_name, if g.sync_on_flush { ", targets written back at every flush" } else { "" });
                 self.pica.sink = Some(Box::new(g));
             }
@@ -69,7 +79,7 @@ impl Os {
         }
     }
 
-    /// Guest memory `[va, va + len)` is about to be read or written by a GX command:
+    /// Guest memory `[va, va + len)` is about to be read by a GX command:
     /// render targets kept on the GPU write their pixels back first.
     pub(super) fn gpu_sync(&mut self, mem: &mut GuestMemory, va: u32, len: u32) {
         if self.pica.sink.is_none() || len == 0 {
@@ -79,6 +89,19 @@ impl Os {
         let mut phys = PhysMem { mem, linear_base: self.linear_base };
         let t = super::profile::start();
         self.pica.sync_for_read(&mut phys, pa, len);
+        super::profile::end(super::profile::Cat::Sync, t);
+    }
+
+    /// Guest memory `[va, va + len)` is about to be completely overwritten by a GX command
+    /// (e.g. `GX::MemoryFill`): discard fully-covered GPU targets without a read-back.
+    pub(super) fn gpu_sync_overwrite(&mut self, mem: &mut GuestMemory, va: u32, len: u32) {
+        if self.pica.sink.is_none() || len == 0 {
+            return;
+        }
+        let Some(pa) = self.vaddr_to_paddr(va) else { return };
+        let mut phys = PhysMem { mem, linear_base: self.linear_base };
+        let t = super::profile::start();
+        self.pica.sync_for_overwrite(&mut phys, pa, len);
         super::profile::end(super::profile::Cat::Sync, t);
     }
 

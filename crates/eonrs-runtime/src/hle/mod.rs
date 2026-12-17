@@ -10,6 +10,7 @@
 
 pub mod display;
 pub mod dsp;
+pub mod dsp_codec;
 #[cfg(feature = "pica-sw")]
 pub mod gpu;
 pub mod gsp;
@@ -186,6 +187,8 @@ pub struct BootConfig {
 /// was presented) and returns the input it holds. Pacing to real time is its business.
 pub trait Live: Send {
     fn vblank(&mut self, vblank: u64, frame: Option<Vec<u8>>) -> LiveInput;
+    /// Called once per DSP audio frame (160 stereo `i16` samples at 32,728 Hz).
+    fn audio(&mut self, _samples: &[[i16; 2]]) {}
 }
 
 /// What a [`Live`] front end hands back each VBlank.
@@ -218,6 +221,8 @@ pub struct Os {
     pub shared_font: Option<Vec<u8>>,
     pub shared_font_handle: Option<u32>,
     pub save: BTreeMap<String, Vec<u8>>,
+    pub save_secure_values: BTreeMap<u32, u64>,
+    pub save_directories: std::collections::BTreeSet<String>,
     pub save_formatted: bool,
     /// The title's extdata exists (`CreateExtSaveData`); its files live in `save` under
     /// `ext:` keys.
@@ -294,7 +299,7 @@ struct ProfilePeriod {
     at: std::time::Instant,
     probes: profile::Snapshot,
     /// Renderer stage totals at the start: vertex, geometry, raster, shade, GPU wait, vertex load.
-    stages: [std::time::Duration; 6],
+    stages: [std::time::Duration; 8],
 }
 
 /// Physical address to the title's virtual address, given its linear heap base.
@@ -335,6 +340,8 @@ impl Os {
             shared_font: cfg.shared_font.clone(),
             shared_font_handle: None,
             save: BTreeMap::new(),
+            save_secure_values: BTreeMap::new(),
+            save_directories: Default::default(),
             save_formatted: false,
             ext_save_created: false,
             save_format: [0; 4],
@@ -374,6 +381,7 @@ impl Os {
             #[cfg(feature = "pica-sw")]
             pica: {
                 let mut pica = Box::<eonrs_pica::Pica>::default();
+                pica.profile_lists = cfg.profile_every > 0;
                 pica.vs.probe_uniforms = cfg.probe_clipped > 0;
                 if cfg.render_threads > 0 {
                     pica.threads = cfg.render_threads;

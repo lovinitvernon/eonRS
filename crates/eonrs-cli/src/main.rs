@@ -41,6 +41,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        "amx-coverage-report" => match cmd_amx_coverage(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         "bridge" => match bridge::run_bridge() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -63,6 +70,7 @@ fn print_usage() {
          USAGE:\n\
            eonrs-cli inspect-binaries --orig-dir <DIR>\n\
            eonrs-cli coverage-report --orig-dir <DIR> [--records-path <PATH>] [--atlas-db <PATH>] [--jump-tables <PATH>] [--json]\n\
+           eonrs-cli amx-coverage-report --evidence-dir <DIR> [--unit <ID> --offset <DECIMAL>]\n\
            eonrs-cli recover-jump-tables --orig-dir <DIR> [--atlas-db <PATH>] [--records-path <PATH>] [--out <PATH>]\n"
     );
 }
@@ -75,6 +83,27 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
 
 fn has_flag(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
+}
+
+fn cmd_amx_coverage(args: &[String]) -> Result<(), String> {
+    let evidence = PathBuf::from(arg_value(args, "--evidence-dir").ok_or("missing --evidence-dir <DIR>")?);
+    match (arg_value(args, "--unit"), arg_value(args, "--offset")) {
+        (None, None) => {
+            let report = eonrs_atlas::amx::AmxCoverage::load_archive(&evidence)
+                .map_err(|e| e.to_string())?;
+            println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+        }
+        (Some(unit), Some(offset)) => {
+            let offset = offset
+                .parse::<u32>()
+                .map_err(|e| format!("invalid AMX offset: {e}"))?;
+            let report = eonrs_atlas::amx::callsite_witnesses(&evidence, &unit, offset)
+                .map_err(|e| e.to_string())?;
+            println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+        }
+        _ => return Err("provide --unit and --offset together".into()),
+    }
+    Ok(())
 }
 
 fn cmd_inspect_binaries(args: &[String]) -> Result<(), String> {

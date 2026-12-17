@@ -256,6 +256,49 @@ pub fn apply_enabled(payload: &Value, data_dir: &Path) -> Result<eonrs_mods::App
     eonrs_mods::apply_mods(&ctx.prepared_dir, &enabled).map_err(|e| err("apply_failed", e))
 }
 
+pub fn build_launch_overlay(payload: &Value, data_dir: &Path) -> OpResult {
+    let ctx = context(payload, data_dir)?;
+    if ctx.state.enabled.is_empty() {
+        return Ok(json!({ "romfs_overlay": null }));
+    }
+    let mods = scan(&ctx)?;
+    for id in &ctx.state.enabled {
+        let m = mods.iter().find(|m| &m.id == id)
+            .ok_or_else(|| err("mod_missing", format!("Enabled mod {id} is missing.")))?;
+        if !m.is_valid() {
+            return Err(err("mod_invalid", format!("{id}: {}", m.errors.join("; "))));
+        }
+        if ctx.edition.as_deref().is_some_and(|edition| !m.manifest.as_ref().unwrap().game.includes(edition)) {
+            return Err(err("mod_wrong_title", format!("{id} does not support the selected game.")));
+        }
+        if m.types().contains(&eonrs_mods::ModType::Code) {
+            return Err(err("mod_needs_runtime", format!("Disable {id} before playing. Native code mods are pending.")));
+        }
+    }
+    let report = eonrs_mods::check(&mods, &ctx.state);
+    if let Some(dep) = report.dependencies.first() {
+        return Err(err("mod_dependency", format!("{} depends on {}, which is {}.", dep.id, dep.dependency, dep.problem)));
+    }
+    let enabled: Vec<_> = eonrs_mods::ordered(&mods, &ctx.state).into_iter()
+        .filter(|m| ctx.state.is_enabled(&m.id)).collect();
+    let scratch = s(payload, "scratch_dir").map(Path::new)
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .ok_or_else(|| err("invalid_request", "A launch staging directory is required."))?;
+    let builder = std::env::current_exe().map_err(|e| err("mod_builder", e))?
+        .with_file_name(if cfg!(windows) { "oras-mod.exe" } else { "oras-mod" });
+    if !builder.is_file() {
+        return Err(err("mod_builder_missing", "Install oras-mod next to the player executables, or disable the selected mods."));
+    }
+    let title_id = match edition_slug(ctx.edition.as_deref()) {
+        "or-v1.4" => "000400000011C400",
+        _ => "000400000011C500",
+    };
+    let overlay = eonrs_mods::apply::build_overlay(&builder, &ctx.prepared_dir, scratch, &enabled, title_id)
+        .map_err(|e| err("apply_failed", e))?;
+    let ordered_mods: Vec<_> = enabled.iter().map(|m| &m.id).collect();
+    Ok(json!({ "romfs_overlay": overlay, "conflicts": report.conflicts, "ordered_mods": ordered_mods }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

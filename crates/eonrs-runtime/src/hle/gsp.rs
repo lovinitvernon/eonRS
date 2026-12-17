@@ -75,14 +75,27 @@ fn encode_pixel(format: u32, p: [u8; 4], out: &mut [u8]) {
     }
 }
 
-/// Byte offset of pixel (x, y) in an 8x8-tiled (Morton order inside each tile) image.
-pub fn tiled_offset(x: u32, y: u32, width: u32, bpp: u32) -> u32 {
-    let mut m = 0;
-    for i in 0..3 {
-        m |= ((x >> i) & 1) << (2 * i);
-        m |= ((y >> i) & 1) << (2 * i + 1);
+/// Precomputed Morton index inside an 8x8 tile: `MORTON_LUT[(y & 7) * 8 + (x & 7)]`.
+const MORTON_LUT: [u32; 64] = {
+    let mut lut = [0u32; 64];
+    let mut y = 0u32;
+    while y < 8 {
+        let mut x = 0u32;
+        while x < 8 {
+            lut[(y * 8 + x) as usize] = ((x & 1) | ((y & 1) << 1))
+                | (((x & 2) << 1) | ((y & 2) << 2))
+                | (((x & 4) << 2) | ((y & 4) << 3));
+            x += 1;
+        }
+        y += 1;
     }
-    ((y & !7) * width + (x & !7) * 8 + m) * bpp
+    lut
+};
+
+/// Byte offset of pixel (x, y) in an 8x8-tiled (Morton order inside each tile) image.
+#[inline]
+pub fn tiled_offset(x: u32, y: u32, width: u32, bpp: u32) -> u32 {
+    ((y & !7) * width + (x & !7) * 8 + MORTON_LUT[((y & 7) * 8 + (x & 7)) as usize]) * bpp
 }
 
 /// Display transfer parameters (GX command 3).
@@ -147,9 +160,30 @@ impl DisplayTransfer {
         }
         let mut src = vec![0u8; in_size as usize];
         mem.read_bytes(self.src, &mut src);
-        let mut dst = vec![0u8; out_size as usize];
-        mem.read_bytes(self.dst, &mut dst);
         let (sx, sy) = self.scale();
+        let full_overwrite = ((self.out_w - 1) << sx) < self.in_w && ((self.out_h - 1) << sy) < self.in_h;
+        let mut dst = vec![0u8; out_size as usize];
+        if !full_overwrite {
+            mem.read_bytes(self.dst, &mut dst);
+        }
+        // Fast path for the hot LCD scan-out transfer: tiled RGBA8 -> linear RGB8, 1x1, no flip.
+        if !self.raw_copy() && !self.linear_to_tiled() && !self.flip() && sx == 0 && sy == 0 && fi == 0 && fo == 1 && full_overwrite {
+            let (in_w, out_w) = (self.in_w as usize, self.out_w as usize);
+            for y in 0..self.out_h as usize {
+                let tile_row = (y & !7) * in_w;
+                let lut_row = (y & 7) * 8;
+                let dst_row = y * out_w * 3;
+                for x in 0..out_w {
+                    let o = (tile_row + (x & !7) * 8 + MORTON_LUT[lut_row + (x & 7)] as usize) * 4;
+                    let d = dst_row + x * 3;
+                    dst[d] = src[o + 1];
+                    dst[d + 1] = src[o + 2];
+                    dst[d + 2] = src[o + 3];
+                }
+            }
+            mem.write_bytes(self.dst, &dst);
+            return true;
+        }
         for y in 0..self.out_h {
             let oy = if self.flip() { self.out_h - 1 - y } else { y };
             for x in 0..self.out_w {
@@ -280,7 +314,8 @@ impl Os {
                 0 => {
                     // RequestDma(src, dst, size)
                     let (src, dst, size) = (p[0], p[1], p[2]);
-                    self.sync_gpu_targets(mem, &[(src, size), (dst, size)]);
+                    self.sync_gpu_targets(mem, &[(src, size)]);
+                    self.sync_gpu_overwrite(mem, dst, size);
                     let ok = size > 0 && size < 0x0400_0000 && mem.pages().is_range_mapped(src, size) && mem.pages().is_range_mapped(dst, size);
                     if ok {
                         let mut bytes = vec![0u8; size as usize];
@@ -308,7 +343,7 @@ impl Os {
                         if start == 0 {
                             continue;
                         }
-                        self.sync_gpu_targets(mem, &[(start, end.wrapping_sub(start))]);
+                        self.sync_gpu_overwrite(mem, start, end.wrapping_sub(start));
                         let ok = self.gsp_fill(mem, start, end, value, control);
                         self.gsp_interrupt(mem, if n == 0 { irq::PSC0 } else { irq::PSC1 });
                         parts.push(format!("Fill 0x{start:08X}..0x{end:08X}=0x{value:X}{}", if ok { "" } else { " (invalid/unmapped)" }));
@@ -368,6 +403,17 @@ impl Os {
         }
         #[cfg(not(feature = "pica-sw"))]
         let _ = (mem, ranges);
+    }
+
+    /// Before a GX command completely overwrites `[va, va + len)`: discard fully-covered
+    /// GPU targets without a read-back, and sync only partially-overlapping ones.
+    fn sync_gpu_overwrite(&mut self, mem: &mut GuestMemory, va: u32, len: u32) {
+        #[cfg(feature = "pica-sw")]
+        if len > 0 && len <= 0x0400_0000 {
+            self.gpu_sync_overwrite(mem, va, len);
+        }
+        #[cfg(not(feature = "pica-sw"))]
+        let _ = (mem, va, len);
     }
 
     /// Fill `[start, end)` (virtual addresses) with the 16/24/32-bit `value`.

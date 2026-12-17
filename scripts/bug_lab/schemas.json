@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:eonrs:bug-lab:records:1",
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "texts": {"type": "array", "items": {"$ref": "#/$defs/text"}, "uniqueItems": true},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "ids": {"type": "array", "items": {"$ref": "#/$defs/id"}, "uniqueItems": true},
+    "digest": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "bug": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "title", "description", "category", "severity", "expected", "actual", "reproduction", "status", "history"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/text"}, "description": {"$ref": "#/$defs/text"},
+        "category": {"$ref": "#/$defs/text"}, "severity": {"$ref": "#/$defs/text"},
+        "expected": {"$ref": "#/$defs/text"}, "actual": {"$ref": "#/$defs/text"},
+        "reproduction": {"$ref": "#/$defs/texts"},
+        "status": {"enum": ["open", "fixed", "verified"]},
+        "history": {"type": "array", "items": {"$ref": "#/$defs/status_event"}, "minItems": 1}
+      }
+    },
+    "status_event": {
+      "type": "object", "additionalProperties": false, "required": ["status", "at", "note"],
+      "properties": {"status": {"enum": ["open", "fixed", "verified"]}, "at": {"$ref": "#/$defs/text"}, "note": {"$ref": "#/$defs/text"}}
+    },
+    "case": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "title", "bug_ids", "prerequisites", "configuration", "instructions", "required_evidence", "acceptance_criteria", "required_verification"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"}, "title": {"$ref": "#/$defs/text"},
+        "bug_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}, "uniqueItems": true, "minItems": 1}, "prerequisites": {"$ref": "#/$defs/texts"},
+        "configuration": {"type": "object"}, "instructions": {"$ref": "#/$defs/texts"},
+        "required_evidence": {"type": "array", "items": {"$ref": "#/$defs/text"}, "uniqueItems": true, "minItems": 1},
+        "acceptance_criteria": {"type": "array", "items": {"$ref": "#/$defs/text"}, "uniqueItems": true, "minItems": 1},
+        "required_verification": {"type": "array", "items": {"enum": ["automated", "visual", "player"]}, "uniqueItems": true, "minItems": 1}
+      }
+    },
+    "build": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "executable", "executable_sha256", "dependency_revision", "patches", "game_version", "configuration", "notes"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"},
+        "executable": {"$ref": "#/$defs/text"}, "executable_sha256": {"$ref": "#/$defs/digest"},
+        "dependency_revision": {"$ref": "#/$defs/text"}, "patches": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+        "game_version": {"$ref": "#/$defs/text"}, "configuration": {"type": "object"}, "notes": {"$ref": "#/$defs/text"}
+      }
+    },
+    "run": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "case_id", "build_id", "configuration", "selected_attempt", "created_at"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"},
+        "case_id": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"}, "build_id": {"$ref": "#/$defs/id"},
+        "configuration": {"type": "object"}, "selected_attempt": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+        "created_at": {"$ref": "#/$defs/text"}
+      }
+    },
+    "attempt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "run_id", "status", "reason", "created_at"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/id"}, "status": {"enum": ["incomplete", "failed", "complete"]},
+        "reason": {"$ref": "#/$defs/text"}, "created_at": {"$ref": "#/$defs/text"}
+      }
+    },
+    "evidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "attempt_id", "kind", "path", "sha256", "description"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"}, "attempt_id": {"$ref": "#/$defs/id"},
+        "kind": {"$ref": "#/$defs/text"}, "path": {"$ref": "#/$defs/text"},
+        "sha256": {"$ref": "#/$defs/digest"}, "description": {"$ref": "#/$defs/text"}
+      }
+    },
+    "session": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "mode", "run_id", "attempt_id", "state", "process_state", "reason", "configuration", "preparation", "instructions", "action_index", "observations", "markers", "report_path", "created_at"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"},
+        "mode": {"enum": ["exploratory", "guided", "regression"]},
+        "run_id": {"$ref": "#/$defs/id"}, "attempt_id": {"$ref": "#/$defs/id"},
+        "state": {"enum": ["preparation", "launching", "ready", "running", "evidence_collection", "finalization", "complete", "incomplete", "failed", "cancelled"]},
+        "process_state": {"enum": ["not_launched", "observed_running", "exited", "unknown"]},
+        "reason": {"$ref": "#/$defs/text"}, "configuration": {"type": "object"}, "preparation": {"type": "object"},
+        "instructions": {"$ref": "#/$defs/texts"}, "action_index": {"type": "integer", "minimum": 0},
+        "observations": {"type": "array", "items": {"type": "object"}},
+        "markers": {"type": "array", "items": {"type": "object"}},
+        "report_path": {"type": ["string", "null"]}, "created_at": {"$ref": "#/$defs/text"}
+      }
+    },
+    "verification": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "id", "attempt_id", "kind", "outcome", "criteria", "note", "at"],
+      "properties": {
+        "schema_version": {"const": 1}, "id": {"$ref": "#/$defs/id"}, "attempt_id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["automated", "visual", "player"]}, "outcome": {"enum": ["passed", "failed", "inconclusive"]},
+        "criteria": {"$ref": "#/$defs/texts"}, "note": {"$ref": "#/$defs/text"}, "at": {"$ref": "#/$defs/text"}
+      }
+    }
+  }
+}

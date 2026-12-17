@@ -28,14 +28,14 @@ archive; its README explains how.
 
 | Capability | Status | Where |
 | --- | --- | --- |
-| Function boundaries and jump tables for the lifter | **Native, operational.** `eonrs-atlas` imports the atlas SQLite, authored records and jump tables; `eonrs-gen` lifts from them. The boundary inventory follows `oras-decomp`'s `functions.csv`. | `crates/eonrs-atlas`, `crates/eonrs-gen`, [ROADMAP](ROADMAP.md) |
+| Function boundaries and jump tables for the lifter | **Native, operational.** `eonrs-atlas` imports the atlas SQLite, authored records and jump tables; `eonrs-gen` lifts from them. The boundary inventory follows `oras-decomp`'s `functions.csv`. | `crates/eonrs-atlas`, `crates/eonrs-gen`, [ROADMAP](../ROADMAP.md) |
 | Authored knowledge records | **Native store, audit pending.** The 854 authored records are in this repository at `config/as-v1.4/knowledge/`, unchanged from the legacy store. `eonrs-cli` coverage and jump-table commands read them with `--records-path`. The generated clone and thunk records stay in the private archive. | `config/as-v1.4/knowledge/`, [Records](#records) |
 | Coverage analysis | **Native.** `eonrs-cli coverage-report` compares the atlas with the loaded game image. | `crates/eonrs-atlas/src/coverage.rs` |
-| Replay checkpoints and differential tests | **Native.** Input replays with frame-hash checkpoints and `eonrs-diff` lift-versus-interpreter tests. | [dev-play.md](dev-play.md), `crates/eonrs-diff` |
+| Replay checkpoints and differential tests | **Native.** Input replays with frame-hash checkpoints and `eonrs-diff` lift-versus-interpreter tests. | [dev-play.md](../player/dev-play.md), `crates/eonrs-diff` |
 | Python knowledge service (index, search, assess, Progress Atlas classifier, battle-session view) | **Historical.** Reads the legacy recompiler's COFF archive and Bug Lab sessions. Not ported, and it will not be restored as a second store. | legacy `tools/game_knowledge/` |
 | World Atlas map catalog | **Historical, reusable.** Bounded GARC/LZ readers and a generated local catalog. Recovery candidate for the modding Studio. | legacy `tools/world_atlas/` |
 | Studio knowledge browsers | **Historical.** Replaced by generated vault notes. | legacy `editor/studio/` |
-| AMX script bytecode analysis | **Recovered, not landed.** Rebuilds and tests from the private archive. Porting onto `eonrs-atlas` is approved and deferred until this repository's renderer branch is settled. | [AMX script bytecode](#amx-script-bytecode) |
+| AMX script bytecode analysis | **Archive-backed Atlas queries.** Corpus summaries and Cycle 11 witnesses are available through the Atlas CLI. Native symbol reconciliation and broader evidence migration remain open. | [AMX script bytecode](#amx-script-bytecode) |
 | Live field observation | **Not implemented.** A version-1 evidence contract exists; no producer. | [Observation contract](#observation-contract) |
 
 ## Statuses
@@ -91,7 +91,7 @@ The import keeps each record's legacy status and evidence. Evidence paths such a
 `.cache/game-knowledge/research/evidence/…` point into the legacy workspace; read them
 from the archive's `workspace/eonRS/` copy. Auditing each record against
 `oras-decomp`'s function inventory and its evidence, by title, version and
-module-relative identity, is still open ([ROADMAP](ROADMAP.md), Improve). Until then,
+module-relative identity, is still open ([ROADMAP](../ROADMAP.md), Improve). Until then,
 treat every record as a claim with its recorded status.
 
 ## Static knowledge
@@ -157,7 +157,7 @@ distinguish edge clamp, border clamp, repeat and mirror, nearest and linear filt
 and projected textures. CGFX texture information is a separate format
 ([CGFX](https://www.3dbrew.org/wiki/CGFX)). Do not treat an editor preview as the
 game's material implementation. The native PICA renderers should be checked against
-these registers directly; see [PROJECT_STATE.md](PROJECT_STATE.md).
+these registers directly; see [PROJECT_STATE.md](../PROJECT_STATE.md).
 
 ### Item records and the Bag
 
@@ -198,10 +198,19 @@ Status: the tooling (13 analysis modules and their tests) is recovered in the pr
 It was never landed in either eonRS repository. The owner approved porting it onto
 `crates/eonrs-atlas` with one research queue and reviewed-definition store, no restored
 Python knowledge store, and Sango Studio kept as an external pinned checkout (GPL).
-The port waits until this repository's renderer branch is committed. The boundary
-with `oras-decomp` is in that repository's `docs/foundation.md` (section "AMX
-research"): only address-level native facts flow there, and bytecode coverage is not
-decompilation progress.
+The Atlas reader can query Cycle 11 key witnesses by script unit and decimal
+instruction offset.
+
+```text
+eonrs-cli amx-coverage-report --evidence-dir <archive>/evidence --unit shared:0 --offset 516
+```
+
+The result includes the manifest's archive fingerprint and member identity,
+alongside the DllField wrapper file offsets and main-image guest addresses, operand classification,
+and conditional wrapper-selection flag. For this callsite the witness is
+parameter-dependent and the semantic key meaning is unverified. The query reads
+the preserved evidence directly. Native symbol reconciliation and migration of
+other evidence streams remain open.
 
 ### Map catalog
 

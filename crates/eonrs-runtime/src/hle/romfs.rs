@@ -62,12 +62,18 @@ pub struct RomFsImage {
     /// `(image offset, size, path)`, sorted by offset.
     files: Vec<(u64, u64, PathBuf)>,
     len: u64,
+    overlay: Option<PathBuf>,
 }
 
 impl RomFsImage {
     /// Index every file under `root`.
     pub fn build(root: &Path) -> std::io::Result<Self> {
-        build_image(root)
+        build_image(root, None)
+    }
+
+    /// Mount an existing LayeredFS RomFS tree over the extracted title.
+    pub fn build_with_overlay(root: &Path, overlay: &Path) -> std::io::Result<Self> {
+        build_image(root, Some(overlay))
     }
 
     pub fn len(&self) -> u64 {
@@ -80,6 +86,16 @@ impl RomFsImage {
 
     pub fn file_count(&self) -> usize {
         self.files.len()
+    }
+
+    pub fn overlay_file_at(&self, offset: u64) -> Option<&Path> {
+        let overlay = self.overlay.as_ref()?;
+        let index = self.files.partition_point(|(start, size, _)| start + size <= offset);
+        let (start, _, file) = self.files.get(index)?;
+        if offset < *start {
+            return None;
+        }
+        file.strip_prefix(overlay).ok()
     }
 
     /// The image bytes `[off, off + len)` (clamped to the image; gaps are zero).
@@ -120,23 +136,45 @@ impl RomFsImage {
 
 /// Build the whole level-3 image in memory (small trees and tests).
 pub fn build_level3(root: &Path) -> std::io::Result<Vec<u8>> {
-    let img = build_image(root)?;
+    let img = build_image(root, None)?;
     img.read(0, img.len as usize)
 }
 
-fn build_image(root: &Path) -> std::io::Result<RomFsImage> {
+fn build_image(root: &Path, overlay: Option<&Path>) -> std::io::Result<RomFsImage> {
     let mut dirs = vec![Dir { name: vec![], parent: 0, dirs: vec![], files: vec![], off: 0 }];
     let mut files: Vec<File> = Vec::new();
-    fn walk(path: &Path, me: usize, dirs: &mut Vec<Dir>, files: &mut Vec<File>) -> std::io::Result<()> {
-        let mut entries: Vec<_> = std::fs::read_dir(path)?.collect::<Result<_, _>>()?;
-        entries.sort_by_key(|e| e.file_name());
-        for e in entries {
+    fn walk(base: Option<&Path>, overlay: Option<&Path>, me: usize, dirs: &mut Vec<Dir>, files: &mut Vec<File>) -> std::io::Result<()> {
+        let mut entries = std::collections::BTreeMap::new();
+        if let Some(base) = base {
+            for entry in std::fs::read_dir(base)? {
+                let entry = entry?;
+                entries.insert(entry.file_name(), (Some(entry), None));
+            }
+        }
+        if let Some(overlay) = overlay {
+            if !std::fs::symlink_metadata(overlay)?.is_dir() {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "RomFS overlay must be a directory"));
+            }
+            for entry in std::fs::read_dir(overlay)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                if !kind.is_dir() && !kind.is_file() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "RomFS overlays require regular files and directories"));
+                }
+                let name = entry.file_name();
+                entries.entry(name).or_default().1 = Some(entry);
+            }
+        }
+        for (base, overlay) in entries.into_values() {
+            let e = overlay.as_ref().or(base.as_ref()).expect("indexed entry");
             let name = utf16(&e.file_name().to_string_lossy());
             if e.file_type()?.is_dir() {
                 let id = dirs.len();
                 dirs.push(Dir { name, parent: me, dirs: vec![], files: vec![], off: 0 });
                 dirs[me].dirs.push(id);
-                walk(&e.path(), id, dirs, files)?;
+                let base = base.as_ref().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path());
+                let overlay = overlay.as_ref().map(|entry| entry.path());
+                walk(base.as_deref(), overlay.as_deref(), id, dirs, files)?;
             } else {
                 let id = files.len();
                 let size = e.metadata()?.len();
@@ -146,7 +184,7 @@ fn build_image(root: &Path) -> std::io::Result<RomFsImage> {
         }
         Ok(())
     }
-    walk(root, 0, &mut dirs, &mut files)?;
+    walk(Some(root), overlay, 0, &mut dirs, &mut files)?;
 
     // Metadata offsets.
     let mut off = 0u32;
@@ -251,7 +289,7 @@ fn build_image(root: &Path) -> std::io::Result<RomFsImage> {
     out.resize(data_off as usize, 0);
     let base = u64::from(data_off);
     let files: Vec<(u64, u64, PathBuf)> = files.into_iter().map(|f| (base + f.data_off, f.size, f.path)).collect();
-    Ok(RomFsImage { meta: out, files, len: base + data })
+    Ok(RomFsImage { meta: out, files, len: base + data, overlay: overlay.map(Path::to_owned) })
 }
 
 /// Look a `/`-separated path up in a level-3 image, returning `(data offset, size)`.
@@ -315,6 +353,25 @@ mod tests {
         for (o, n) in [(0u64, img.len()), (off.saturating_sub(5), 9), (img.len() as u64 - 3, 10)] {
             assert_eq!(lazy.read(o, n).unwrap(), img[o as usize..(o as usize + n).min(img.len())]);
         }
+        let overlay = dir.with_extension("overlay");
+        std::fs::create_dir_all(overlay.join("a/0")).unwrap();
+        std::fs::create_dir_all(overlay.join("new")).unwrap();
+        std::fs::write(overlay.join("a/0/1"), b"replacement").unwrap();
+        std::fs::write(overlay.join("new/asset"), b"addition").unwrap();
+        let mounted = super::RomFsImage::build_with_overlay(&dir, &overlay).unwrap();
+        assert_eq!(mounted.file_count(), 3);
+        for (name, expected) in [
+            ("a/0/1", &b"replacement"[..]),
+            ("new/asset", &b"addition"[..]),
+            ("static.crs", &b"crs!"[..]),
+        ] {
+            let (offset, size) = mounted.lookup(name).unwrap();
+            assert_eq!(mounted.read(offset, size as usize).unwrap(), expected);
+        }
+        assert_eq!(std::fs::read(dir.join("a/0/1")).unwrap(), b"garc");
+        let (offset, _) = mounted.lookup("a/0/1").unwrap();
+        assert_eq!(mounted.overlay_file_at(offset), Some(std::path::Path::new("a/0/1")));
+        std::fs::remove_dir_all(overlay).ok();
         std::fs::remove_dir_all(dir).ok();
     }
 }

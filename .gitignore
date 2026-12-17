@@ -45,6 +45,9 @@ Thumbs.db
 __pycache__/
 *.pyc
 
-# dev-play.bat: the local game-folder setting and auto-recorded sessions (docs/dev-play.md)
+# dev-play.bat: the local game-folder setting and auto-recorded sessions (docs/player/dev-play.md)
 dev-play.local.ini
 replays/auto/
+
+# Upstream CPAL README carries Windows install paths (pre-commit rule); not needed to build.
+vendor/cpal/README.md

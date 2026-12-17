@@ -20,7 +20,7 @@ pub enum Session {
     Service(String),
     /// An open file. RomFS files read from the level-3 image starting at `base`.
     File { archive: Archive, path: String, base: u64 },
-    Directory { path: String },
+    Directory { path: String, entries: Vec<[u8; DIRECTORY_ENTRY_SIZE]>, cursor: usize },
 }
 
 impl Session {
@@ -28,7 +28,7 @@ impl Session {
         match self {
             Session::Service(n) => n.clone(),
             Session::File { path, .. } => format!("file {path}"),
-            Session::Directory { path } => format!("dir {path}"),
+            Session::Directory { path, .. } => format!("dir {path}"),
         }
     }
 }
@@ -36,9 +36,79 @@ impl Session {
 const RESULT_NOT_FORMATTED: u32 = 0xC8A0_4554;
 /// Store-key prefix of extdata files (see [`Os::store_key`]).
 const EXT_PREFIX: &str = "ext:";
+const DIRECTORY_ENTRY_SIZE: usize = 0x228;
+
+fn directory_entry(name: &str, directory: bool, size: u64) -> [u8; DIRECTORY_ENTRY_SIZE] {
+    let mut entry = [0; DIRECTORY_ENTRY_SIZE];
+    for (bytes, unit) in entry[..0x20A].chunks_exact_mut(2).zip(name.encode_utf16()) {
+        bytes.copy_from_slice(&unit.to_le_bytes());
+    }
+    entry[0x21A] = 1;
+    entry[0x21C] = if directory { 1 } else { 4 };
+    entry[0x220..].copy_from_slice(&size.to_le_bytes());
+    entry
+}
 
 struct Ipc {
     buf: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_save_secure_value_replies_with_full_ipc_shape() {
+        let mut os = Os::new(&Default::default(), &[]);
+        let mut mem = GuestMemory::new_paged();
+        let ipc = Ipc { buf: 0x1000 };
+        mem.pages().map_new(ipc.buf, 0x1000);
+        let mut rt = RuntimeCtx::default();
+        let mut note = String::new();
+        for word in 2..=5 {
+            ipc.w(&mut mem, word, u32::MAX);
+        }
+        ipc.w(&mut mem, 1, 0x1000);
+        os.service_call("fs:USER", 0x086F, &ipc, &mut mem, &mut rt, &mut note);
+        assert_eq!(ipc.r(&mem, 0), 0x086F_0140);
+        assert!((1..=5).all(|word| ipc.r(&mem, word) == 0));
+
+        ipc.w(&mut mem, 1, 0x1000);
+        ipc.w(&mut mem, 2, 0x89AB_CDEF);
+        ipc.w(&mut mem, 3, 0x0123_4567);
+        os.service_call("fs:USER", 0x086E, &ipc, &mut mem, &mut rt, &mut note);
+        assert_eq!(ipc.r(&mem, 0), 0x086E_0040);
+        ipc.w(&mut mem, 1, 0x1000);
+        os.service_call("fs:USER", 0x086F, &ipc, &mut mem, &mut rt, &mut note);
+        let words: Vec<_> = (0..=5).map(|word| ipc.r(&mem, word)).collect();
+        assert_eq!(words, [0x086F_0140, 0, 1, 0, 0x89AB_CDEF, 0x0123_4567]);
+    }
+
+    #[test]
+    fn extdata_root_lists_guest_created_directory_once() {
+        let mut os = Os::new(&Default::default(), &[]);
+        let mut mem = GuestMemory::new_paged();
+        let mut cpu = CpuState::default();
+        let mut rt = RuntimeCtx::default();
+        cpu.tpidruro = 0x1000;
+        let ipc = Ipc { buf: cpu.tpidruro + 0x80 };
+        mem.pages().map_new(0x1000, 0x1000);
+        let fs = os.new_handle(KObj::Session(Session::Service("fs:USER".into())));
+        mem.write_bytes(0x1200, b"/\0d\0i\0r\0\0\0");
+        ipc.reply(&mut mem, 0x0809, &[0, 6, 0x4152_4348, 4, 10, 0], &[0x2802, 0x1200]);
+        assert_eq!(os.send_sync_request_inner(fs, &mut cpu, &mut mem, &mut rt), 0);
+        mem.write_bytes(0x1200, b"/\0\0\0");
+        ipc.reply(&mut mem, 0x080B, &[6, 0x4152_4348, 4, 4], &[0x1002, 0x1200]);
+        assert_eq!(os.send_sync_request_inner(fs, &mut cpu, &mut mem, &mut rt), 0);
+        let directory = ipc.r(&mem, 3);
+        for expected in [1, 0] {
+            ipc.reply(&mut mem, 0x0801, &[1], &[0x228C, 0x1400]);
+            assert_eq!(os.send_sync_request_inner(directory, &mut cpu, &mut mem, &mut rt), 0);
+            assert_eq!(ipc.r(&mem, 2), expected);
+        }
+        assert_eq!(mem.read_u16(0x1400), u16::from(b'd'));
+        assert_eq!(mem.read_u32(0x1400 + 0x21C), 1);
+    }
 }
 
 impl Ipc {
@@ -153,6 +223,8 @@ fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
         ("fs", 0x0862) => "SetPriority",
         ("fs", 0x0863) => "GetPriority",
         ("fs", 0x0868) => "InitializeWithSdkVersion",
+        ("fs", 0x086E) => "SetThisSaveDataSecureValue",
+        ("fs", 0x086F) => "GetThisSaveDataSecureValue",
         ("apt", 0x1) => "GetLockHandle",
         ("apt", 0x2) => "Initialize",
         ("apt", 0x3) => "Enable",
@@ -347,12 +419,24 @@ impl Os {
         let status = match &session {
             Session::Service(name) => self.service_call(name, cmd, &ipc, mem, rt, &mut note),
             Session::File { archive, path, base } => self.file_call(handle, archive.clone(), path, *base, cmd, &ipc, mem, &mut note),
-            Session::Directory { .. } => match cmd {
+            Session::Directory { entries, cursor, .. } => match cmd {
                 0x0801 => {
-                    ipc.reply(mem, cmd, &[0, 0], &[]);
-                    CallStatus::Stubbed
+                    let descriptor = ipc.r(mem, 2);
+                    let address = ipc.r(mem, 3);
+                    let capacity = (descriptor >> 4) as usize / DIRECTORY_ENTRY_SIZE;
+                    let count = (ipc.r(mem, 1) as usize).min(capacity).min(entries.len() - cursor);
+                    for (i, entry) in entries[*cursor..*cursor + count].iter().enumerate() {
+                        mem.write_bytes(address + (i * DIRECTORY_ENTRY_SIZE) as u32, entry);
+                    }
+                    if let Some(KObj::Session(Session::Directory { cursor, .. })) = self.handles.get_mut(&handle) {
+                        *cursor += count;
+                    }
+                    note = format!("{}: returned {count} directory entries", session.label());
+                    ipc.reply(mem, cmd, &[0, count as u32], &[descriptor, address]);
+                    CallStatus::Handled
                 }
                 0x0802 => {
+                    self.handles.remove(&handle);
                     ipc.reply(mem, cmd, &[0], &[]);
                     CallStatus::Handled
                 }
@@ -455,6 +539,11 @@ impl Os {
                 };
                 mem.write_bytes(ptr, &data);
                 *note = format!("{path} @0x{off:X} len 0x{len:X} -> 0x{n:X}");
+                if n > 0 && matches!(archive, Archive::RomFs) {
+                    if let Some(file) = self.romfs.overlay_file_at(start as u64) {
+                        note.push_str(&format!(" [overlay: {}]", file.display()));
+                    }
+                }
                 ipc.reply(mem, cmd, &[0, n as u32], &[ipc.r(mem, 4), ptr]);
                 CallStatus::Handled
             }
@@ -553,6 +642,21 @@ impl Os {
                 ok(mem, &[0]);
                 CallStatus::Handled
             }
+            ("fs", 0x086E) => {
+                let slot = ipc.r(mem, 1);
+                let value = u64::from(ipc.r(mem, 2)) | (u64::from(ipc.r(mem, 3)) << 32);
+                self.save_secure_values.insert(slot, value);
+                ok(mem, &[]);
+                CallStatus::Handled
+            }
+            ("fs", 0x086F) => {
+                let slot = ipc.r(mem, 1);
+                let secure = self.save_secure_values.get(&slot).copied();
+                let value = secure.unwrap_or_default();
+                // Native profiles represent a virtual SD title, so gamecard is false.
+                ok(mem, &[u32::from(secure.is_some()), 0, value as u32, (value >> 32) as u32]);
+                CallStatus::Handled
+            }
             ("fs", 0x0817 | 0x0818) => {
                 ok(mem, &[0]);
                 CallStatus::Handled
@@ -621,13 +725,29 @@ impl Os {
                 CallStatus::Handled
             }
             ("fs", 0x0809) => {
+                let archive = Os::archive_kind(ipc.r(mem, 2));
+                let path = read_path(mem, ipc.r(mem, 4), ipc.r(mem, 8), ipc.r(mem, 5));
+                *note = path.clone();
+                if matches!(archive, Archive::SaveData | Archive::ExtSaveData) {
+                    self.save_directories.insert(Os::store_key(&archive, path.trim_end_matches('/')));
+                }
                 ok(mem, &[]);
                 CallStatus::Handled
             }
             ("fs", 0x080B) => {
                 let path = read_path(mem, ipc.r(mem, 3), ipc.r(mem, 6), ipc.r(mem, 4));
                 *note = path.clone();
-                let h = self.new_handle(KObj::Session(Session::Directory { path }));
+                let archive = Os::archive_kind(ipc.r(mem, 1));
+                let mut entries = Vec::new();
+                if matches!(archive, Archive::SaveData | Archive::ExtSaveData) {
+                    let prefix = Os::store_key(&archive, &format!("{}/", path.trim_end_matches('/')));
+                    let child = |key: &str| key.strip_prefix(&prefix).filter(|name| !name.is_empty() && !name.contains('/')).map(str::to_owned);
+                    entries.extend(self.save_directories.iter().filter_map(|key| child(key))
+                        .map(|name| directory_entry(&name, true, 0)));
+                    entries.extend(self.save.iter().filter_map(|(key, bytes)| child(key)
+                        .map(|name| directory_entry(&name, false, bytes.len() as u64))));
+                }
+                let h = self.new_handle(KObj::Session(Session::Directory { path, entries, cursor: 0 }));
                 ipc.reply(mem, cmd, &[0], &[move_handles(1), h]);
                 CallStatus::Handled
             }
@@ -646,6 +766,7 @@ impl Os {
                 // DeleteExtSaveData
                 self.ext_save_created = false;
                 self.save.retain(|k, _| !k.starts_with(EXT_PREFIX));
+                self.save_directories.retain(|k| !k.starts_with(EXT_PREFIX));
                 ok(mem, &[]);
                 CallStatus::Handled
             }
@@ -676,6 +797,7 @@ impl Os {
                 self.save_format = [blocks.wrapping_mul(512), dirs, files, dup];
                 self.save_formatted = true;
                 self.save.retain(|k, _| k.starts_with(EXT_PREFIX));
+                self.save_directories.retain(|k| k.starts_with(EXT_PREFIX));
                 ok(mem, &[]);
                 CallStatus::Handled
             }

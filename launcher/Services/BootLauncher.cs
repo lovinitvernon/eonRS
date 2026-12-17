@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using EonRS.Launcher.Properties;
 
@@ -8,11 +9,16 @@ namespace EonRS.Launcher.Services;
 public sealed record BootLaunchOptions(
     string? DumpDir,
     bool UseGpu,
+    bool MuteAudio,
+    int WindowScale,
+    string ScreenLayout,
+    bool Fullscreen,
     bool DevMode,
     bool DevRecord,
     bool BuildBeforeLaunch,
     string? InputScript,
     ulong? RenderFromVblank,
+    string? RomFsOverlay,
     string? ExtraArgs);
 
 public sealed record BootRunResult(int ExitCode, string? SavedReplayLine, string? ErrorSummary);
@@ -62,12 +68,13 @@ public sealed class BootLauncher : IDisposable
         BootLaunchOptions options,
         Action<string> onOutput,
         Action<string> onPhase,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<string>? onBuildFingerprint = null)
     {
         var root = RepositoryLocator.TryFindRoot();
         var bootExe = RepositoryLocator.FindBootExecutable(root);
 
-        var needsBuild = options.BuildBeforeLaunch || bootExe is null;
+        var needsBuild = options.DevMode && (options.BuildBeforeLaunch || bootExe is null);
         if (needsBuild)
         {
             if (root is null)
@@ -81,16 +88,56 @@ public sealed class BootLauncher : IDisposable
                 var code = await BuildAsync(options.DevMode, onOutput, ct).ConfigureAwait(false);
                 if (code != 0)
                     return new BootRunResult(code, null, $"cargo build failed (exit code {code}).");
-                bootExe = RepositoryLocator.FindBootExecutable(root);
+                bootExe = RepositoryLocator.FindRepositoryBootExecutable(root);
             }
         }
 
         if (bootExe is null)
-            throw new InvalidOperationException("eonrs-boot.exe was not found after building.");
+            throw new InvalidOperationException(MissingBootMessage);
 
-        var args = new List<string> { "--window" };
+        if (onBuildFingerprint is not null)
+        {
+            await using var executable = File.OpenRead(bootExe);
+            var fingerprint = await SHA256.HashDataAsync(executable, ct).ConfigureAwait(false);
+            onBuildFingerprint(Convert.ToHexString(fingerprint).ToLowerInvariant());
+        }
+
+        var workDir = root ?? AppContext.BaseDirectory;
+        if (!options.DevMode)
+        {
+            onPhase("Checking native player build.");
+            var check = await RunProcessAsync(bootExe, ["--check-player-build"], workDir, onOutput, ct)
+                .ConfigureAwait(false);
+            if (check.ExitCode != 0)
+                return new BootRunResult(check.ExitCode, null, IncompatibleBootMessage);
+        }
+
+        var args = new List<string>
+        {
+            "--window", "--window-scale",
+            options.WindowScale.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+        if (options.Fullscreen)
+            args.Add("--fullscreen");
+        if (options.ScreenLayout != "stacked")
+        {
+            args.Add("--screen-layout");
+            args.Add(options.ScreenLayout);
+        }
+        if (options.MuteAudio)
+            args.Add("--mute");
+        if (!options.DevMode)
+        {
+            args.Add("--player-save");
+            args.Add(SettingsStore.PlayerSavePath);
+        }
         if (options.UseGpu)
             args.Add("--gpu");
+        if (options.RomFsOverlay is { } overlay)
+        {
+            args.Add("--romfs-overlay");
+            args.Add(overlay);
+        }
         if (options.DevMode && options.DevRecord)
             args.Add("--dev-record");
         if (!string.IsNullOrWhiteSpace(options.DumpDir))
@@ -111,7 +158,6 @@ public sealed class BootLauncher : IDisposable
         if (!string.IsNullOrWhiteSpace(options.ExtraArgs))
             args.AddRange(SplitArgs(options.ExtraArgs));
 
-        var workDir = root ?? AppContext.BaseDirectory;
         onPhase(options.DevMode && options.DevRecord
             ? "Running eonrs-boot (REC)…"
             : "Running eonrs-boot…");
@@ -138,7 +184,7 @@ public sealed class BootLauncher : IDisposable
             var code = await BuildAsync(devFeatures: true, onOutput, ct).ConfigureAwait(false);
             if (code != 0)
                 return new BootRunResult(code, null, $"cargo build failed (exit code {code}).");
-            bootExe = RepositoryLocator.FindBootExecutable(root);
+            bootExe = RepositoryLocator.FindRepositoryBootExecutable(root);
         }
 
         if (bootExe is null)
@@ -314,4 +360,9 @@ public sealed class BootLauncher : IDisposable
     }
 
     public void Dispose() { }
+
+    public const string MissingBootMessage =
+        "Install a native eonrs-boot.exe next to the Launcher. See the README for the local build steps.";
+    private const string IncompatibleBootMessage =
+        "This executable is not a compatible player build. Build a current local player package as described in the README.";
 }

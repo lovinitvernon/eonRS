@@ -1,6 +1,7 @@
 //! Progress Atlas importer (static-verified function boundaries, SQLite symbol index,
 //! and jump tables) plus coverage analysis against loaded ORAS binaries.
 
+pub mod amx;
 pub mod coverage;
 pub mod jump_tables;
 pub mod records;

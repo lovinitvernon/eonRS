@@ -1,4 +1,4 @@
-//! ARMv6K-to-Rust code generator (following `docs/translator.md`).
+//! ARMv6K-to-Rust code generator (following `docs/history/translator.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

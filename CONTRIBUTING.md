@@ -71,7 +71,7 @@ Correctness matters more than speed here. A bug in the translator breaks the gam
 - Every new or changed instruction needs to be added to **both** the lifter (`eonrs-lift`) and the reference interpreter (`eonrs-diff/src/arm_ref.rs`).
 - Add it to the random-sequence cross-check against Unicorn (`scripts/verify_arm_ref_unicorn.py`).
 - The differential tests must still pass, and the PR should say what agreement you got.
-- If you approximate behaviour, document it in `docs/translator.md`.
+- If you approximate behaviour, document it in `docs/history/translator.md`.
 
 ## Code style
 

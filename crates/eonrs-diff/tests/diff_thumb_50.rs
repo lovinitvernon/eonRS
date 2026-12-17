@@ -29,7 +29,9 @@ fn atlas_thumb_50() {
         });
     let image = GameImage::load(&LoadOptions::from_orig_dir(&orig).unwrap()).unwrap();
     assert_eq!(THUMB_DIFF_ADDRS.len(), 50);
-    assert_eq!(ATLAS_THUMB_COUNT, 1191);
+    // oras-decomp 1296a3e removes 17 documented false Thumb starts and adds
+    // four independently recovered starts to the 152fa68 inventory.
+    assert_eq!(ATLAS_THUMB_COUNT, 1191 - 17 + 4);
     assert_eq!(
         CASES_THUMB.len() + ISA_CORRECTIONS + DATA_CORRECTIONS,
         ATLAS_THUMB_COUNT

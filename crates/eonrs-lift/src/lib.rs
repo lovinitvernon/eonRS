@@ -1,4 +1,4 @@
-//! ARMv6K-to-Rust static lifter (ARM/Thumb-1 with VFPv2; see `docs/translator.md`).
+//! ARMv6K-to-Rust static lifter (ARM/Thumb-1 with VFPv2; see `docs/history/translator.md`).
 
 pub mod arm_decode;
 pub mod codegen;

@@ -112,7 +112,7 @@ Unpacking `N`, `Z`, `C`, `V` into separate `bool` fields (rather than bit-twiddl
 
 ## 4. Memory Access via `GuestPtr` & `GuestMemory`
 
-All 3DS guest memory (`code.bin`, loaded CROs, linear heap, stack, TLS, shared memory) resides in a 32-bit guest address space managed by `GuestMemory`, which is **shared verbatim** with `oras-decomp` C++ overrides (see [docs/plan.md](plan.md)).
+All 3DS guest memory (`code.bin`, loaded CROs, linear heap, stack, TLS, shared memory) resides in a 32-bit guest address space managed by `GuestMemory`, which is **shared verbatim** with `oras-decomp` C++ overrides (see [docs/history/plan.md](plan.md)).
 
 ### `GuestPtr<T>` Abstraction
 ```rust
@@ -231,7 +231,7 @@ During CFG construction and Rust codegen:
 
 1. **Instruction-level unit tests:** Exhaustive flag/edge-case tests (`ADDS`/`SUBS`/`RSBS`/`ADCS`/`SBCS`, barrel shifter carry-out for `LSL`/`LSR`/`ASR`/`ROR`/`RRX`, `LDM`/`STM` writeback, VFPv2 NaN/rounding/conversions).
 2. **Differential lockstep against ARMv6 reference:** Run lifted Rust functions and a minimal ARMv6K reference interpreter on identical `(CpuState, GuestMemory)` snapshots and assert bit-exact register/flag/memory equality.
-3. **Differential lockstep against `oras-decomp`:** Once Step 4 lifts a module, run the same snapshots against `oras-decomp` C++ overrides as specified in [docs/plan.md](plan.md).
+3. **Differential lockstep against `oras-decomp`:** Once Step 4 lifts a module, run the same snapshots against `oras-decomp` C++ overrides as specified in [docs/history/plan.md](plan.md).
 4. **VFP (Step 6A):** `scripts/verify_arm_ref_unicorn.py --parts vfp` runs 200 random VFP sequences (including NaN/SNaN, ±inf, denormals, −0, and random RMode/FZ/DN) through `arm_ref` and Unicorn, comparing d0–d15 and FPSCR bit-for-bit. `tests/diff_vfp_50.rs` runs 50 VFP functions (every matched VFP function plus atlas functions picked for op coverage) lifted vs `arm_ref`. Lifted runs get B blocks and `arm_ref` gets B×(insn count) steps, so a one-sided timeout is only reported as a disagreement when it is provable.
 
 ### Thumb-1 implementation (Step 6B-1)
@@ -1035,7 +1035,7 @@ exit. F5 marks a checkpoint: the VBlank and the FNV-1a hash of the last presente
 appended as `# checkpoint <vblank> <hash>` comment lines (the file stays a valid input
 script). `--verify-checkpoints FILE` replays FILE headless through a `Live` front end that
 hashes the same frame at each checkpoint. Player builds compile neither the flags nor the
-key. `dev-play.bat` wraps it (see `docs/dev-play.md`).
+key. `dev-play.bat` wraps it (see `docs/player/dev-play.md`).
 
 Uncertainty: the shader interpreter decodes each instruction's fields per vertex; with
 2-3% of renderer time in the vertex stage, caching decoded shaders was not worth the risk
@@ -1224,3 +1224,91 @@ The starter selection's top screen shows olive horizontal bars over the backgrou
 the software renderer draws them too (`--gpu` against software, VBlank 33500-33780: 0.012%
 of pixels differ by more than 8 levels), so they are not a GPU renderer difference.
 Whether they are the game's own design needs a reference capture.
+# Alpha Sapphire save reload investigation
+
+The isolated player snapshot contains a complete 483,328-byte `/main`.
+The existing legacy Bug Lab PKHeX provider (26.10.18, `validate`) accepted
+its title, structure, and block checksums. The same provider rejected a
+scratch copy with one byte changed, confirming the integrity check was active.
+Native reload opened the save archive and read every requested `/main` range
+at the requested length. The on-disk snapshot hash stayed stable across the
+diagnostic relaunch. This narrows the investigation to the runtime response
+or guest validation after reading.
+
+Three mechanisms were checked in order: damaged saved bytes (validate an
+extracted copy), truncation or a missing range (compare read offsets and
+returned lengths), and incomplete archive IPC state (trace commands after
+the last read). The third check identified a definite protocol mismatch.
+FS command `0x086F` for slot `0x1000` fell through the unknown-command reply,
+which wrote only the result and left the other words untouched. The documented
+response carries a found flag, a gamecard flag and a 64-bit value after the
+result. Native HLE now implements that reply and stores values set by
+`0x086E` in the same player snapshot as the save files. Existing snapshots
+without the field have no stored secure values. Guest integrity checks still
+run normally.
+
+Regression procedure: use the existing legacy validator in read-only mode
+on an isolated snapshot's extracted `/main`. Run the runtime test
+`this_save_secure_value_replies_with_full_ipc_shape` and boot test
+`player_snapshot_round_trips_and_locks_until_session_ends`. Open a copy
+with the lifted boot, save inside the game, close normally, and reopen the
+same copy. Compare the boot reports and observe whether the game offers
+Continue. The snapshot currently flushes on clean exit. Archive commit
+durability during abrupt termination is a separate open issue.
+
+The full secure-value reply alone did not remove the warning. A fresh boot
+traced five ExtData directory creates. On reload the native directory read
+returned an empty listing because the creates were discarded. Native HLE now
+stores save directories, enumerates them in the guest IPC format, and includes
+them in the existing snapshot. The owner confirmed that the original save
+loaded from an isolated copy seeded with the five directory entries from the
+legacy implementation. The runtime test
+`extdata_root_lists_guest_created_directory_once` and the extended snapshot
+round-trip test passed. Fresh guest-created directory persistence still needs
+the full live save and reload check.
+
+## Renderer milestones and live diagnostics
+
+Step 11: a software PICA200 renderer (`crates/eonrs-pica`, feature `pica-sw`). With it
+the boot renders Language Select, the title logo and the opening dialogue. See "Software
+PICA200 renderer (Step 11)" in [translator.md](translator.md). Step 11b adds geometry
+shaders (point, fixed and variable input modes, EMIT/SETEMIT) and geometry primitive mode,
+plus renderer stage timings and drop counters in the boot report; see "Geometry shaders
+and renderer diagnostics (Step 11b)". Step 11c follows command buffer jumps (0x238-0x23D) and fills CFG block 0x00050005 (stereo camera settings), which brought the 3D title and intro scenes; see "Command buffer jumps and the stereo camera block (Step 11c)". Step 11d adds fragment lighting, render-target/texture coherency, `--trace-draws`, fixes switch cases the atlas split off (lifted fault at VBlank 6250) and pins the `diff_arm_200` case set; see "Fragment lighting, render target coherency, switch case extension (Step 11d)". Step 12 makes the
+renderer fast enough for live play in most scenes: a draw's triangles are shaded as one
+batch split into row bands across threads (byte-identical to one thread), decoded textures
+are kept across command lists, guest bulk reads copy a page at a time; a wgpu renderer is
+started in `crates/eonrs-gpu` (feature `wgpu`, not wired in) and developer builds record
+every live session (`dev-play.bat`, [dev-play.md](../player/dev-play.md)); see "Renderer speed:
+threaded shading, texture cache, dev recording (Step 12)". Step 13 wires
+`crates/eonrs-gpu` in behind `--gpu` (off by default): fragments are shaded on the GPU
+(TEV stages 0-5, textures 0-2, stencil, fragment lighting) into GPU-resident render
+targets written back to guest memory at GX commands and texture reads; the truck runs at
+16.2 ms per VBlank (software 26.2) and 21-23 fps live; see "GPU renderer behind `--gpu`
+(Step 13)". Step 11 also pins the
+`diff_vfp_50` cases, fixes misaligned ARM lift records and makes `--compare` skip calls
+that span a CRO unmap.
+
+Live mode: `cargo build --release -p eonrs-boot --features window`, then
+`eonrs-boot --window` shows both screens in a window (top over bottom, scaled and
+centred), paced to 60 Hz, with fps, emulated speed and VBlank in the title. Keyboard
+(A=A, S=B, Z=X, X=Y, Q/W=L/R, M or Enter=Start, N or Backspace=Select, T/F/G/H=D-pad,
+arrows=circle pad), gamepads (positional, left stick=circle pad) and the mouse on the
+bottom screen (touch). `--input-record FILE` saves the merged input in the input-script
+format (`<vblank> <buttons> [touch x y] [circle x y]`), so a session replays with
+`--input-script FILE`. `--render-from-vblank N` also works live, to skip to a scene. Headless sessions:
+`--render-threads N` sets the renderer's threads (default: logical CPUs).
+Developer builds (`--features dev`, never player builds) add `--dev-record`: each
+`--window` session writes `replays/auto/<UTC time>.txt`, F5 marks a checkpoint (VBlank +
+frame hash), and `--verify-checkpoints FILE` replays it headless and compares the frames;
+`dev-play.bat` builds and starts this. `--input-follow FILE` reads lines appended to FILE while the run goes (current VBlank in
+`FILE.vblank`; creating `FILE.stop` ends the run; while `FILE.until` holds a VBlank the
+run has reached it waits there and writes the screens to `FILE.png`) and `--stop-at-vblank N` stops at a
+VBlank. `crates/eonrs-diff/examples/ref_call.rs` runs one guest function under the
+reference interpreter on memory dumps.
+
+Debug flags in `eonrs-boot`: `--dump-frames N [--dump-every K] [--frames-dir DIR]`,
+`--input-script FILE` (testing only), `--dump-mem 0xADDR:LEN`, `--compare`,
+`--trace-from-vblank N`/`--trace-until-vblank N` (bound `--trace-hle`/`--trace-calls`), `--probe-clipped N`, `--trace-draws`.
+Build with `--features pica-sw` to render.
+

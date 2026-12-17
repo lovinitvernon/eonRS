@@ -36,13 +36,13 @@
 </p>
 
 > [!NOTE]
-> **Active development — playable through the first battle.** Alpha Sapphire v1.4 boots from power-on through Language Select, the title screen, naming your character, the moving truck, Littleroot Town, Route 101, choosing a starter, and winning the first wild Poochyena battle — running at **28–30 fps** in live scenes with the GPU renderer (`--gpu`). Audio sample decoding is still in progress (output is currently silent). See [Where it's at](#where-its-at).
+> **Active development - playable through the first battle.** Alpha Sapphire v1.4 boots from power-on through Language Select, the title screen, naming your character, the moving truck, Littleroot Town, Route 101, choosing a starter, and winning the first wild Poochyena battle - running at **28-30 fps** in live scenes with the GPU renderer (`--gpu`). Title and opening performance are under investigation. Packaged audio playback is under validation. See [Where it's at](#where-its-at).
 
 > [!IMPORTANT]
 > **No game files are included.** You need your own decrypted copy of Pokémon Alpha Sapphire (or Omega Ruby later) plus the official **v1.4 update**, dumped from your own 3DS. This project provides no ROMs, keys, or dumping tools. See [LEGAL.md](LEGAL.md).
 
 <p align="center">
-  <img src="docs/screenshots/launcher-home.png" alt="The eonRS Windows launcher" width="840">
+  <img src="docs/player/screenshots/launcher-home.png" alt="The eonRS Windows launcher" width="840">
 </p>
 
 ## Features
@@ -58,7 +58,7 @@
 - **Near full speed in live play:** 30 fps (100%) in the moving truck and ~28 fps (94%) in Littleroot Town on desktop GPUs.
 
 ### Windows launcher & Developer Tools
-- **One-stop setup:** point the launcher at your decrypted `.3ds`/`.cci`/`.cia` base game and v1.4 update `.cia` (plus your 3DS shared font). eonRS verifies SHA-256 hashes and unpacks everything locally into your work folder.
+- **One-stop setup:** point the launcher at your decrypted `.3ds`/`.cci`/`.cia` base game and v1.4 update `.cia`. You can also provide a 3DS shared font. eonRS verifies SHA-256 hashes and unpacks everything locally into your work folder.
 - **Direct launch:** press **Play** to launch `eonrs-boot` with GPU rendering enabled by default.
 - **Built-in Developer Tools** *(opt-in under **Settings → Developer Tools**)*: record replay sessions (`--dev-record` with **F5** frame-hash checkpoints), resume from any saved replay, verify checkpoints headless, auto-build `eonrs-boot`, and view live build/runtime output right inside the launcher.
 
@@ -68,18 +68,19 @@
 
 ### Built for mods & decomp
 - **Dispatch-table architecture:** every game function routes through a central table so mods and matched C++ from [oras-decomp](https://github.com/lovinitvernon/oras-decomp) can replace or wrap functions cleanly.
-- **Community mod browser:** browse mods from the [oras-modkit hub](https://github.com/lovinitvernon/oras-modkit), toggle them on/off, drag to set load order, and drop `.zip` mods straight into the launcher. See [docs/mods.md](docs/mods.md).
+- **Community mod browser:** browse mods from the [oras-modkit hub](https://github.com/lovinitvernon/oras-modkit), toggle them on/off, drag to set load order, and drop `.zip` mods straight into the launcher. See [docs/modding/mods.md](docs/modding/mods.md).
 
 <p align="center">
-  <img src="docs/screenshots/mods-browse.png" alt="Browsing community mods in the eonRS launcher" width="840">
+  <img src="docs/player/screenshots/mods-browse.png" alt="Browsing community mods in the eonRS launcher" width="840">
 </p>
 
 ## Quick start
 
 1. **Get your game files:** dump your own decrypted base game (`.3ds`, `.cci`, or `.cia`) and the v1.4 update (`.cia`) from your 3DS using [GodMode9](https://github.com/d0k3/GodMode9). A 3DS system font dump (`cbf_std.bcfnt.lz` or `shared_font.bin`) is optional — if omitted, eonRS automatically uses the `CFNT` font from the game's own RomFS.
 2. **Prepare the game:** open `EonRS.Launcher.exe` (from the [latest release](https://github.com/lovinitvernon/eonRS/releases/latest) or built from source), go to **Setup**, pick your base game and v1.4 update, and click **Prepare Game**.
-3. **Play:** press **Play** in the bottom bar.
-   - Want to record replays or test builds from source? Turn on **Settings → Developer Tools** to unlock the **Dev Tools** tab and quick **Dev Launch (REC)** button (see [docs/dev-play.md](docs/dev-play.md)).
+3. **Play:** install the native boot executable built from your local lift, then press **Play**. The Launcher uses `eonrs-boot.exe` next to it or the configured Cargo release output in a source checkout. **Settings** controls the initial window scale, borderless fullscreen, GPU renderer and host audio mute.
+   - Save in-game, then close the game window normally to write the native save snapshot. Close a borderless window with Alt+F4. The Launcher keeps the snapshot under `%LOCALAPPDATA%\eonRS\saves`.
+   - Want to record replays or test builds from source? Turn on **Settings → Developer Tools** to unlock the **Dev Tools** tab and quick **Dev Launch (REC)** button (see [docs/player/dev-play.md](docs/player/dev-play.md)).
 
 ## Controls
 
@@ -91,6 +92,7 @@
 | **D-Pad** | `T` / `F` / `G` / `H` (Up / Left / Down / Right) | D-Pad |
 | **Circle Pad** | Arrow keys | Left stick |
 | **Touch screen** | — | Left-click on bottom screen |
+| **Toggle borderless fullscreen** | `F11` | - |
 | **Mark checkpoint** *(Dev Record)* | `F5` | — |
 
 ## Where it's at
@@ -103,11 +105,13 @@
 | **Boot frontier** | ✅ Boot → Title → Naming → Truck → Littleroot → Route 101 → **First battle won** |
 | **Graphics** (PICA200 software + wgpu `--gpu`) | ✅ 3D scenes, lighting, geometry shaders; 28–30 fps live with `--gpu` |
 | **Live window & controls** | ✅ 60 Hz window, keyboard, gamepad, mouse touch |
-| **Launcher & Dev Tools** | ✅ Setup, mod manager/browser, direct Play, opt-in Dev Launch & replay tools |
-| **Audio (DSP)** | 🚧 Voices advance and time correctly; sample decoding & playback next |
-| **Runtime mod loading** | 🚧 Launcher manager/browser complete; runtime overlay hook pending |
+| **Launcher & Dev Tools** | ✅ Setup, mod manager/browser, direct Play, opt-in performance capture, Dev Launch and replay tools |
+| **Audio (DSP)** | PCM8/PCM16/ADPCM decoding, IIR filters and gain mixing. Host playback passed an interpreter-mode window check. Lifted packaged Play is undergoing acceptance testing. |
+| **Runtime mod loading** | 🚧 Launcher builds and mounts selected data and asset mods with the local oras-modkit builder |
 
-Up next: push the playthrough through **Birch's lab and the rival battle on Route 103**, decode DSP audio output, and continue GPU renderer polish. Full details live in [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md).
+Choose **Capture performance** beside **Play** to collect local timing evidence during normal gameplay. Close the game window to finish the capture. The Launcher shows the file location under the work directory. With automatic intake configured, the existing local registry receives the capture after exit. See the [performance investigation](docs/research/investigations/scene-performance.md) and [gameplay report workflow](docs/research/investigations/bug-lab-recovery.md).
+
+Packaged Launcher mods, fresh extraction and profile persistence passed isolated checks. Up next are packaged audio acceptance, permanent installation and live performance capture validation. See the [roadmap](docs/ROADMAP.md) for the acceptance checklist and [project state](docs/PROJECT_STATE.md) for the runtime frontier.
 
 ## How it works
 
@@ -150,6 +154,28 @@ cargo run --release -p eonrs-boot --features window -- --window --gpu
 
 Release archives (`eonRS-vX.Y.Z-win-x64.zip`, containing only the launcher and `eonrs-cli`) are built automatically by GitHub Actions when a `v*` tag is pushed.
 
+After preparing your game and running `cargo lift` with the configured inputs, run
+`./scripts/package-release.ps1 -LocalPlayer` to build a private local-player archive.
+It includes the locally lifted boot executable and a SHA-256 manifest. Keep this
+archive private and extract it to a fresh folder for install validation.
+
+For everyday use, extract the private archive and double-click `Install-eonRS.cmd`
+in File Explorer. It uses PowerShell 7, verifies package checksums and creates a
+Desktop shortcut when Windows permits it. If the default install already exists,
+the candidate goes into a separate versioned folder and the old shortcut still
+launches the prior build. Open `Play-eonRS.cmd` in the new folder to try the update.
+You can also copy the validated player folder to an unused permanent
+location under `%LOCALAPPDATA%\Programs`. Set the prepared-data folder in Launcher
+Settings if needed. If the folder includes `Play-eonRS.cmd`, right-click it in
+File Explorer and choose **Show more options → Send to → Desktop (create shortcut)**.
+For a package without that script, create the shortcut from `EonRS.Launcher.exe`.
+The Launcher continues using the current profile's save and settings locations.
+The native display supports stacked, side-by-side, top-only and bottom-only
+screen layouts.
+For isolated validation, set `EONRS_PLAYER_PROFILE` to a fresh writable directory
+before launching. It holds the test settings, mods and native save snapshot.
+Set `EONRS_DATA_DIR` explicitly to select the prepared inputs for that run.
+
 <details>
 <summary><b>Repository layout</b></summary>
 
@@ -174,7 +200,7 @@ docs/             Design notes, project state, code map, guides
 scripts/          Release packaging and Unicorn verification scripts
 ```
 
-Full ownership map: [docs/CODEMAP.md](docs/CODEMAP.md).
+Full ownership map: [docs/development/CODEMAP.md](docs/development/CODEMAP.md).
 
 </details>
 

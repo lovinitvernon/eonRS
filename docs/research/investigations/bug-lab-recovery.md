@@ -5,7 +5,7 @@ standalone record service with its own Studio workspaces. The owner rarely uses
 it and does not want to maintain a separate research application. This file
 records what the legacy implementation contains, what is worth keeping, where
 each part goes and what must happen before the legacy application is retired.
-[ROADMAP.md](../ROADMAP.md) owns the schedule; this file owns the detail.
+[ROADMAP.md](../../ROADMAP.md) owns the schedule; this file owns the detail.
 
 ## Platform surfaces
 
@@ -64,8 +64,9 @@ are never removed.
 
 ```text
 python scripts/export_obsidian_notes.py bug-lab <registry.sqlite3> <vault>/generated/bug-lab --evidence-index <archive>/evidence-index.csv --origin "<label>"
-python scripts/export_obsidian_notes.py knowledge <vault>/generated/project-knowledge --doc docs/GAME_KNOWLEDGE.md --doc docs/ROADMAP.md --doc docs/PROJECT_STATE.md --records <records.json>
+python scripts/export_obsidian_notes.py knowledge <vault>/generated/project-knowledge --doc docs/research/GAME_KNOWLEDGE.md --doc docs/ROADMAP.md --doc docs/PROJECT_STATE.md --records <records.json>
 python scripts/export_obsidian_notes.py captures <work>/performance <vault>/generated/gameplay-reports
+python scripts/export_obsidian_notes.py captures <work>/performance <vault>/generated/gameplay-reports --registry <work>/native-registry.sqlite3
 ```
 
 | Input | Status | Output |
@@ -73,13 +74,33 @@ python scripts/export_obsidian_notes.py captures <work>/performance <vault>/gene
 | Bug Lab registry | **Operational.** Run on the archived legacy registry. | Known issues, verified findings, issue and case notes with links to archived evidence, packets for unresolved issues |
 | Repository documents | **Operational.** | Copies with links between exported documents turned into vault links and other links named as repository paths |
 | Game Knowledge records | **Operational** for the legacy record format that `eonrs-cli --records-path` reads. Run on the legacy records with an origin label, pending the import audit. | One note per authored record, one table per area file, counts for the 17,818 generated clone and thunk records |
-| Native gameplay reports | **Operational** for Launcher performance captures. Tested on a synthetic capture; no real captures were present. | One report per capture (settings, record counts, present-interval median, p95 and max, VBlank range) and an index |
-| Launcher problem reports | **Planned**, once Learn intake writes schema v1 records. They will appear through the `bug-lab` view. | |
+| Native gameplay reports | **Operational** for existing capture exports and synthetic v2 intake. | One report per evidence digest with timing and settings. With `--registry`, completed identified captures produce build, run, attempt and evidence records. |
+| Launcher problem reports | **Pending packaged v2 and automatic launch-to-intake validation.** | The bulk intake groups sustained slowdown under one case and retains separately captured evidence. Other problem reports remain open. |
 
 Packets hold allowlisted fields only. Text that looks like a local path is replaced
 with `<path>` and evidence is referenced by id and hash. Review a packet before
-sharing it; free-text notes can still mention game details. Captures carry no build
-identity or ordered mod list yet, and each report says so.
+sharing it; free-text notes can still mention game details. Capture v2 records
+the executable digest, a pseudonym derived from the profile's save path, and
+the bridge's applied mod IDs in order. Capture v1 can still be rendered. It
+lacks the identity required for automated intake. Mods are identified by ID,
+so a mod edited in place needs an explicit content identity for comparison.
+
+The writer uses the registry service and schema from archived legacy revision
+`81c4739`. It creates a separate local native registry under the work root.
+Every distinct completed capture keeps its own evidence record. Copies with
+the same SHA-256 and repeated scans add no records. A slowdown lasting at
+least two consecutive 60-VBlank blocks at 20 ms/VBlank or more after startup
+matches an existing symptom from the opening investigation. The case records
+the observation without inferring the scene or root cause. The `bug-lab`
+export can render the resulting native case and sanitized packet.
+
+For a Launcher build with automatic intake, set `EONRS_CAPTURE_INTAKE_SCRIPT`
+to the local path of `scripts/export_obsidian_notes.py` before starting the
+Launcher. This configuration uses Python on PATH and the adjacent
+`scripts/bug_lab/` service. After an opt-in **Capture performance** session,
+the Launcher closes the capture and invokes `ingest-capture` against
+`<work>/native-registry.sqlite3`. Intake errors appear in the Launcher log,
+and the original capture is available for retry and Obsidian export.
 
 ## Duplicate knowledge
 

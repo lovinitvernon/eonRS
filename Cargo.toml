@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/cpal"]
 members = [
     "crates/eonrs-loader",
     "crates/eonrs-atlas",
@@ -29,6 +30,9 @@ thiserror = "2"
 toml = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }
 
 # Build scripts (eonrs-diff lifts its test functions) run optimised.
 [profile.dev.build-override]

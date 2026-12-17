@@ -1,11 +1,30 @@
 # Changelog
 
 All notable user-visible and milestone changes to eonRS are recorded here.
-Detailed engineering history lives in [docs/translator.md](docs/translator.md) and [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md).
+The engineering log and current runtime status are in [docs/history/translator.md](docs/history/translator.md) and [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md).
 
 ## Unreleased
 
 ### Added
+- Added opt-in Launcher performance captures with guest timing, window presentation intervals and renderer counters.
+- Added build and applied mod identity to Launcher captures and bulk intake into the existing gameplay evidence registry.
+- Added configurable automatic registry intake when an opt-in Launcher performance capture ends.
+- Added Atlas CLI lookup of archived AMX callsite witnesses with archive and member provenance.
+- Recovered the F11 borderless fullscreen toggle in the native player window.
+- Private local-player archives include a checksum-verifying File Explorer installer. Updates can install beside the prior build for rollback.
+- Recovered side-by-side and single-screen layouts for native Play, using the existing profile display setting and bottom-screen touch mapping.
+- Added a checksum-verified local player installer with a Desktop shortcut and existing-install protection.
+- Launcher Play builds an isolated RomFS overlay from enabled mods in the saved order when the local oras-modkit builder is installed.
+- Native boot can mount an existing oras-modkit LayeredFS RomFS tree with `--romfs-overlay`.
+- Native Play can restore a profile save snapshot and replace it on clean game-window exit. A profile override allows testing with separate saves and settings.
+- Launcher Settings can mute host audio while keeping the native game running.
+- The native Launcher applies initial window scale and borderless fullscreen. Play reports a missing boot executable before launch, and the release script can package a private player archive from a current local lift.
+- **GPU renderer speed-ups (`eonrs-cpu`, `eonrs-pica`, `eonrs-gpu`, `eonrs-runtime`)**:
+  - Added per-page write-epoch tracking in `PageMap` / `GpuMem` so `eonrs-gpu` surfaces and `eonrs-pica`'s `TextureCache` skip full-buffer guest reads and byte comparisons when pages haven't been written.
+  - Added a GPU `LoadOp::Clear` fast path for uniformly filled color and depth/stencil surfaces (`GX::MemoryFill`), `sync_for_overwrite` target discard on `GX::MemoryFill`/`GX::DMA` (skipping redundant PCIe read-backs before full clears), precomputed Morton-LUT zero-copy strided write-back tiling, and a fast tiled-RGBA8→linear-RGB8 `DisplayTransfer` path — bringing the 3D title screen from 18.16 ms to 13.61 ms/VBlank (under the 16.7 ms 60 Hz budget) and cutting truck-scene surface check + upload from 313 ms to 35 ms (8.9×).
+- **HLE DSP audio decoding & live playback (`eonrs-runtime`, `eonrs-boot`)**:
+  - Decodes PCM8, PCM16 (mono/stereo), and Nintendo DSP-ADPCM voice buffers with linear interpolation, per-voice single-pole & biquad IIR filters, 3-bus gain matrices, and `DspConfiguration` master/aux volume & output mode (`hle::dsp`, `hle::dsp_codec`).
+  - Writes mixed 160-sample stereo frames to DSP shared memory (`FinalMixSamples`) and streams them to the host audio device in `eonrs-boot --window` via `cpal` (`audio.rs`, with 32,728 Hz → device sample-rate resampling and `--mute` opt-out).
 - **Optional 3DS system font (RomFS `CFNT` fallback)**:
   - `eonrs-loader` / `eonrs-boot` now automatically extract and use the game's own RomFS `CFNT` font (`romfs/a/1/6/7`) when no 3DS `shared_font.bin` is installed, so players no longer need to dump the console's system font to boot and play. Supplying a 3DS system font remains an optional override in **Settings → System font (optional)** or `--font`.
 - **Launcher — Developer Tools & direct `eonrs-boot` launch**:

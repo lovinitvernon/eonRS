@@ -1,10 +1,10 @@
 # Mods
 
-The launcher's **Mods** page lists the mods in the mods folder, turns them on and off, sets
-their load order and shows missing dependencies and conflicts. **Play does not apply mods
-yet**: data and asset mods show as *Ready*, code mods as *Needs runtime*.
+The launcher's **Mods** page lists, enables and orders mods. Play builds and mounts
+enabled data and asset mods when `oras-mod.exe` is installed next to `eonrs-cli.exe`.
+Code mods require a separate runtime hook.
 
-![Mods page](screenshots/mods-page.png)
+![Mods page](../player/screenshots/mods-page.png)
 
 ## Where mods live
 
@@ -24,7 +24,7 @@ The enabled list and the order are saved in the launcher's settings.json
 you open Browse or press **Refresh**; nothing else is sent, and there are no ratings or
 telemetry. **Community mods are not reviewed by anyone.**
 
-![Browse view](screenshots/mods-browse.png)
+![Browse view](../player/screenshots/mods-browse.png)
 
 Each card shows the name, author, version, game, types and the hub's warnings (patches code,
 carries its own machine code, replaces files, no licence, new repository). Mods you have
@@ -40,7 +40,7 @@ only once the new package has passed; mods installed as folders are never replac
 
 For screenshots and testing, `EonRS.Launcher.exe --page mods --hub-list <resolved.json>
 --mods-dir <folder> --screenshot out.png` reads the list from a file and the mods from a
-folder for that run only (`docs/screenshots/hub-sample-resolved.json` is a sample list).
+folder for that run only (`docs/player/screenshots/hub-sample-resolved.json` is a sample list).
 The download path has local launcher unit tests (`launcher-tests/`, not tracked; `dotnet test`).
 
 ## mod.toml
@@ -87,10 +87,32 @@ list-returning ones answer with `{ mods, conflicts, dependency_problems, origina
 | `set_mod_order` | `order: [ids]` | first loads first |
 | `check_conflicts` | | `{ conflicts, dependency_problems, ok }` |
 | `install_mod` | `path` (a .zip), optional `sha256`, `replace` | refuses invalid mods and duplicate ids; with `sha256`, refuses a hash mismatch or a package over 64 MB; with `replace`, updates an installed `.zip` of the same id |
+| `build_launch_overlay` | `scratch_dir` | builds enabled mods in saved order and returns `romfs_overlay`, or null when all mods are disabled |
 
-## Applying mods (not yet)
+## Running a built RomFS mod
 
-`launch` passes the enabled mods, in order, to `eonrs_mods::apply_mods(prepared_dir,
-enabled_mods)` in `crates/eonrs-mods/src/apply.rs`. It applies nothing today. Its two marked
-plug-in points are where oras-modkit will build a RomFS overlay for Ready mods, and where the
-runtime hook API will register code patches.
+Use the existing `oras-mod build` tool to build compatible assets and data
+edits from your prepared title. For Alpha Sapphire, pass the resulting
+`luma/titles/000400000011C500/romfs` directory to native boot:
+
+```powershell
+eonrs-boot --window --romfs-overlay <built-romfs-directory>
+```
+
+The runtime mounts that tree over the prepared RomFS. Base files outside the
+overlay are read from the original directory. Omit the flag to boot without
+the overlay. The boot report's HLE call log identifies reads backed by
+overlay files when a read starts inside one.
+
+## Play with Launcher-selected mods
+
+Install a trusted local copy of the oras-modkit builder next to the player
+executables, or pass its path as `-ModBuilder` when building your private
+`-LocalPlayer` archive. Enable and order mods in the Launcher, then select
+**Play**. Each launch builds a separate overlay in the work folder and removes
+it when the game exits. The last mod in the saved order wins conflicts. Disable
+the mods and relaunch to return to the original RomFS.
+
+To use a separate player profile, set `EONRS_PLAYER_PROFILE` to its directory
+before launching. Each profile has its own settings, default mods folder, enabled
+list, precedence and saves. Existing profiles continue using their own settings.

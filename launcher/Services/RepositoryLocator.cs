@@ -39,16 +39,15 @@ public static class RepositoryLocator
 
     public static string? FindBootExecutable(string? root)
     {
-        var candidates = new List<string>
-        {
-            Path.Combine(AppContext.BaseDirectory, "eonrs-boot.exe"),
-        };
-        if (!string.IsNullOrEmpty(root))
-        {
-            var target = WorkPaths.CargoTargetDir(root);
-            candidates.Add(Path.Combine(target, "release", "eonrs-boot.exe"));
-            candidates.Add(Path.Combine(root, "target", "release", "eonrs-boot.exe"));
-        }
-        return candidates.FirstOrDefault(File.Exists);
+        var adjacent = Path.Combine(AppContext.BaseDirectory, "eonrs-boot.exe");
+        return File.Exists(adjacent) ? adjacent : FindRepositoryBootExecutable(root);
+    }
+
+    public static string? FindRepositoryBootExecutable(string? root)
+    {
+        if (string.IsNullOrEmpty(root))
+            return null;
+        var executable = Path.Combine(WorkPaths.CargoTargetDir(root), "release", "eonrs-boot.exe");
+        return File.Exists(executable) ? executable : null;
     }
 }

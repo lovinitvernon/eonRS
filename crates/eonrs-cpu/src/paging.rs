@@ -36,6 +36,10 @@ pub struct PageMap {
     /// Virtual page number -> frame index (`UNMAPPED` if none).
     table: Vec<u32>,
     frames: Vec<Box<[u8; PAGE_SIZE as usize]>>,
+    /// Per-frame write epoch (updated on every write through `frame_mut_raw`).
+    frame_gen: Vec<u64>,
+    /// Current write epoch; bumped by `advance_write_epoch`.
+    write_epoch: u64,
     /// Watched `(address, length <= 4)` ranges.
     watches: Vec<(u32, u32)>,
     /// Writes that changed a watched range, oldest first (bounded by `watch_limit`).
@@ -102,6 +106,8 @@ impl PageMap {
         Self {
             table: vec![UNMAPPED; PAGE_COUNT],
             frames: Vec::new(),
+            frame_gen: Vec::new(),
+            write_epoch: 1,
             watches: Vec::new(),
             watch_log: Vec::new(),
             watch_limit: 10_000,
@@ -317,6 +323,7 @@ impl PageMap {
             if self.table[p as usize] == UNMAPPED {
                 self.table[p as usize] = self.frames.len() as u32;
                 self.frames.push(Box::new([0; PAGE_SIZE as usize]));
+                self.frame_gen.push(self.write_epoch);
             }
         }
         self.rewatch();
@@ -411,6 +418,30 @@ impl PageMap {
         &self.frames[(f & !FLAGS) as usize]
     }
 
+    /// Bump and return the monotonic write epoch. Any subsequent write to a page stamps
+    /// its frame with `>= returned_epoch`.
+    pub fn advance_write_epoch(&mut self) -> u64 {
+        self.write_epoch += 1;
+        self.write_epoch
+    }
+
+    /// True if any page overlapping `[addr, addr + size)` is unmapped or was written at
+    /// or after `since` (an epoch returned by [`Self::advance_write_epoch`]).
+    pub fn range_written_since(&self, addr: u32, size: u32, since: u64) -> bool {
+        if size == 0 {
+            return false;
+        }
+        let first = addr >> 12;
+        let last = (addr as u64 + size as u64 - 1).min(u32::MAX as u64) as u32 >> 12;
+        for p in first..=last {
+            let e = self.table[p as usize];
+            if e == UNMAPPED || self.frame_gen[(e & !FLAGS) as usize] >= since {
+                return true;
+            }
+        }
+        false
+    }
+
     #[inline]
     fn frame_mut_raw(&mut self, addr: u32, width: u32) -> &mut [u8; PAGE_SIZE as usize] {
         let f = self.table[(addr >> 12) as usize];
@@ -420,7 +451,9 @@ impl PageMap {
         if f & READ_ONLY != 0 && !self.privileged {
             read_only_write(addr, width);
         }
-        &mut self.frames[(f & !FLAGS) as usize]
+        let idx = (f & !FLAGS) as usize;
+        self.frame_gen[idx] = self.write_epoch;
+        &mut self.frames[idx]
     }
 
     /// Whether a write of `len` bytes at `addr` touches a watched page.

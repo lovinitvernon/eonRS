@@ -757,7 +757,7 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Resolution Scale" VerticalAlignment="Center" Margin="0,8" />
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Initial Window Scale" VerticalAlignment="Center" Margin="0,8" />
                                 <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding ResolutionScales}" SelectedItem="{Binding ResolutionScale}" Margin="0,6" />
 
                                 <TextBlock Grid.Row="1" Grid.Column="0" Text="Screen Layout" VerticalAlignment="Center" Margin="0,8" />
@@ -766,17 +766,15 @@
                                 <TextBlock Grid.Row="2" Grid.Column="0" Text="Window Mode" VerticalAlignment="Center" Margin="0,8" />
                                 <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding WindowModes}" SelectedItem="{Binding WindowMode}" Margin="0,6" />
 
-                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Presentation Filter" VerticalAlignment="Center" Margin="0,8" />
-                                <ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding PresentationFilters}" SelectedItem="{Binding PresentationFilter}" Margin="0,6" />
-
                                 <TextBlock Grid.Row="4" Grid.Column="0" Text="GPU Renderer (--gpu)" VerticalAlignment="Center" Margin="0,8" />
                                 <CheckBox Grid.Row="4" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
                                           IsChecked="{Binding UseGpuRenderer}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,8"
                                           ToolTip="Shade PICA200 fragments on the GPU via wgpu (recommended for live play)" />
 
-                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Experimental Widescreen" VerticalAlignment="Center" Margin="0,8" />
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Mute Audio" VerticalAlignment="Center" Margin="0,8" />
                                 <CheckBox Grid.Row="5" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          IsChecked="{Binding ExperimentalWidescreen}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,8" />
+                                          IsChecked="{Binding MuteAudio}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,8" />
+
                             </Grid>
                         </Border>
 
@@ -1063,6 +1061,8 @@
                                     <TextBlock Text="{Binding DevLaunchButtonLabel}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
+                            <Button Content="Capture performance" Command="{Binding CapturePerformanceCommand}"
+                                    ToolTip="Play with a local timing capture. Close the game to finish." />
                             <Button Command="{Binding PlayCommand}"
                                     Padding="28,11" MinWidth="148"
                                     FontSize="14.5" FontWeight="Bold"

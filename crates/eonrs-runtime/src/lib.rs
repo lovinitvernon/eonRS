@@ -1,5 +1,5 @@
 //! Runtime for lifted ARMv6K Rust code and `oras-decomp` overrides (following
-//! `docs/translator.md`): call dispatch, the RO module loader and the HLE kernel.
+//! `docs/history/translator.md`): call dispatch, the RO module loader and the HLE kernel.
 //!
 //! The CPU/memory model lives in `eonrs-cpu` and is re-exported here, so
 //! `eonrs_runtime::{CpuState, GuestMemory, paging, vfp, media, ..}` keep working. Lifted

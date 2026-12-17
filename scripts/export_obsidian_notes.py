@@ -17,6 +17,7 @@ never removed. Edit the source, never the generated note.
 
 import argparse
 import csv
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -455,9 +456,14 @@ def export_knowledge(args):
 
 # ----------------------------------------------------------------- captures
 
-def parse_capture(path):
-    header, presents, profiles = {}, [], 0
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+FRAME_WINDOW = re.compile(r"^profile VBlank (\d+)-(\d+): (\d+\.\d+) ms/VBlank wall")
+SLOW_CASE = "native-sustained-guest-slowdown"
+
+
+def parse_capture(data):
+    header, presents, profiles, windows = {}, [], 0, {}
+    lines = data.decode("utf-8-sig", errors="replace").splitlines()
+    for line in lines:
         if line.startswith("eonrs-perf "):
             parts = line.split()
             header = {"format": " ".join(parts[:2])}
@@ -467,19 +473,30 @@ def parse_capture(path):
                              if v.lstrip("-").isdigit()})
         elif line.startswith("profile VBlank "):
             profiles += 1
-    return header, presents, profiles
+            match = FRAME_WINDOW.match(line)
+            if match:
+                lo, hi, ms = match.groups()
+                if int(lo) >= 60 and int(hi) - int(lo) == 60:
+                    windows[int(lo)] = float(ms)
+    # Two or more consecutive blocks materially above the 60 Hz budget.
+    slow = any(ms >= 20 and windows.get(lo + 60, 0) >= 20 for lo, ms in windows.items())
+    finished = bool(lines and re.fullmatch(r"capture-end exit=-?\d+", lines[-1]))
+    return header, presents, profiles, slow, finished
 
 
-def capture_note(path, digest):
-    header, presents, profiles = parse_capture(path)
+def capture_note(path, digest, header, presents, profiles, slow):
     usable = [p for p in presents if p.get("seq", 0) > 0][1:]
     intervals = sorted(p["interval_us"] for p in usable if "interval_us" in p)
     out = [frontmatter({"id": path.stem, "source": "launcher-capture", "generated": True,
                         "format": header.get("format", "unknown"), "tags": ["eonrs/gameplay-report"]}),
            f"# Gameplay report {path.stem}", banner("a Launcher performance capture", digest),
-           "> [!warning] No build identity or ordered mod list is recorded in this capture format yet.",
            "", "## Settings", "| Setting | Value |", "| --- | --- |"]
-    out += [f"| {cell(k)} | {cell(v)} |" for k, v in header.items() if k != "format"]
+    out += [f"| {cell(k)} | {cell(v)} |" for k, v in header.items() if k not in {"format", "ordered_mods_hex"}]
+    configuration = capture_configuration(header)
+    if configuration is None:
+        out.append("| Build/profile and ordered mod identity | Incomplete |")
+    else:
+        out.append(f"| Ordered mods | {cell(', '.join(configuration['ordered_mods']) or 'None')} |")
     out += ["", "## Measurements", "| Measure | Value |", "| --- | --- |",
             f"| Presentation records | {len(presents)} |", f"| Profiler records | {profiles} |"]
     if intervals:
@@ -490,26 +507,104 @@ def capture_note(path, digest):
                 f"| Present interval max (ms) | {intervals[-1] / 1000:.2f} |",
                 f"| Guest VBlank range | {min(vblanks)}–{max(vblanks)} |" if vblanks else "| Guest VBlank range | n/a |"]
     out += ["", "Sequence zero and the first interval are excluded, as in "
-            "`docs/investigations/scene-performance.md`. The capture file stays in the work folder."]
+            "`docs/research/investigations/scene-performance.md`. The capture file stays in the work folder."]
+    if slow:
+        out += ["", "Observed sustained guest slowdown, as in the opening performance investigation. "
+                "This matches a timing symptom. The capture does not identify the scene or establish the cause."]
     return "\n".join(out) + "\n", header, intervals
+
+
+def capture_configuration(header):
+    keys = ("title", "gpu", "mute", "scale", "layout", "fullscreen", "profile_sha256")
+    if not all(header.get(key) for key in keys):
+        return None
+    if any(not re.fullmatch(r"[0-9a-f]{64}", header.get(key, "")) for key in ("boot_sha256", "profile_sha256")):
+        return None
+    try:
+        mods = json.loads(bytes.fromhex(header.get("ordered_mods_hex", "")))
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(mods, list) or any(not isinstance(mod, str) for mod in mods):
+        return None
+    return {**{key: header[key] for key in keys}, "ordered_mods": mods}
+
+
+def ingest_capture(registry, path, digest, header, settings, slow):
+    from bug_lab.service import now
+
+    fingerprint = header["boot_sha256"]
+    at = now()
+    build_id = "native-" + fingerprint
+    build = dict(schema_version=1, id=build_id, executable="eonrs-boot.exe", executable_sha256=fingerprint,
+                 dependency_revision="unrecorded", patches={}, game_version=header["title"],
+                 configuration={}, notes="SHA-256 recorded by the Launcher before boot.")
+    run = dict(schema_version=1, id=digest, case_id=SLOW_CASE if slow else None, build_id=build_id,
+               configuration=settings, selected_attempt=None, created_at=at)
+    attempt = dict(schema_version=1, id=digest, run_id=digest, status="incomplete",
+                   reason="Opt-in capture awaiting review", created_at=at)
+    evidence = dict(schema_version=1, id=digest, attempt_id=digest, kind="native-performance",
+                    path=str(path.resolve()), sha256=digest, description="Launcher performance capture")
+    issue = None
+    if slow:
+        bug = dict(schema_version=1, id=SLOW_CASE, title="Sustained guest slowdown", category="performance",
+                   severity="unrated", description="Timing symptom seen in the native opening replay.",
+                   expected="Guest playback meets the VBlank budget.",
+                   actual="Two consecutive 60-VBlank windows each average at least 20 ms after startup.",
+                   reproduction=["Run the documented warm-cache opening performance replay."], status="open",
+                   history=[dict(status="open", at=at, note="Grouped by the measured timing symptom.")])
+        case = dict(schema_version=1, id=SLOW_CASE, title=bug["title"], bug_ids=[SLOW_CASE], prerequisites=[],
+                    configuration={}, instructions=bug["reproduction"], required_evidence=["native-performance"],
+                    acceptance_criteria=["Compare the same scene on the same host and build configuration."],
+                    required_verification=["automated"])
+        issue = (bug, case)
+    return registry.ingest_capture(build, run, attempt, evidence, issue)
+
+
+def ingest_completed_capture(args):
+    from bug_lab.service import BugLab
+
+    path = pathlib.Path(args.capture)
+    data = path.read_bytes()
+    header, presents, _, slow, finished = parse_capture(data)
+    settings = capture_configuration(header) if header else None
+    if not (finished and presents and settings is not None):
+        return
+    with BugLab(args.registry) as store:
+        ingest_capture(store, path, sha256_bytes(data), header, settings, slow)
 
 
 def export_captures(args):
     source = pathlib.Path(args.captures)
     out = Staging(args.target, "captures")
     rows = []
-    for path in sorted(source.glob("capture-*.txt")):
-        digest = sha256_bytes(path.read_bytes())
-        text, header, intervals = capture_note(path, digest)
-        out.write(f"reports/{path.stem}.md", text)
-        median = f"{statistics.median(intervals) / 1000:.2f}" if intervals else "n/a"
-        rows.append(f"| [[{path.stem}]] | {cell(header.get('gpu'))} | {cell(header.get('mute'))} | "
-                    f"{cell(header.get('layout'))} | {cell(header.get('mods'))} | {median} |")
+    seen = set()
+    added = 0
+    registry = nullcontext()
+    if args.registry:
+        from bug_lab.service import BugLab
+        registry = BugLab(args.registry)
+    with registry as store:
+        for path in sorted(source.glob("capture-*.txt")):
+            data = path.read_bytes()
+            digest = sha256_bytes(data)
+            header, presents, profiles, slow, finished = parse_capture(data)
+            if digest in seen or not header or (header["format"] == "eonrs-perf v2" and not finished):
+                continue
+            seen.add(digest)
+            if store and finished and presents and (settings := capture_configuration(header)) is not None:
+                added += ingest_capture(store, path, digest, header, settings, slow)
+            text, header, intervals = capture_note(path, digest, header, presents, profiles, slow)
+            out.write(f"reports/{path.stem}.md", text)
+            median = f"{statistics.median(intervals) / 1000:.2f}" if intervals else "n/a"
+            rows.append(f"| [[{path.stem}]] | {cell(header.get('gpu'))} | {cell(header.get('mute'))} | "
+                        f"{cell(header.get('layout'))} | {cell(header.get('mods'))} | {median} |")
     index = [frontmatter({"source": "launcher-capture", "generated": True, "tags": ["eonrs/index"]}),
              "# Gameplay reports", "> [!info] Generated view\n> Regenerated from Launcher performance captures.\n",
              "| Report | GPU | Muted | Layout | Mods | Median present (ms) |", "| --- | --- | --- | --- | --- | ---: |"]
     out.write("Gameplay reports.md", "\n".join(index + rows) + "\n")
     out.commit({"captures": len(rows)})
+    if args.registry:
+        print(f"New registry evidence: {added}")
 
 
 # ----------------------------------------------------------------- main
@@ -533,7 +628,12 @@ def main():
     c = sub.add_parser("captures", help="Launcher performance captures as gameplay reports")
     c.add_argument("captures")
     c.add_argument("target")
+    c.add_argument("--registry", help="Ingest identified, completed captures into a local Bug Lab registry")
     c.set_defaults(run=export_captures)
+    intake = sub.add_parser("ingest-capture", help="Ingest one completed Launcher capture")
+    intake.add_argument("capture")
+    intake.add_argument("registry")
+    intake.set_defaults(run=ingest_completed_capture)
     args = parser.parse_args()
     args.run(args)
 

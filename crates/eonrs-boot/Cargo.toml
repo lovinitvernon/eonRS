@@ -19,7 +19,7 @@ pica-sw = ["eonrs-runtime/pica-sw"]
 gpu = ["pica-sw", "eonrs-runtime/gpu"]
 # `--window`: play live in a window (winit + softbuffer, gamepads through gilrs). Needs the
 # software renderer for frames. Off by default so fault-hunting builds stay lean.
-window = ["pica-sw", "gpu", "dep:winit", "dep:softbuffer", "dep:gilrs"]
+window = ["pica-sw", "gpu", "dep:winit", "dep:softbuffer", "dep:gilrs", "dep:cpal"]
 # Developer tools, never in player builds: `--dev-record` (each `--window` session writes a
 # timestamped replay to replays/auto/, F5 marks a checkpoint) and `--verify-checkpoints`.
 dev = ["window"]
@@ -35,3 +35,4 @@ serde_json.workspace = true
 winit = { version = "0.30", optional = true }
 softbuffer = { version = "0.4", optional = true }
 gilrs = { version = "0.11", optional = true }
+cpal = { version = "0.15", optional = true }

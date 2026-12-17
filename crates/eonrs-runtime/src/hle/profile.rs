@@ -153,16 +153,16 @@ impl Snapshot {
 }
 
 impl super::Os {
-    /// Renderer totals: vertex, geometry, raster, shade, GPU wait, vertex load (zero without `pica-sw`).
-    pub(super) fn stage_totals(&self) -> [Duration; 6] {
+    /// Cumulative renderer stages (zero without `pica-sw`).
+    pub(super) fn stage_totals(&self) -> [Duration; 8] {
         #[cfg(feature = "pica-sw")]
         {
             let t = &self.pica.stats.time;
             let wait = self.pica.sink.as_ref().map_or(Duration::ZERO, |s| s.stats().wait);
-            [t.vertex, t.geometry, t.raster, t.shade, wait, t.vertex_load]
+            [t.vertex, t.geometry, t.raster, t.shade, wait, t.vertex_load, t.command_walk, t.list_finish]
         }
         #[cfg(not(feature = "pica-sw"))]
-        [Duration::ZERO; 6]
+        [Duration::ZERO; 8]
     }
 
     /// Once per VBlank: print the split of the last `every` VBlanks when the period is full.
@@ -235,6 +235,23 @@ impl super::Os {
             if presents > 0 { present / presents as f64 } else { 0.0 },
             presents,
         );
+        eprintln!(
+            "profile VBlank {}-{}: command traversal {:.2} ms/VBlank (including register work), list finish {:.2} ms/VBlank",
+            p.from_vblank, vblank, per(st(6)), per(st(7)),
+        );
+        #[cfg(feature = "pica-sw")]
+        if let Some(sink) = &self.pica.sink {
+            let stats = sink.stats();
+            let counters: Vec<_> = stats.counters.iter()
+                .filter(|(name, _)| matches!(*name,
+                    "surface uploads" | "texture uploads" | "surface check + upload ms"
+                    | "pipeline creation ms" | "pipeline cache bytes loaded" | "pipelines"
+                    | "GPU submission us" | "GPU draw encoding us" | "texture read-back us" | "pipeline cache save us"
+                ))
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect();
+            eprintln!("profile VBlank {}-{}: GPU cumulative: {}", p.from_vblank, vblank, counters.join(", "));
+        }
         p.from_vblank = vblank;
         p.at = wall;
         p.probes = probes;
