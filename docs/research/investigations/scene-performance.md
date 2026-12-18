@@ -160,6 +160,17 @@ and the worst block's vertex time from 7.28 to 6.40 ms. Triangle setup (5.79 ms)
 the larger measured target. A fully pre-decoded program, or running several vertices
 together, is the next interpreter step.
 
+### Triangle setup (2026-12-18)
+
+The profile now splits setup into batch opening (`raster::begin_batch`: render-target
+binding, texture write-back checks and lookups, lighting and combiner state) and the rest.
+In the battle scene's worst block, setup is 5.69 ms per VBlank, of which 2.87 ms is opening
+batches. Clipping no longer allocates and skips the intersection loop for triangles wholly
+inside or outside (bit-identical to the previous clipper on 1 M random triangles). Setup
+did not move measurably (5.79 to 5.69 ms; this run's vertex time, unchanged code, differed
+by 0.4 ms and the repeat mean by 1.3 ms from the previous run). Batch opening is the next
+measured target.
+
 ## Replay and player captures
 
 Run the replay probe with a lifted boot executable, configured prepared data and a new scratch directory.
