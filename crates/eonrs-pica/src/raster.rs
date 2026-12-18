@@ -137,36 +137,67 @@ impl PrimitiveAssembler {
 const EPSILON: f32 = 1e-5;
 
 /// Sutherland-Hodgman against the PICA clip volume.
-fn clip(tri: &[OutputVertex; 3]) -> Vec<OutputVertex> {
-    let planes: [fn(&Vec4) -> f32; 7] = [
-        |p| p[3] - p[0],
-        |p| p[3] + p[0],
-        |p| p[3] - p[1],
-        |p| p[3] + p[1],
-        |p| -p[2],
-        |p| p[3] + p[2],
-        |p| p[3] - EPSILON,
-    ];
-    let mut poly: Vec<OutputVertex> = tri.to_vec();
-    for plane in planes {
-        if poly.is_empty() {
+const CLIP_PLANES: [fn(&Vec4) -> f32; 7] = [
+    |p| p[3] - p[0],
+    |p| p[3] + p[0],
+    |p| p[3] - p[1],
+    |p| p[3] + p[1],
+    |p| -p[2],
+    |p| p[3] + p[2],
+    |p| p[3] - EPSILON,
+];
+
+/// Each clip plane adds at most one vertex to a convex polygon: 3 + 7.
+const CLIP_MAX: usize = 10;
+
+/// A clipped polygon, on the stack.
+pub(crate) struct Poly {
+    v: [OutputVertex; CLIP_MAX],
+    n: usize,
+}
+
+impl std::ops::Deref for Poly {
+    type Target = [OutputVertex];
+    fn deref(&self) -> &[OutputVertex] {
+        &self.v[..self.n]
+    }
+}
+
+fn clip(tri: &[OutputVertex; 3]) -> Poly {
+    let mut poly = Poly { v: [tri[0]; CLIP_MAX], n: 3 };
+    poly.v[..3].copy_from_slice(tri);
+    // Most triangles are wholly inside or wholly outside one plane: those need no
+    // intersections (the same result the loop below gives them).
+    let d: [[f32; 3]; 7] = CLIP_PLANES.map(|plane| tri.map(|v| plane(&v.pos())));
+    if d.iter().all(|d| d.iter().all(|&x| x >= 0.0)) {
+        return poly;
+    }
+    if d.iter().any(|d| d.iter().all(|&x| !(x >= 0.0))) {
+        poly.n = 0;
+        return poly;
+    }
+    let mut next = Poly { v: [tri[0]; CLIP_MAX], n: 0 };
+    for plane in CLIP_PLANES {
+        if poly.n == 0 {
             break;
         }
         if poly.iter().all(|v| plane(&v.pos()) >= 0.0) {
             continue;
         }
-        let mut next = Vec::with_capacity(poly.len() + 2);
-        for i in 0..poly.len() {
-            let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
+        next.n = 0;
+        for i in 0..poly.n {
+            let (a, b) = (&poly.v[i], &poly.v[(i + 1) % poly.n]);
             let (da, db) = (plane(&a.pos()), plane(&b.pos()));
             if da >= 0.0 {
-                next.push(*a);
+                next.v[next.n] = *a;
+                next.n += 1;
             }
             if (da >= 0.0) != (db >= 0.0) {
-                next.push(a.lerp(b, da / (da - db)));
+                next.v[next.n] = a.lerp(b, da / (da - db));
+                next.n += 1;
             }
         }
-        poly = next;
+        std::mem::swap(&mut poly, &mut next);
     }
     poly
 }
@@ -458,20 +489,23 @@ pub(crate) fn setup_triangle(pica: &mut Pica, state: &DrawState, tri: &[OutputVe
     }
     let (sx, sy, cx, cy) = state.viewport;
     let (dscale, doffset) = state.depth_map;
-    let screen: Vec<Screen> = poly
-        .iter()
-        .map(|v| {
-            let p = v.pos();
-            let inv_w = 1.0 / p[3];
-            Screen {
-                x: (p[0] * inv_w + 1.0) * sx + cx,
-                y: (p[1] * inv_w + 1.0) * sy + cy,
-                z: p[2] * inv_w * dscale + doffset,
-                inv_w,
-                attr: v.attr.map(|a| a * inv_w),
-            }
-        })
-        .collect();
+    let project = |v: &OutputVertex| {
+        let p = v.pos();
+        let inv_w = 1.0 / p[3];
+        Screen {
+            x: (p[0] * inv_w + 1.0) * sx + cx,
+            y: (p[1] * inv_w + 1.0) * sy + cy,
+            z: p[2] * inv_w * dscale + doffset,
+            inv_w,
+            attr: v.attr.map(|a| a * inv_w),
+        }
+    };
+    let first = project(&poly[0]);
+    let mut screen = [first; CLIP_MAX];
+    for (s, v) in screen.iter_mut().zip(poly.iter()).skip(1) {
+        *s = project(v);
+    }
+    let screen = &screen[..poly.len()];
 
     // Face culling on the original triangle's winding (clipping keeps it).
     let area = edge(&screen[0], &screen[1], screen[2].x, screen[2].y);
@@ -591,6 +625,59 @@ mod tests {
         v.attr[1] = y;
         v.attr[2] = -0.5;
         v
+    }
+
+    /// The clipper before its fast paths and stack arrays, kept to check them.
+    fn clip_reference(tri: &[OutputVertex; 3]) -> Vec<OutputVertex> {
+        let mut poly: Vec<OutputVertex> = tri.to_vec();
+        for plane in CLIP_PLANES {
+            if poly.is_empty() {
+                break;
+            }
+            if poly.iter().all(|v| plane(&v.pos()) >= 0.0) {
+                continue;
+            }
+            let mut next = Vec::with_capacity(poly.len() + 2);
+            for i in 0..poly.len() {
+                let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
+                let (da, db) = (plane(&a.pos()), plane(&b.pos()));
+                if da >= 0.0 {
+                    next.push(*a);
+                }
+                if (da >= 0.0) != (db >= 0.0) {
+                    next.push(a.lerp(b, da / (da - db)));
+                }
+            }
+            poly = next;
+        }
+        poly
+    }
+
+    #[test]
+    fn clip_fast_paths_match_the_reference_bit_for_bit() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut rnd = |scale: f32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            ((seed >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0) * scale
+        };
+        for n in 0..1_000_000 {
+            let scale = [0.5, 1.5, 4.0, 40.0][n % 4];
+            let tri: [OutputVertex; 3] = std::array::from_fn(|_| {
+                let mut v = OutputVertex::default();
+                for a in v.attr.iter_mut() {
+                    *a = rnd(scale);
+                }
+                v.attr[3] = rnd(scale).abs() + if n % 3 == 0 { 0.0 } else { 0.25 };
+                v
+            });
+            let (got, want) = (clip(&tri), clip_reference(&tri));
+            assert_eq!(got.len(), want.len(), "triangle {n}");
+            for (g, w) in got.iter().zip(&want) {
+                assert!(g.attr.iter().zip(&w.attr).all(|(a, b)| a.to_bits() == b.to_bits()), "triangle {n}");
+            }
+        }
     }
 
     #[test]
