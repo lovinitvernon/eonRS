@@ -128,6 +128,25 @@ host modestly, with both settings still showing some over-budget blocks.
 Interpreter repetitions varied, so the player keeps its current default.
 The replay harness accepts `--render-threads` for controlled comparisons.
 
+### Corrected lift, three scenes (2026-12-17)
+
+`scripts/measure-scene-performance.py` with the corrected windowed release (`--gpu`, all
+render threads), each scene twice (first launch fills the pipeline cache):
+
+| Scene | First mean / worst block (ms/VBlank) | Repeat mean / worst block |
+| --- | --- | --- |
+| Opening (360-540) | 30.14 / 52.03 | 20.79 / 25.21 |
+| Overworld (19800-19980) | 12.82 / 13.82 | 12.90 / 14.12 |
+| Battle (34440-34560) | 25.09 / 29.30 | 22.01 / 24.96 |
+
+The overworld holds the 16.7 ms budget; the opening and battle do not. The GPU host
+stages (draw encoding, submission, texture read-back) total about 3 ms in every scene.
+Battle's worst repeat block splits as game 3.84 + HLE 0.76 + render 19.06 ms, and render as
+vertex 7.28 (load 1.22) + setup 5.79 + batches 1.57 + list rest 4.42. CPU vertex shading
+and triangle setup are the measured targets; the guest code is not. Against the earlier
+headless field/battle pass (11.49 and 30.85 ms), battle is faster and the overworld is
+within noise.
+
 ## Replay and player captures
 
 Run the replay probe with a lifted boot executable, configured prepared data and a new scratch directory.
