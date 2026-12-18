@@ -154,15 +154,15 @@ impl Snapshot {
 
 impl super::Os {
     /// Cumulative renderer stages (zero without `pica-sw`).
-    pub(super) fn stage_totals(&self) -> [Duration; 8] {
+    pub(super) fn stage_totals(&self) -> [Duration; 9] {
         #[cfg(feature = "pica-sw")]
         {
             let t = &self.pica.stats.time;
             let wait = self.pica.sink.as_ref().map_or(Duration::ZERO, |s| s.stats().wait);
-            [t.vertex, t.geometry, t.raster, t.shade, wait, t.vertex_load, t.command_walk, t.list_finish]
+            [t.vertex, t.geometry, t.raster, t.shade, wait, t.vertex_load, t.command_walk, t.list_finish, t.batch_open]
         }
         #[cfg(not(feature = "pica-sw"))]
-        [Duration::ZERO; 8]
+        [Duration::ZERO; 9]
     }
 
     /// Once per VBlank: print the split of the last `every` VBlanks when the period is full.
@@ -211,7 +211,7 @@ impl super::Os {
             ipc.join(", ")
         );
         eprintln!(
-            "profile VBlank {}-{}: {:.2} ms/VBlank wall = game {:.2} + HLE {:.2} + thread wake {:.2} ({:.1}/VBlank) + render {:.2} [vertex {:.2} (load {:.2}), GS {:.2}, setup {:.2}, batches {:.2}, list rest {:.2}] + GX write-back {:.2} + screen decode {:.2} + hand-over {:.2} + pacing {:.2}; GPU wait {:.2} (inside render/write-back); SVCs {:.0}/VBlank; window thread: present {:.2} ms x {} frames",
+            "profile VBlank {}-{}: {:.2} ms/VBlank wall = game {:.2} + HLE {:.2} + thread wake {:.2} ({:.1}/VBlank) + render {:.2} [vertex {:.2} (load {:.2}), GS {:.2}, setup {:.2} (batch open {:.2}), batches {:.2}, list rest {:.2}] + GX write-back {:.2} + screen decode {:.2} + hand-over {:.2} + pacing {:.2}; GPU wait {:.2} (inside render/write-back); SVCs {:.0}/VBlank; window thread: present {:.2} ms x {} frames",
             p.from_vblank,
             vblank,
             per(wall_ms),
@@ -224,6 +224,7 @@ impl super::Os {
             per(vertex_load),
             per(geometry),
             per(raster - shade),
+            per(st(8)),
             per(shade),
             per(list_rest),
             per(sync),

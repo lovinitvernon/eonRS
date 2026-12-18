@@ -7,21 +7,26 @@
 /// call idiom; the movie codec at main 0x001BC6E4 calls its macroblock routines so, through
 /// `bx r4`, computed `add pc, rA, rB` jumps and conditional branches, some returning past
 /// the next instruction. `word(a)` gives the function's ARM word at `a`, or `None` outside
-/// it. The scan passes conditional branches without link (they leave LR alone) and stops,
-/// answering `None`, at anything else that may write LR or PC.
+/// it. The setting instruction is unconditional or has the jump's own condition
+/// (`addeq lr, pc, #K; beq ..`, a conditional call). The scan passes conditional branches
+/// without link (they leave LR alone) and stops, answering `None`, at anything else that
+/// may write LR or PC.
 pub fn lr_call_return(x: u32, word: impl Fn(u32) -> Option<u32>) -> Option<u32> {
+    let cond = word(x)? >> 28;
     for back in 1..=8u32 {
         let y = x.checked_sub(4 * back)?;
         let w = word(y)?;
-        let r = if w == 0xE1A0_E00F {
+        let body = w & 0x0FFF_FFFF;
+        let r = if body == 0x01A0_E00F {
             Some(y.wrapping_add(8))
-        } else if w & 0xFFFF_FF00 == 0xE28F_E000 {
+        } else if body & 0x0FFF_FF00 == 0x028F_E000 {
             Some(y.wrapping_add(8).wrapping_add(w & 0xFF))
         } else {
             None
         };
         if let Some(r) = r {
-            return (r > x).then_some(r);
+            let applies = w >> 28 == 0xE || w >> 28 == cond;
+            return (applies && r > x).then_some(r);
         }
         let conditional_branch = (w >> 25) & 7 == 0b101 && (w >> 24) & 1 == 0 && w >> 28 < 0xE;
         if !conditional_branch && may_write_lr_or_branch(w) {
@@ -78,6 +83,11 @@ mod tests {
         assert_eq!(lr_call_return(0x10, at(&[0xE1A0_E00F, 0, 0, 0, 0xE12F_FF14])), None);
         // no LR set: a tail call
         assert_eq!(lr_call_return(4, at(&[0xE1A0_0000, 0xE12F_FF14])), None);
+        // addeq lr, pc, #0xc; beq ..; cmp; addne; blne (0x10 is the return point)
+        let cond_call = [0x028F_E00C, 0x0A00_0C94, 0xE356_0000, 0x1084_4006, 0x1B00_0C91];
+        assert_eq!(lr_call_return(4, at(&cond_call)), Some(0x14));
+        // a conditional LR set does not make a jump with another condition a call
+        assert_eq!(lr_call_return(4, at(&[0x028F_E00C, 0x1A00_0C94])), None);
         // an unconditional branch in between ends the scan
         assert_eq!(lr_call_return(8, at(&[0xE28F_E004, 0xEA00_0000, 0xE12F_FF14])), None);
     }

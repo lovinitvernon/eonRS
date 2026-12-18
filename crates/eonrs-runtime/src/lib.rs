@@ -119,7 +119,7 @@ impl RuntimeCtx {
                 } else if !self.trace_entries.is_empty() && self.trace_entries.contains(&vaddr) {
                     // `--trace-entry`: also the innermost callers, to place the call.
                     let tail = &self.call_stack[self.call_stack.len().saturating_sub(10)..];
-                    eprintln!("{:>4} call 0x{vaddr:08X} r0-3 {:08X?} sp {:08X} lr {:08X} from {:08X?}", self.call_stack.len(), &cpu.r[..4], cpu.r[13], cpu.r[14], tail);
+                    eprintln!("{:>4} call 0x{vaddr:08X} r0-12 {:08X?} sp {:08X} lr {:08X} from {:08X?}", self.call_stack.len(), &cpu.r[..13], cpu.r[13], cpu.r[14], tail);
                 }
                 if self.watch_mem {
                     if let Some(p) = mem.paged.as_mut() {

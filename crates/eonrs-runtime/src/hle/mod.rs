@@ -302,7 +302,7 @@ struct ProfilePeriod {
     at: std::time::Instant,
     probes: profile::Snapshot,
     /// Renderer stage totals at the start: vertex, geometry, raster, shade, GPU wait, vertex load.
-    stages: [std::time::Duration; 8],
+    stages: [std::time::Duration; 9],
 }
 
 /// Physical address to the title's virtual address, given its linear heap base.

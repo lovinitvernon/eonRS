@@ -113,6 +113,9 @@ pub struct StageTimes {
     /// The part of `raster` spent shading batches (fragments; on the thread pool when a
     /// batch is split), the rest is triangle setup on the calling thread.
     pub shade: Duration,
+    /// The part of `raster` spent opening batches (`raster::begin_batch`: targets, texture
+    /// lookups, lighting and combiner state), the rest of setup being per triangle.
+    pub batch_open: Duration,
     /// Command traversal, including work triggered by register writes.
     pub command_walk: Duration,
     /// Final batch flush and sink end-of-list work.
@@ -733,13 +736,17 @@ impl Pica {
         let start = Instant::now();
         let (state, mut tris) = match self.batch.take() {
             Some(b) => b,
-            None => match raster::begin_batch(self, frame) {
-                Some(state) => (state, Vec::new()),
-                None => {
-                    self.stats.time.raster += start.elapsed();
-                    return;
+            None => {
+                let opened = raster::begin_batch(self, frame);
+                self.stats.time.batch_open += start.elapsed();
+                match opened {
+                    Some(state) => (state, Vec::new()),
+                    None => {
+                        self.stats.time.raster += start.elapsed();
+                        return;
+                    }
                 }
-            },
+            }
         };
         raster::setup_triangle(self, &state, tri, &mut tris);
         self.batch = Some((state, tris));
