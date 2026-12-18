@@ -29,7 +29,7 @@ The milestones run in this order. Completing native Play comes first. Recovering
 
 | Area | Recorded evidence | Open gate |
 | --- | --- | --- |
-| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. Packaged Launcher Play then ran on an isolated copy of the owner's profile and stopped at VBlank 2731, idle at the title, when the attract movie started; see the Play and Mod acceptance list. | Implement the `y2r:u` service for movie playback. Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
+| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. Packaged Launcher Play then ran on an isolated copy of the owner's profile and stopped at VBlank 2731, idle at the title, when the attract movie started; see the Play and Mod acceptance list. | Make the lifter and interpreter treat the movie codec's `add lr, pc; bx rN` as a call (`y2r:u` is implemented). Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
 | Mod | Earlier packaged play and isolated profile reload validated the RomFS overlay and saved mod order. | Repeat enabled/disabled overlay and profile persistence checks on the corrected windowed build. Legacy display and code-mod gates remain open. |
 | Renderer | Corrected-lift scenes (2026-12-17): overworld 12.9, warm opening 20.8, battle 22.0 ms/VBlank; battle's render time is mostly CPU vertex shading (7.3) and triangle setup (5.8). The known-good package completed an overworld and battle baseline. Opening worker comparisons and the remaining-list spike are recorded in the scene investigation. | Compare worker counts in overworld and battle with isolated outputs. Confirm rendering correctness and live pacing before changing defaults. |
 | Learn | Two opt-in packaged sessions (2026-12-17) were ingested automatically after exit with build, profile and mod identity, grouped under the known slowdown, and a session stop is now filed as its own known issue. | Regression budgets; Launcher-side problem reports. |
@@ -87,7 +87,16 @@ Earlier implementation and validation are recorded in the [workspace and accepta
   runner now interprets such targets instead of stopping). It then faults in DllTitle
   after three unimplemented `y2r:u` requests (`0x002B`, `0x000D`, `0x000F`); the
   interpreter reaches the same fault, and the owner's installed build stops at the
-  same frame. Remaining: the `y2r:u` service (YUV-to-RGB conversion for movies),
+  same frame. The `y2r:u` service is now implemented (`hle::y2r`: all 45 commands from
+  3dbrew, conversion into guest memory, transfer end event), and those requests no
+  longer appear as unimplemented. The fault is unchanged and is not a y2r one. The movie
+  codec at `0x001BC6E4` calls each macroblock routine with `add lr, pc, #0; bx r4`. The
+  lifter (`codegen.rs`, non-link `Bx`) and the interpreter (`interp.rs`) both treat that
+  `bx` as a tail call. When the routine returns to `0x001BC88C`, the host leaves
+  `0x001BC6E4` without running its loop or its `pop {r4-fp, ip, lr}`. Its caller
+  `0x001D69CC` then reads `[r4 + 0x18]` with the codec's `r4 = 1` (the read at `0x19`).
+  Remaining: treat a non-link `bx`/PC write after LR was set to an address inside the
+  function as a call that continues there (lifter and interpreter, then `cargo lift`),
   then the attract movie, normal Play and an audible check.
 - [ ] **Audio-enabled gameplay.** The existing release executable opened the
   default 48 kHz stereo stream and exited with Windows status `0xC0000008`

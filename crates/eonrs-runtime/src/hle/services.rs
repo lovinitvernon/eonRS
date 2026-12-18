@@ -156,7 +156,7 @@ pub struct Uds {
     pub max_nodes: u8,
 }
 
-fn copy_handles(n: u32) -> u32 {
+pub(super) fn copy_handles(n: u32) -> u32 {
     (n - 1) << 26
 }
 fn move_handles(n: u32) -> u32 {
@@ -356,6 +356,52 @@ fn cmd_name(service: &str, cmd: u32) -> Option<&'static str> {
         ("boss", 0x000A) => "GetOptoutFlag",
         ("boss", 0x002F) => "RegisterStorageEntry",
         ("boss", 0x0030) => "GetStorageEntryInfo",
+        // y2r:u (3dbrew Camera_Services#y2r:u)
+        ("y2r", 0x01) => "SetInputFormat",
+        ("y2r", 0x02) => "GetInputFormat",
+        ("y2r", 0x03) => "SetOutputFormat",
+        ("y2r", 0x04) => "GetOutputFormat",
+        ("y2r", 0x05) => "SetRotation",
+        ("y2r", 0x06) => "GetRotation",
+        ("y2r", 0x07) => "SetBlockAlignment",
+        ("y2r", 0x08) => "GetBlockAlignment",
+        ("y2r", 0x09) => "SetSpacialDithering",
+        ("y2r", 0x0A) => "GetSpacialDithering",
+        ("y2r", 0x0B) => "SetTemporalDithering",
+        ("y2r", 0x0C) => "GetTemporalDithering",
+        ("y2r", 0x0D) => "SetTransferEndInterrupt",
+        ("y2r", 0x0E) => "GetTransferEndInterrupt",
+        ("y2r", 0x0F) => "GetTransferEndEvent",
+        ("y2r", 0x10) => "SetSendingY",
+        ("y2r", 0x11) => "SetSendingU",
+        ("y2r", 0x12) => "SetSendingV",
+        ("y2r", 0x13) => "SetSendingYuv",
+        ("y2r", 0x14) => "IsFinishedSendingYuv",
+        ("y2r", 0x15) => "IsFinishedSendingY",
+        ("y2r", 0x16) => "IsFinishedSendingU",
+        ("y2r", 0x17) => "IsFinishedSendingV",
+        ("y2r", 0x18) => "SetReceiving",
+        ("y2r", 0x19) => "IsFinishedReceiving",
+        ("y2r", 0x1A) => "SetInputLineWidth",
+        ("y2r", 0x1B) => "GetInputLineWidth",
+        ("y2r", 0x1C) => "SetInputLines",
+        ("y2r", 0x1D) => "GetInputLines",
+        ("y2r", 0x1E) => "SetCoefficientParams",
+        ("y2r", 0x1F) => "GetCoefficientParams",
+        ("y2r", 0x20) => "SetStandardCoefficient",
+        ("y2r", 0x21) => "GetStandardCoefficientParams",
+        ("y2r", 0x22) => "SetAlpha",
+        ("y2r", 0x23) => "GetAlpha",
+        ("y2r", 0x24) => "SetDitheringWeightParams",
+        ("y2r", 0x25) => "GetDitheringWeightParams",
+        ("y2r", 0x26) => "StartConversion",
+        ("y2r", 0x27) => "StopConversion",
+        ("y2r", 0x28) => "IsBusyConversion",
+        ("y2r", 0x29) => "SetPackageParameter",
+        ("y2r", 0x2A) => "PingProcess",
+        ("y2r", 0x2B) => "DriverInitialize",
+        ("y2r", 0x2C) => "DriverFinalize",
+        ("y2r", 0x2D) => "GetPackageParameter",
         _ => return None,
     })
 }
@@ -1095,6 +1141,14 @@ impl Os {
             ("dsp", _) => {
                 let words: Vec<u32> = (0..=0x41).map(|i| ipc.r(mem, i)).collect();
                 let (status, normal, translate) = self.dsp_call(cmd, &words, mem, note);
+                ipc.reply(mem, cmd, &normal, &translate);
+                status
+            }
+
+            // ---- y2r:u -----------------------------------------------------------------
+            ("y2r", _) => {
+                let words: Vec<u32> = (0..=8).map(|i| ipc.r(mem, i)).collect();
+                let (status, normal, translate) = self.y2r_call(cmd, &words, mem, note);
                 ipc.reply(mem, cmd, &normal, &translate);
                 status
             }

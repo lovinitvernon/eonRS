@@ -19,6 +19,7 @@ pub mod profile;
 pub mod romfs;
 pub mod sched;
 mod services;
+pub mod y2r;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -276,6 +277,8 @@ pub struct Os {
     pub hid: hid::Hid,
     /// `nwm::UDS` local wireless state (a console with no players nearby).
     pub uds: services::Uds,
+    /// `y2r:u` YUV-to-RGB converter state.
+    pub y2r: y2r::Y2r,
     /// What the LCDs scan out, and frame dumping.
     pub display: display::Display,
     /// GPU registers written through `GSP::WriteHWRegs(WithMask)` (offset from 0x1EB00000).
@@ -374,6 +377,7 @@ impl Os {
                 h
             },
             uds: services::Uds::default(),
+            y2r: y2r::Y2r::default(),
             live: None,
             display: display::Display { dump: cfg.frame_dump.clone(), ..Default::default() },
             gpu_regs: BTreeMap::new(),
