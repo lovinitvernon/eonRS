@@ -30,7 +30,7 @@ settings, mod and recovery fixtures byte for byte.
 
 _Last updated: 2026-12-17._
 
-The corrected windowed release (Thumb corrections regenerated for the F6 table) built and ran lifted with `--gpu` and audio at 59.6 fps, 99-100% speed, to VBlank 961 with 0 lift failures. Packaged Launcher Play remains the open gate.
+The corrected windowed release (Thumb corrections regenerated for the F6 table) built and ran lifted with `--gpu` and audio at 59.6 fps, 99-100% speed, to VBlank 961 with 0 lift failures. Isolated packaged Launcher Play then stopped at VBlank 2731 when the idle title starts its attract movie: the movie needs the `y2r:u` service. Calls to addresses the function table misses are now interpreted and listed in the boot report instead of stopping the game.
 
 The packaged Launcher saved a performance capture from isolated Play. Live title and opening samples showed uneven presentation and slow guest VBlanks, with no sequence gaps or repeated handoffs in the measured windows. Controlled live overworld and audio comparisons remain open. See [scene performance](research/investigations/scene-performance.md).
 

@@ -29,10 +29,10 @@ The milestones run in this order. Completing native Play comes first. Recovering
 
 | Area | Recorded evidence | Open gate |
 | --- | --- | --- |
-| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. | Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
+| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. Packaged Launcher Play then ran on an isolated copy of the owner's profile and stopped at VBlank 2731, idle at the title, when the attract movie started; see the Play and Mod acceptance list. | Implement the `y2r:u` service for movie playback. Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
 | Mod | Earlier packaged play and isolated profile reload validated the RomFS overlay and saved mod order. | Repeat enabled/disabled overlay and profile persistence checks on the corrected windowed build. Legacy display and code-mod gates remain open. |
 | Renderer | The known-good package completed an overworld and battle baseline. Opening worker comparisons and the remaining-list spike are recorded in the scene investigation. | Compare worker counts in overworld and battle with isolated outputs. Confirm rendering correctness and live pacing before changing defaults. |
-| Learn | Synthetic v2 intake deduplicated repeated evidence and recognized a known slowdown. | Complete an opt-in packaged session and verify automatic post-exit intake, retained evidence, build/profile/mod identity, and duplicate handling. |
+| Learn | Two opt-in packaged sessions (2026-12-17) were ingested automatically after exit with build, profile and mod identity, grouped under the known slowdown, and a session stop is now filed as its own known issue. | Regression budgets; Launcher-side problem reports. |
 | Improve | Archived AMX coverage and Cycle 11 callsite witness lookup are available. | Reconcile native symbols and remaining evidence streams into the existing Atlas and Game Knowledge. Establish regression budgets. The workspace test gate passed on 2026-12-17 (150 tests). |
 
 Manual entry points are in the [README](../README.md), [scene replay and capture
@@ -76,6 +76,19 @@ Earlier implementation and validation are recorded in the [workspace and accepta
   original destination was refused. A corrupt boot payload was rejected by
   the checksum check before promotion. Permanent shortcut verification
   remains part of the installation gate.
+- [ ] **Packaged Launcher Play, isolated (2026-12-17).** The private local-player
+  archive built from the corrected lift (with the owner's installed mod builder)
+  installed into an isolated folder and passed `--check-player-build`. The packaged
+  Launcher ran on a copy of the owner's profile (`EONRS_PLAYER_PROFILE`, separate work
+  folder); the owner's 14 profile files and both installations were byte-identical
+  afterwards. Left idle at the title, the game starts its attract movie at VBlank
+  ~2700. Its decoder thread called `0x001BB000`, a function the table missed (fixed in
+  oras-decomp `3b486ff`), then `0x001BDA48`, reached by a computed jump (the boot
+  runner now interprets such targets instead of stopping). It then faults in DllTitle
+  after three unimplemented `y2r:u` requests (`0x002B`, `0x000D`, `0x000F`); the
+  interpreter reaches the same fault, and the owner's installed build stops at the
+  same frame. Remaining: the `y2r:u` service (YUV-to-RGB conversion for movies),
+  then the attract movie, normal Play and an audible check.
 - [ ] **Audio-enabled gameplay.** The existing release executable opened the
   default 48 kHz stereo stream and exited with Windows status `0xC0000008`
   during a windowed check. Three candidate mechanisms have distinct checks.
@@ -139,7 +152,7 @@ builder and the native `--romfs-overlay` path rather than a new pipeline.
 - [ ] Reproduce the lifted remaining-list spike with the new counters and validate any renderer default change across opening, title and overworld.
 - [ ] Extend controlled live replay through overworld gameplay and measure audio-to-video offset.
 - [x] Add bulk intake on the existing Bug Lab record contract. The capture export command ingests identified sessions, deduplicates by evidence SHA-256 and groups repeated sustained guest slowdown under a single issue. Verified with distinct, duplicate, incomplete and re-ingested synthetic captures.
-- [ ] Validate automatic v2 intake after opt-in play with the packaged Launcher. The configurable post-exit hook and single-capture registry command are implemented. A synthetic v2 capture imported twice produced one evidence record and one known slowdown case. The scratch win-x64 Launcher opened, but desktop control was denied before starting the capture. Establish machine-specific regression budgets. See [scene performance](research/investigations/scene-performance.md).
+- [x] Validate automatic v2 intake after opt-in play with the packaged Launcher. Two isolated packaged sessions (2026-12-17) were ingested by the post-exit hook into the work-folder registry with boot SHA-256, profile pseudonym and ordered mods, and both matched the known slowdown case. A session that ends in a runtime stop is now filed as a stability bug and case keyed by stop kind and location; repeating an ingest adds nothing. The configurable post-exit hook and single-capture registry command are implemented. A synthetic v2 capture imported twice produced one evidence record and one known slowdown case. The scratch win-x64 Launcher opened, but desktop control was denied before starting the capture. Establish machine-specific regression budgets. See [scene performance](research/investigations/scene-performance.md).
 
 Start player-facing Learn integration after Play stability is verified.
 Reuse the legacy Bug Lab build, case, evidence and verification contracts
@@ -189,7 +202,7 @@ once Learn produces comparable records.
   `oras-decomp`'s function inventory, keyed by guest address, then point the
   `knowledge` export at the imported copy and drop its legacy origin label.
 - [x] Recover the AMX pipeline from the independently preserved archive and import its corpus and Cycle 11 key-coverage summaries into `eonrs-atlas`. Verified 39 source files against the archive and ran 104 tests (103 passed, one skipped). `eonrs-cli amx-coverage-report --evidence-dir <archive>/evidence` reads the archived reports.
-- [ ] Continue AMX migration. The Atlas CLI can query archived Cycle 11 witnesses by unit and instruction offset with archive/member identity, native addresses, and original confidence fields. Native symbol reconciliation and the remaining evidence streams are open. See [GAME_KNOWLEDGE.md](research/GAME_KNOWLEDGE.md#amx-script-bytecode).
+- [ ] Continue AMX migration. The Atlas CLI can query archived Cycle 11 witnesses by unit and instruction offset with archive/member identity, native addresses, and original confidence fields. Native symbol reconciliation is done (2026-12-17): `scripts/import_amx_natives.py` records all 558 Cycle 10 native handlers, each a DllField function start in oras-decomp's table. The remaining evidence streams (Cycle 10 semantics and structures, Cycle 11 recovered structures) are open. See [GAME_KNOWLEDGE.md](research/GAME_KNOWLEDGE.md#amx-script-bytecode).
 
 | Order | Integration | Acceptance evidence | Dependency or blocker |
 | --- | --- | --- | --- |
