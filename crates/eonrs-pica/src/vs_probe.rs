@@ -90,6 +90,35 @@ impl VsProbe {
     }
 }
 
+/// A capture written by [`VsProbe::flush`] (`vs_<hash>.bin`): the unit it ran on and the
+/// vertex inputs kept, for replaying the program offline (`examples/vs_bench.rs`).
+pub fn load_capture(bytes: &[u8]) -> Option<(ShaderUnit, Vec<[Vec4; 16]>)> {
+    let mut words = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+    let mut next = || words.next();
+    let mut u = ShaderUnit::default();
+    u.entry = next()?;
+    u.bools = next()? as u16;
+    for i in &mut u.ints {
+        *i = next()?.to_le_bytes();
+    }
+    for w in u.program.iter_mut() {
+        *w = next()?;
+    }
+    for w in u.swizzles.iter_mut() {
+        *w = next()?;
+    }
+    for f in u.floats.iter_mut().flatten() {
+        *f = f32::from_bits(next()?);
+    }
+    u.refresh_descs();
+    let n = next()? as usize;
+    let mut inputs = vec![[[0.0f32; 4]; 16]; n];
+    for f in inputs.iter_mut().flatten().flatten() {
+        *f = f32::from_bits(next()?);
+    }
+    Some((u, inputs))
+}
+
 impl Drop for VsProbe {
     fn drop(&mut self) {
         self.flush();

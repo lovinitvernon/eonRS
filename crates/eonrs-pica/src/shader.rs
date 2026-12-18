@@ -87,9 +87,35 @@ impl Emitter {
     }
 }
 
+/// An operand descriptor decoded once: each source's component selectors and negation.
+#[derive(Clone, Copy)]
+struct Desc {
+    raw: u32,
+    sel: [[u8; 4]; 3],
+    neg: [bool; 3],
+}
+
+impl Desc {
+    fn decode(raw: u32) -> Self {
+        let mut d = Desc { raw, sel: [[0; 4]; 3], neg: [false; 3] };
+        for (n, (neg_bit, sel_shift)) in [(4, 5), (13, 14), (22, 23)].into_iter().enumerate() {
+            let sel = (raw >> sel_shift) & 0xFF;
+            d.neg[n] = raw >> neg_bit & 1 != 0;
+            d.sel[n] = std::array::from_fn(|c| ((sel >> (6 - 2 * c)) & 3) as u8);
+        }
+        d
+    }
+}
+
+/// Descriptors decoded by [`ShaderUnit::write_reg`]'s uploads (instructions address 128).
+const DECODED_DESCS: usize = 128;
+
 pub struct ShaderUnit {
     pub program: Vec<u32>,
     pub swizzles: Vec<u32>,
+    /// `swizzles[..128]` decoded as they are uploaded; an entry whose `raw` differs from
+    /// `swizzles` (written directly, as tests do) is decoded on use instead.
+    descs: Vec<Desc>,
     pub floats: [Vec4; 96],
     pub bools: u16,
     pub ints: [[u8; 4]; 4],
@@ -115,6 +141,7 @@ impl Default for ShaderUnit {
         Self {
             program: vec![0; PROGRAM_WORDS],
             swizzles: vec![0; PROGRAM_WORDS],
+            descs: vec![Desc::decode(0); DECODED_DESCS],
             floats: [[0.0; 4]; 96],
             bools: 0,
             ints: [[0; 4]; 4],
@@ -133,6 +160,7 @@ impl Default for ShaderUnit {
     }
 }
 
+#[derive(Clone, Copy, Default)]
 struct Frame {
     final_addr: u32,
     return_addr: u32,
@@ -140,6 +168,33 @@ struct Frame {
     increment: i32,
     loop_addr: u32,
     is_loop: bool,
+}
+
+/// The control-flow stack (calls, ifs, loops), at most 16 deep: a fixed array, so a vertex
+/// whose program branches allocates nothing.
+#[derive(Default)]
+struct Stack {
+    items: [Frame; 16],
+    len: usize,
+}
+
+impl Stack {
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn push(&mut self, f: Frame) {
+        if self.len < self.items.len() {
+            self.items[self.len] = f;
+            self.len += 1;
+        }
+    }
+    fn pop(&mut self) -> Option<Frame> {
+        self.len = self.len.checked_sub(1)?;
+        Some(self.items[self.len])
+    }
+    fn last_mut(&mut self) -> Option<&mut Frame> {
+        self.len.checked_sub(1).map(|i| &mut self.items[i])
+    }
 }
 
 struct Exec<'a> {
@@ -225,6 +280,9 @@ impl ShaderUnit {
                 if let Some(slot) = self.swizzles.get_mut(self.desc_index) {
                     *slot = value;
                 }
+                if let Some(d) = self.descs.get_mut(self.desc_index) {
+                    *d = Desc::decode(value);
+                }
                 self.desc_index += 1;
             }
             _ => {}
@@ -248,6 +306,14 @@ impl ShaderUnit {
     /// Number of input attributes (`INPUTBUFFER_CONFIG` bits 0-3, plus one).
     pub fn input_count(&self) -> usize {
         (self.input_config & 0xF) as usize + 1
+    }
+
+    /// Decode the operand descriptors again after writing `swizzles` directly (uploads
+    /// through [`ShaderUnit::write_reg`] keep them decoded).
+    pub fn refresh_descs(&mut self) {
+        for (d, &raw) in self.descs.iter_mut().zip(&self.swizzles) {
+            *d = Desc::decode(raw);
+        }
     }
 
     /// Run the program from the entry point; returns the output registers o0-o15.
@@ -282,20 +348,27 @@ impl Exec<'_> {
         }
     }
 
+    /// Descriptor `i`, decoded.
+    #[inline]
+    fn desc(&self, i: usize) -> Desc {
+        let raw = self.unit.swizzles[i];
+        match self.unit.descs.get(i) {
+            Some(d) if d.raw == raw => *d,
+            _ => Desc::decode(raw),
+        }
+    }
+
     /// Source operand `n` (0-2) with the descriptor's swizzle and negation.
-    fn operand(&self, desc: u32, n: u32, reg: u32, index: u32) -> Vec4 {
+    #[inline]
+    fn operand(&self, desc: &Desc, n: usize, reg: u32, index: u32) -> Vec4 {
         let v = self.src(reg, index);
-        let (neg_bit, sel_shift) = [(4, 5), (13, 14), (22, 23)][n as usize];
-        let sel = (desc >> sel_shift) & 0xFF;
-        let neg = desc >> neg_bit & 1 != 0;
-        std::array::from_fn(|c| {
-            let x = v[((sel >> (6 - 2 * c)) & 3) as usize];
-            if neg {
-                -x
-            } else {
-                x
-            }
-        })
+        let sel = desc.sel[n];
+        let x: Vec4 = std::array::from_fn(|c| v[sel[c] as usize]);
+        if desc.neg[n] {
+            x.map(|c| -c)
+        } else {
+            x
+        }
     }
 
     fn write(&mut self, dest: u32, desc: u32, value: Vec4) {
@@ -327,7 +400,7 @@ impl Exec<'_> {
     }
 
     fn run(&mut self, entry: u32) {
-        let mut stack: Vec<Frame> = Vec::new();
+        let mut stack = Stack::default();
         let mut pc = entry;
         for _ in 0..MAX_STEPS {
             if let Some(top) = stack.last_mut() {
@@ -351,7 +424,7 @@ impl Exec<'_> {
             let mut next = pc + 1;
             let num = instr & 0xFF;
             let dst = (instr >> 10) & 0xFFF;
-            let call = |stack: &mut Vec<Frame>, offset: u32, count: u32, ret: u32| {
+            let call = |stack: &mut Stack, offset: u32, count: u32, ret: u32| {
                 if stack.len() < 16 {
                     stack.push(Frame { final_addr: offset + count, return_addr: ret, repeat: 0, increment: 0, loop_addr: offset, is_loop: false });
                 }
@@ -441,9 +514,9 @@ impl Exec<'_> {
                     }
                 }
                 0x2E | 0x2F => {
-                    let desc = self.unit.swizzles[(instr & 0x7F) as usize];
-                    let a = self.operand(desc, 0, (instr >> 12) & 0x7F, (instr >> 19) & 3);
-                    let b = self.operand(desc, 1, (instr >> 7) & 0x1F, 0);
+                    let desc = self.desc((instr & 0x7F) as usize);
+                    let a = self.operand(&desc, 0, (instr >> 12) & 0x7F, (instr >> 19) & 3);
+                    let b = self.operand(&desc, 1, (instr >> 7) & 0x1F, 0);
                     self.cond = [compare((instr >> 24) & 7, a[0], b[0]), compare((instr >> 21) & 7, a[1], b[1])];
                 }
                 0x30..=0x3F => self.mad(instr, opcode < 0x38),
@@ -454,12 +527,13 @@ impl Exec<'_> {
     }
 
     fn arith(&mut self, instr: u32, opcode: u32, inverted: bool) {
-        let desc = self.unit.swizzles[(instr & 0x7F) as usize];
+        let d = self.desc((instr & 0x7F) as usize);
+        let desc = d.raw;
         let index = (instr >> 19) & 3;
         let (a, b) = if inverted {
-            (self.operand(desc, 0, (instr >> 14) & 0x1F, 0), self.operand(desc, 1, (instr >> 7) & 0x7F, index))
+            (self.operand(&d, 0, (instr >> 14) & 0x1F, 0), self.operand(&d, 1, (instr >> 7) & 0x7F, index))
         } else {
-            (self.operand(desc, 0, (instr >> 12) & 0x7F, index), self.operand(desc, 1, (instr >> 7) & 0x1F, 0))
+            (self.operand(&d, 0, (instr >> 12) & 0x7F, index), self.operand(&d, 1, (instr >> 7) & 0x1F, 0))
         };
         let dest = (instr >> 21) & 0x1F;
         let dot = |n: usize, a: Vec4, b: Vec4| (0..n).fold(0.0f32, |s, i| s + mul(a[i], b[i]));
@@ -500,13 +574,14 @@ impl Exec<'_> {
     }
 
     fn mad(&mut self, instr: u32, inverted: bool) {
-        let desc = self.unit.swizzles[(instr & 0x1F) as usize];
+        let d = self.desc((instr & 0x1F) as usize);
+        let desc = d.raw;
         let index = (instr >> 22) & 3;
-        let a = self.operand(desc, 0, (instr >> 17) & 0x1F, 0);
+        let a = self.operand(&d, 0, (instr >> 17) & 0x1F, 0);
         let (b, c) = if inverted {
-            (self.operand(desc, 1, (instr >> 12) & 0x1F, 0), self.operand(desc, 2, (instr >> 5) & 0x7F, index))
+            (self.operand(&d, 1, (instr >> 12) & 0x1F, 0), self.operand(&d, 2, (instr >> 5) & 0x7F, index))
         } else {
-            (self.operand(desc, 1, (instr >> 10) & 0x7F, index), self.operand(desc, 2, (instr >> 5) & 0x1F, 0))
+            (self.operand(&d, 1, (instr >> 10) & 0x7F, index), self.operand(&d, 2, (instr >> 5) & 0x1F, 0))
         };
         let r = std::array::from_fn(|i| mul(a[i], b[i]) + c[i]);
         self.write((instr >> 24) & 0x1F, desc, r);
