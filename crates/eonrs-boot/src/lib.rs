@@ -545,6 +545,9 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         rt.dispatch.register(off, f);
     }
     let registered = rt.dispatch.len();
+    if opts.exec != ExecMode::Compare {
+        rt.dispatch.set_fallback(exec::unregistered_fallback);
+    }
     let entry = image.code_bin.text.vaddr;
     let mut cpu = CpuState { tpidruro: TLS_BASE, fpscr: INITIAL_FPSCR, ..Default::default() };
     cpu.r[13] = STACK_TOP;
@@ -684,7 +687,20 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
     let hle_tail = os.log.iter().rev().take(40).rev().map(|c| call_rec(c, &map)).collect();
     let st = &exec::STATS;
     let exec_mode = match opts.exec {
-        ExecMode::Lifted => "lifted".to_string(),
+        ExecMode::Lifted => {
+            let fb = exec::FALLBACKS.lock().unwrap();
+            if fb.is_empty() {
+                "lifted".to_string()
+            } else {
+                let list: Vec<String> = fb.iter().take(20).map(|(a, n)| format!("0x{a:08X} x{n}")).collect();
+                format!(
+                    "lifted; {} unregistered call target(s) interpreted (no function-table start; add to oras-decomp extra_starts.txt): {}{}",
+                    fb.len(),
+                    list.join(", "),
+                    if fb.len() > 20 { ", ..." } else { "" }
+                )
+            }
+        }
         ExecMode::Interp => format!("interp ({} interpreted calls)", st.interpreted_calls.load(Ordering::Relaxed)),
         ExecMode::Compare => format!(
             "compare ({} calls compared; not compared: {} with a thread switch, {} with an unmap, {} past the {}-entry journal limit, {} without interpretable code)",

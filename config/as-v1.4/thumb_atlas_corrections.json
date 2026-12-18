@@ -1,11 +1,11 @@
 {
   "code_sha256": "d0e00228973241650f05a0dd01e4a2f798b23b58426521ea14195ce01caf938e",
-  "functions_sha256": "7b205e1266f26801964e548d9d5f3c4e62b27077d556464c0ac297dc2216e1a2",
+  "functions_sha256": "283573b1f87e220d0cfb364e3213c5a1392e0a24812b09febfed97be9ce4673f",
   "jump_tables_sha256": "2bd75ede6fe8e641c54cb59fb853ebe8a46cdba47514eb6879111a562307dd09",
   "counts": {
-    "arm": 647,
+    "arm": 634,
     "remaining_thumb": 542,
-    "boundary_changes": 294,
+    "boundary_changes": 289,
     "data": 2
   }
 }

@@ -93,6 +93,18 @@ static UNMAP_EPOCH: AtomicU64 = AtomicU64::new(0);
 pub fn module_tables(mode: ExecMode) -> &'static [ModuleFns] {
     let lifted = eonrs_game::modules();
     if mode == ExecMode::Lifted {
+        // The planned extents, for `unregistered_fallback` (lifted bodies are not needed).
+        let names = eonrs_game::MODULE_NAMES;
+        let mut modules: Vec<Vec<Entry>> = (0..names.len()).map(|_| Vec::new()).collect();
+        for i in eonrs_game::functions() {
+            if let Some(m) = modules.get_mut(usize::from(i.module)) {
+                m.push(Entry { off: i.addr, size: i.size, thumb: i.thumb, lifted: None });
+            }
+        }
+        for m in &mut modules {
+            m.sort_by_key(|e| e.off);
+        }
+        let _ = TABLES.set(Tables { names, modules, switch8: eonrs_game::SWITCH8_HELPERS });
         return lifted;
     }
     let infos = eonrs_game::functions();
@@ -206,6 +218,52 @@ fn interp_call(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt) {
     let f = Function { start: vaddr, thumb, code: &code, switch8 };
     if let Err(message) = run_function(&f, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
         std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("in {}: {message}", describe(vaddr, rt)) });
+    }
+}
+
+/// Largest span one fallback call interprets before running off its end (a tail call to the
+/// next address, which the interpreter hands back to the dispatcher).
+const FALLBACK_MAX_SPAN: u32 = 64 << 10;
+
+/// Unregistered call targets the lifted boot interpreted: vaddr -> calls.
+pub static FALLBACKS: std::sync::Mutex<std::collections::BTreeMap<u32, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The dispatch fallback of lifted and `--interp` runs: a call to an address where the function table has no
+/// start (a function reached only through a pointer, which the table missed) runs in the
+/// `arm_ref` interpreter from that address to the next planned start, instead of stopping
+/// the game. Its ISA is the target's Thumb bit, else that of the planned function it falls
+/// in. Every such address is counted in [`FALLBACKS`] for the boot report: each one is a
+/// function-table correction to make (oras-decomp `extra_starts.txt`).
+/// `EONRS_STRICT_TARGETS=1` keeps the old stop (`Halt::UnregisteredTarget`).
+pub fn unregistered_fallback(vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx) {
+    let start = vaddr & !1;
+    let span = TABLES.get().and_then(|t| {
+        t.modules.iter().enumerate().find_map(|(slot, m)| {
+            let base = if slot == 0 { 0 } else { rt.module_base(slot as u32) };
+            if slot != 0 && base == 0 {
+                return None;
+            }
+            let off = start.checked_sub(base)?;
+            let k = m.partition_point(|e| e.off <= off);
+            let host = m.get(k.checked_sub(1)?)?;
+            if off >= host.off + host.size.max(1) && k == m.len() {
+                return None;
+            }
+            let next = m.get(k).map_or(off + FALLBACK_MAX_SPAN, |e| e.off);
+            Some((next.min(off + FALLBACK_MAX_SPAN) - off, host.thumb))
+        })
+    });
+    let Some((len, host_thumb)) = span.filter(|_| std::env::var_os("EONRS_STRICT_TARGETS").is_none()) else {
+        std::panic::panic_any(Halt::UnregisteredTarget { vaddr });
+    };
+    *FALLBACKS.lock().unwrap().entry(start).or_insert(0) += 1;
+    let mut code = vec![0u8; len as usize];
+    mem.read_bytes(start, &mut code);
+    let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
+    let f = Function { start, thumb: vaddr & 1 != 0 || host_thumb, code: &code, switch8 };
+    if let Err(message) = run_function(&f, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
+        std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("in unregistered 0x{start:08X}: {message}") });
     }
 }
 
