@@ -465,10 +465,12 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
         // the call (Rt::resume_unlifted; the boot runner interprets the range from there).
         writeln!(
             out,
-            "            other => {{ rt.resume_unlifted({}, 0x{:X}, {thumb}, {}, cpu, mem); return; }}",
+            "            other => {{ rt.resume_unlifted({}, 0x{:X}, {thumb}, {}, {}, cpu, mem); return; }}",
             cx.abs(entry),
             end.wrapping_sub(entry),
-            if cx.reloc { "base.wrapping_add(other)" } else { "other" }
+            if cx.reloc { "base.wrapping_add(other)" } else { "other" },
+            // The caller's return address, not LR at this point (often scratch by now).
+            if opts.boot { "entry_lr" } else { "cpu.r[14] & !1" }
         )
         .unwrap();
         writeln!(out, "        }}").unwrap();

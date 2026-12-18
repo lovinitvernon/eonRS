@@ -19,7 +19,7 @@ pub type FallbackCallFn = fn(u32, &mut CpuState, &mut GuestMemory, &mut RuntimeC
 
 /// Optional handler for a lifted function's unresolved in-range jump: `(start, len, thumb,
 /// pc, ..)`, see [`eonrs_cpu::Rt::resume_unlifted`].
-pub type ResumeFn = fn(u32, u32, bool, u32, &mut CpuState, &mut GuestMemory, &mut RuntimeCtx);
+pub type ResumeFn = fn(u32, u32, bool, u32, u32, &mut CpuState, &mut GuestMemory, &mut RuntimeCtx);
 
 /// Priority-ordered dispatch table for direct and indirect guest calls.
 #[derive(Default)]
@@ -254,9 +254,9 @@ impl Rt for RuntimeCtx {
     fn current_call(&self) -> u32 {
         self.current_call
     }
-    fn resume_unlifted(&mut self, start: u32, len: u32, thumb: bool, pc: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
+    fn resume_unlifted(&mut self, start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
         match self.dispatch.resume {
-            Some(f) => f(start, len, thumb, pc, cpu, mem, self),
+            Some(f) => f(start, len, thumb, pc, entry_lr, cpu, mem, self),
             None => panic!("unexpected pc 0x{pc:08X} in function 0x{start:08X}"),
         }
     }

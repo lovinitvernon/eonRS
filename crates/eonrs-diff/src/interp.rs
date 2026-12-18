@@ -48,13 +48,14 @@ pub struct Function<'a> {
 /// Run one call of `f`; `cpu.r[14]` holds the caller's return address. Returns when the
 /// function returns; `Err` for an instruction `arm_ref` cannot execute (or `max_steps`).
 pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<(), String> {
-    run_function_at(f, f.start, cpu, mem, host, max_steps)
+    let entry_lr = cpu.r[14] & !1;
+    run_function_at(f, f.start, entry_lr, cpu, mem, host, max_steps)
 }
 
 /// [`run_function`] starting at `entry` inside `f` instead of its start (the rest of a call
-/// a lifted function could not finish; `f`'s range bounds its local jumps).
-pub fn run_function_at<H: Host>(f: &Function, entry: u32, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<(), String> {
-    let entry_lr = cpu.r[14] & !1;
+/// a lifted function could not finish; `f`'s range bounds its local jumps). `entry_lr` is
+/// the return address `f` was called with: mid-function LR may hold anything by then.
+pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<(), String> {
     let start = f.start;
     let end = start.wrapping_add(f.code.len() as u32);
     let in_fn = |a: u32| a >= start && a < end;

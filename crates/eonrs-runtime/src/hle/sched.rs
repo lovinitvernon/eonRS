@@ -335,8 +335,12 @@ impl Sched {
             Err(p) if matches!(p.downcast_ref::<Halt>(), Some(Halt::ThreadExit)) => {}
             Err(p) => {
                 let mut st = self.lock();
-                if st.payload.is_none() {
+                // A thread re-raising another's stop (taken from `payload` when it woke)
+                // ends here too: keep the first thread's record, pass the payload on.
+                if st.stop.is_none() {
                     st.stop = Some(StopInfo { thread: t.id, call_stack: rt.call_stack.clone(), last_entered: rt.last_entered, regs: Some(cpu.r) });
+                }
+                if st.payload.is_none() {
                     st.payload = Some(p);
                 }
                 self.cv.notify_all();

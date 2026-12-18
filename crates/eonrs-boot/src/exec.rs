@@ -283,7 +283,8 @@ pub static RESUMES: std::sync::Mutex<std::collections::BTreeMap<u32, u64>> =
 /// every jump resolves at run time. Counted in [`RESUMES`] for the boot report.
 /// `EONRS_STRICT_TARGETS=1` stops instead.
 #[allow(clippy::too_many_arguments)]
-pub fn resume_unlifted(start: u32, len: u32, thumb: bool, pc: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx) {
+#[allow(clippy::too_many_arguments)]
+pub fn resume_unlifted(start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx) {
     if std::env::var_os("EONRS_STRICT_TARGETS").is_some() {
         std::panic::panic_any(Halt::Interp { pc, message: format!("unexpected pc 0x{pc:08X} in lifted 0x{start:08X} (EONRS_STRICT_TARGETS)") });
     }
@@ -292,7 +293,7 @@ pub fn resume_unlifted(start: u32, len: u32, thumb: bool, pc: u32, cpu: &mut Cpu
     mem.read_bytes(start, &mut code);
     let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
     let f = Function { start, thumb, code: &code, switch8 };
-    if let Err(message) = eonrs_diff::interp::run_function_at(&f, pc, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
+    if let Err(message) = eonrs_diff::interp::run_function_at(&f, pc, entry_lr, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
         std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("resumed at 0x{pc:08X} in 0x{start:08X}: {message}") });
     }
 }
@@ -346,6 +347,9 @@ fn thread_switches(rt: &mut dyn Rt) -> u64 {
 }
 
 impl Rt for Recorder<'_> {
+    fn resume_unlifted(&mut self, start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
+        self.inner.resume_unlifted(start, len, thumb, pc, entry_lr, cpu, mem);
+    }
     fn call_vaddr(&mut self, vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
         self.record(Ok(vaddr), cpu, mem, |rt, cpu, mem| rt.call_vaddr(vaddr, cpu, mem));
     }

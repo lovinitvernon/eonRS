@@ -527,9 +527,12 @@ pub trait Rt {
     /// A lifted function reached `pc` inside its own range `[start, start + len)` where it
     /// has no block (a computed jump the lifter could not resolve, such as a relative jump
     /// table in hand-written code). The runtime may finish this call another way (the boot
-    /// runner interprets the range from `pc`); the default stops, as before.
-    fn resume_unlifted(&mut self, start: u32, len: u32, thumb: bool, pc: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
-        let _ = (len, thumb, cpu, mem);
+    /// runner interprets the range from `pc`); the default stops, as before. `entry_lr` is
+    /// the return address the function was called with: the resumed code's return to it is
+    /// a return, wherever LR points by then.
+    #[allow(clippy::too_many_arguments)]
+    fn resume_unlifted(&mut self, start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
+        let _ = (len, thumb, entry_lr, cpu, mem);
         panic!("unexpected pc 0x{pc:08X} in function 0x{start:08X}");
     }
 }
