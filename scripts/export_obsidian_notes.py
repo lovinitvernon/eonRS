@@ -529,7 +529,47 @@ def capture_configuration(header):
     return {**{key: header[key] for key in keys}, "ordered_mods": mods}
 
 
-def ingest_capture(registry, path, digest, header, settings, slow):
+def capture_exit(data):
+    lines = data.decode("utf-8-sig", errors="replace").splitlines()
+    match = re.fullmatch(r"capture-end exit=(-?\d+)", lines[-1]) if lines else None
+    return int(match.group(1)) if match else None
+
+
+def session_stop(path, exit_code):
+    """(id, kind, detail) of the stop that ended a capture's session, from the boot report the
+    same run wrote (`<work>/boot-report/boot_report.json` beside `<work>/performance/`), or
+    None. A normal end (the window closed, the game returned) or a report older than the
+    capture is no stop. The id groups equal stops: the kind, and the call target or the
+    innermost guest function."""
+    if not exit_code:
+        return None
+    report = path.parent.parent / "boot-report" / "boot_report.json"
+    if not report.exists() or abs(report.stat().st_mtime - path.stat().st_mtime) > 120:
+        return None
+    data = json.loads(report.read_text(encoding="utf-8"))
+    kind, detail = data.get("stop_kind", ""), data.get("stop_detail", "")
+    if not kind or kind == "returned" or detail == "live window closed":
+        return None
+    target = re.search(r"to (\S+:0x[0-9A-F]+)", detail) if kind == "unregistered call target" else None
+    last = data.get("last_function") or {}
+    where = target.group(1) if target else f"{last.get('module', '?')}:{last.get('offset', '?')}"
+    return "native-stop-" + re.sub(r"[^a-z0-9]+", "-", f"{kind}-{where}".lower()).strip("-"), kind, f"{detail} (in {where})"
+
+
+def stop_issue(stop, at):
+    sid, kind, detail = stop
+    bug = dict(schema_version=1, id=sid, title=f"Session stopped: {kind}", category="stability",
+               severity="unrated", description=f"The native runtime stopped the game: {detail}.",
+               expected="The session continues until the player closes the window.",
+               actual=f"{kind}: {detail}", reproduction=["Replay the captured session with the same build, profile and mods."],
+               status="open", history=[dict(status="open", at=at, note="Grouped by stop kind and location.")])
+    case = dict(schema_version=1, id=sid, title=bug["title"], bug_ids=[sid], prerequisites=[], configuration={},
+                instructions=bug["reproduction"], required_evidence=["native-performance"],
+                acceptance_criteria=["The same session passes the stop point."], required_verification=["automated"])
+    return bug, case
+
+
+def ingest_capture(registry, path, digest, header, settings, slow, stop=None):
     from bug_lab.service import now
 
     fingerprint = header["boot_sha256"]
@@ -538,7 +578,7 @@ def ingest_capture(registry, path, digest, header, settings, slow):
     build = dict(schema_version=1, id=build_id, executable="eonrs-boot.exe", executable_sha256=fingerprint,
                  dependency_revision="unrecorded", patches={}, game_version=header["title"],
                  configuration={}, notes="SHA-256 recorded by the Launcher before boot.")
-    run = dict(schema_version=1, id=digest, case_id=SLOW_CASE if slow else None, build_id=build_id,
+    run = dict(schema_version=1, id=digest, case_id=stop[0] if stop else SLOW_CASE if slow else None, build_id=build_id,
                configuration=settings, selected_attempt=None, created_at=at)
     attempt = dict(schema_version=1, id=digest, run_id=digest, status="incomplete",
                    reason="Opt-in capture awaiting review", created_at=at)
@@ -557,6 +597,8 @@ def ingest_capture(registry, path, digest, header, settings, slow):
                     acceptance_criteria=["Compare the same scene on the same host and build configuration."],
                     required_verification=["automated"])
         issue = (bug, case)
+    if stop:
+        issue = stop_issue(stop, at)
     return registry.ingest_capture(build, run, attempt, evidence, issue)
 
 
@@ -570,7 +612,7 @@ def ingest_completed_capture(args):
     if not (finished and presents and settings is not None):
         return
     with BugLab(args.registry) as store:
-        ingest_capture(store, path, sha256_bytes(data), header, settings, slow)
+        ingest_capture(store, path, sha256_bytes(data), header, settings, slow, session_stop(path, capture_exit(data)))
 
 
 def export_captures(args):
