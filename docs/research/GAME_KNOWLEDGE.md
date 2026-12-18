@@ -207,7 +207,11 @@ instruction offset.
 `GetKeyCont` handlers for one hash, kept apart). Every handler offset is a DllField
 function start in oras-decomp's table, an independent check of the registration
 research; 117 of the handlers are already matched there. Rerun the script after a
-table change.
+table change. The script also joins Cycle 11's 6,849 per-call-site witnesses (script
+unit and offset, 11 natives such as `MdlSetDirDisp` and `TalkMdlSetEye`): every
+witness's wrapper is the handler its hash names, and the one engine function they all
+call, code.bin `0x004E3870`, is a table start (unmatched, 144 bytes). Those 11 records
+carry the counts; the witnesses' key meaning is still unverified.
 
 ```text
 eonrs-cli amx-coverage-report --evidence-dir <archive>/evidence --unit shared:0 --offset 516
