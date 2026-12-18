@@ -29,7 +29,7 @@ The milestones run in this order. Completing native Play comes first. Recovering
 
 | Area | Recorded evidence | Open gate |
 | --- | --- | --- |
-| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. Packaged Launcher Play then ran on an isolated copy of the owner's profile and stopped at VBlank 2731, idle at the title, when the attract movie started; see the Play and Mod acceptance list. | Make the lifter and interpreter treat the movie codec's `add lr, pc; bx rN` as a call (`y2r:u` is implemented). Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
+| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. Packaged Launcher Play then ran on an isolated copy of the owner's profile and stopped at VBlank 2731, idle at the title, when the attract movie started; see the Play and Mod acceptance list. | Find the movie codec's remaining fault (a read of `0x00000080` in the first frame; its LR-setting calls are handled, `y2r:u` is implemented). Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
 | Mod | Earlier packaged play and isolated profile reload validated the RomFS overlay and saved mod order. | Repeat enabled/disabled overlay and profile persistence checks on the corrected windowed build. Legacy display and code-mod gates remain open. |
 | Renderer | Corrected-lift scenes (2026-12-17): overworld 12.9, warm opening 20.8, battle 22.0 ms/VBlank; battle's render time is mostly CPU vertex shading (7.3) and triangle setup (5.8). The known-good package completed an overworld and battle baseline. Opening worker comparisons and the remaining-list spike are recorded in the scene investigation. | Compare worker counts in overworld and battle with isolated outputs. Confirm rendering correctness and live pacing before changing defaults. |
 | Learn | Two opt-in packaged sessions (2026-12-17) were ingested automatically after exit with build, profile and mod identity, grouped under the known slowdown, and a session stop is now filed as its own known issue. | Regression budgets; Launcher-side problem reports. |
@@ -95,9 +95,15 @@ Earlier implementation and validation are recorded in the [workspace and accepta
   `bx` as a tail call. When the routine returns to `0x001BC88C`, the host leaves
   `0x001BC6E4` without running its loop or its `pop {r4-fp, ip, lr}`. Its caller
   `0x001D69CC` then reads `[r4 + 0x18]` with the codec's `r4 = 1` (the read at `0x19`).
-  Remaining: treat a non-link `bx`/PC write after LR was set to an address inside the
-  function as a call that continues there (lifter and interpreter, then `cargo lift`),
-  then the attract movie, normal Play and an audible check.
+  That idiom (also `add lr, pc, #K` before a computed `add pc` or a conditional branch,
+  returning past the jump) is now a call in the lifter and the interpreter
+  (`eonrs_cpu::idiom`, `b9b5f47`). Lifted code that reaches an unresolved in-range jump
+  resumes in the interpreter, and the fallback takes the caller's mode. The codec now runs
+  through its first frame's macroblocks and faults reading `0x00000080`. The pure
+  interpreter stops at the same read with the same registers and screen hash, so the
+  lifted path agrees with it; strict-target mode still stops at the first unregistered
+  target. Remaining: that fault, then the attract movie, normal Play and an audible
+  check.
 - [ ] **Audio-enabled gameplay.** The existing release executable opened the
   default 48 kHz stereo stream and exited with Windows status `0xC0000008`
   during a windowed check. Three candidate mechanisms have distinct checks.
@@ -211,7 +217,7 @@ once Learn produces comparable records.
   `oras-decomp`'s function inventory, keyed by guest address, then point the
   `knowledge` export at the imported copy and drop its legacy origin label.
 - [x] Recover the AMX pipeline from the independently preserved archive and import its corpus and Cycle 11 key-coverage summaries into `eonrs-atlas`. Verified 39 source files against the archive and ran 104 tests (103 passed, one skipped). `eonrs-cli amx-coverage-report --evidence-dir <archive>/evidence` reads the archived reports.
-- [ ] Continue AMX migration. The Atlas CLI can query archived Cycle 11 witnesses by unit and instruction offset with archive/member identity, native addresses, and original confidence fields. Native symbol reconciliation is done (2026-12-17): `scripts/import_amx_natives.py` records all 558 Cycle 10 native handlers, each a DllField function start in oras-decomp's table. The remaining evidence streams (Cycle 10 semantics and structures, Cycle 11 recovered structures) are open. See [GAME_KNOWLEDGE.md](research/GAME_KNOWLEDGE.md#amx-script-bytecode).
+- [ ] Continue AMX migration. The Atlas CLI can query archived Cycle 11 witnesses by unit and instruction offset with archive/member identity, native addresses, and original confidence fields. Native symbol reconciliation is done (2026-12-17): `scripts/import_amx_natives.py` records all 558 Cycle 10 native handlers, each a DllField function start in oras-decomp's table. All 6,849 Cycle 11 call-site witnesses agree with those records (11 natives through the engine function code.bin `0x004E3870`). The remaining evidence streams (Cycle 10 semantics and structures, Cycle 11 recovered structures) are open. See [GAME_KNOWLEDGE.md](research/GAME_KNOWLEDGE.md#amx-script-bytecode).
 
 | Order | Integration | Acceptance evidence | Dependency or blocker |
 | --- | --- | --- | --- |
