@@ -147,6 +147,19 @@ and triangle setup are the measured targets; the guest code is not. Against the 
 headless field/battle pass (11.49 and 30.85 ms), battle is faster and the overworld is
 within noise.
 
+### Vertex shader interpreter (2026-12-18)
+
+A battle replay with `EONRS_PROBE_VS_DIR` recorded 103 vertex programs: 1.59 M draws and
+210 M vertices at about 563 ns per vertex on the renderer pool. One program takes 34% of
+that time and executes 88 instructions per vertex, about 14 ns each, so the per-instruction
+work, not the arithmetic, is the cost. `examples/vs_bench.rs` replays the probe's captures
+on one thread and hashes every output bit. Decoding the operand descriptors once on upload
+and a fixed-size control stack took it from 1,524 to about 1,315 ns per vertex (-14%), with
+identical outputs. In the battle scene the repeat mean fell from 22.01 to 20.67 ms/VBlank
+and the worst block's vertex time from 7.28 to 6.40 ms. Triangle setup (5.79 ms) is now
+the larger measured target. A fully pre-decoded program, or running several vertices
+together, is the next interpreter step.
+
 ## Replay and player captures
 
 Run the replay probe with a lifted boot executable, configured prepared data and a new scratch directory.
