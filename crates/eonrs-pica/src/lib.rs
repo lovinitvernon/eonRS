@@ -116,6 +116,11 @@ pub struct StageTimes {
     /// The part of `raster` spent opening batches (`raster::begin_batch`: targets, texture
     /// lookups, lighting and combiner state), the rest of setup being per triangle.
     pub batch_open: Duration,
+    /// Parts of `batch_open`: binding the render targets, writing back targets that
+    /// textures read (and evicting what was written), looking textures up.
+    pub batch_bind: Duration,
+    pub batch_sync: Duration,
+    pub batch_textures: Duration,
     /// Command traversal, including work triggered by register writes.
     pub command_walk: Duration,
     /// Final batch flush and sink end-of-list work.

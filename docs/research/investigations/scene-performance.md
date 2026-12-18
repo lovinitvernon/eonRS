@@ -169,7 +169,11 @@ batches. Clipping no longer allocates and skips the intersection loop for triang
 inside or outside (bit-identical to the previous clipper on 1 M random triangles). Setup
 did not move measurably (5.79 to 5.69 ms; this run's vertex time, unchanged code, differed
 by 0.4 ms and the repeat mean by 1.3 ms from the previous run). Batch opening is the next
-measured target.
+measured target. Split further (window build, battle repeat, worst block): binding targets
+0.02 ms, writing back targets that textures read 1.23 ms, texture lookup 0.59 ms per VBlank.
+The GPU sink's own counter agrees: texture read-back 71.6 ms per 60 VBlanks (1.19 ms/VBlank),
+render targets copied back to guest memory for a later draw to sample. The lifter's
+subroutine-return change left this replay's final top screen unchanged (`336B04276E600812`).
 
 ## Replay and player captures
 

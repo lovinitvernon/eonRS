@@ -154,15 +154,15 @@ impl Snapshot {
 
 impl super::Os {
     /// Cumulative renderer stages (zero without `pica-sw`).
-    pub(super) fn stage_totals(&self) -> [Duration; 9] {
+    pub(super) fn stage_totals(&self) -> [Duration; 12] {
         #[cfg(feature = "pica-sw")]
         {
             let t = &self.pica.stats.time;
             let wait = self.pica.sink.as_ref().map_or(Duration::ZERO, |s| s.stats().wait);
-            [t.vertex, t.geometry, t.raster, t.shade, wait, t.vertex_load, t.command_walk, t.list_finish, t.batch_open]
+            [t.vertex, t.geometry, t.raster, t.shade, wait, t.vertex_load, t.command_walk, t.list_finish, t.batch_open, t.batch_bind, t.batch_sync, t.batch_textures]
         }
         #[cfg(not(feature = "pica-sw"))]
-        [Duration::ZERO; 9]
+        [Duration::ZERO; 12]
     }
 
     /// Once per VBlank: print the split of the last `every` VBlanks when the period is full.
@@ -237,8 +237,8 @@ impl super::Os {
             presents,
         );
         eprintln!(
-            "profile VBlank {}-{}: command traversal {:.2} ms/VBlank (including register work), list finish {:.2} ms/VBlank",
-            p.from_vblank, vblank, per(st(6)), per(st(7)),
+            "profile VBlank {}-{}: command traversal {:.2} ms/VBlank (including register work), list finish {:.2} ms/VBlank; batch open: targets {:.2}, write-back for textures {:.2}, texture lookup {:.2} ms/VBlank",
+            p.from_vblank, vblank, per(st(6)), per(st(7)), per(st(9)), per(st(10)), per(st(11)),
         );
         #[cfg(feature = "pica-sw")]
         if let Some(sink) = &self.pica.sink {

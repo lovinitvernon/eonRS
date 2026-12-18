@@ -401,6 +401,7 @@ pub(crate) fn begin_batch(pica: &mut Pica, frame: &mut Frame) -> Option<DrawStat
     }
     let replaced = pica.sink.as_ref().is_some_and(|s| s.replaces_shading());
     // A sink that shades in place of this renderer owns the targets: nothing to load.
+    let t0 = std::time::Instant::now();
     if !replaced {
         let (has_color, _) = frame.targets.bind(&fb, frame.mem);
         if !has_color {
@@ -424,6 +425,8 @@ pub(crate) fn begin_batch(pica: &mut Pica, frame: &mut Frame) -> Option<DrawStat
     if tex_config & 1 != 0 && !matches!(tex0_type, 0 | 3) {
         unsupported.push("cube/shadow texture");
     }
+    let t1 = std::time::Instant::now();
+    pica.stats.time.batch_bind += t1 - t0;
     // Textures read what earlier draws rendered: write back targets they overlap first.
     for n in (0..3).filter(|n| tex_config >> n & 1 != 0) {
         let u = Unit::from_regs(&regs, n);
@@ -434,6 +437,8 @@ pub(crate) fn begin_batch(pica: &mut Pica, frame: &mut Frame) -> Option<DrawStat
         }
     }
     pica.evict_written(frame);
+    let t2 = std::time::Instant::now();
+    pica.stats.time.batch_sync += t2 - t1;
     let units = std::array::from_fn(|n| {
         if tex_config >> n & 1 == 0 {
             return None;
@@ -441,6 +446,7 @@ pub(crate) fn begin_batch(pica: &mut Pica, frame: &mut Frame) -> Option<DrawStat
         let u = Unit::from_regs(&regs, n);
         pica.textures.get(frame.mem, u.addr, u.width, u.height, u.format).map(|t| (u, t))
     });
+    pica.stats.time.batch_textures += t2.elapsed();
     let tex2_coords = if tex_config >> 13 & 1 != 0 { sem::TC1 } else { sem::TC2 };
     // Scissor (inclusive corners; mode 3 keeps the inside, mode 1 the outside).
     let (p1, p2) = (regs[id::SCISSORTEST_POS1 as usize], regs[id::SCISSORTEST_POS2 as usize]);

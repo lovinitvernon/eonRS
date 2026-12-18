@@ -29,9 +29,9 @@ The milestones run in this order. Completing native Play comes first. Recovering
 
 | Area | Recorded evidence | Open gate |
 | --- | --- | --- |
-| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. Packaged Launcher Play then ran on an isolated copy of the owner's profile and stopped at VBlank 2731, idle at the title, when the attract movie started; see the Play and Mod acceptance list. | Make lifted `pop {pc}` / `bx lr` epilogues jump, not return, when the target is the movie codec's own return point (the attract-movie fault; interpreter side done). Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
+| Play | The corrected Alpha Sapphire table passed the isolated software-rendered VBlank 12700 replay. Earlier packages passed isolated save/relaunch and fresh extraction. The corrected windowed release built on 2026-12-17 and ran at full speed with audio to VBlank 961. Packaged Launcher Play then ran on an isolated copy of the owner's profile and stopped at VBlank 2731, idle at the title, when the attract movie started; see the Play and Mod acceptance list. | Find where lifted and `--interp` runs of the attract movie's first frame diverge (they fault at different reads since the codec's subroutine returns are handled). Validate packaged Launcher Play, audible music and effects, and audio/video cadence. Complete permanent installation and update/rollback acceptance separately from the working player. |
 | Mod | Earlier packaged play and isolated profile reload validated the RomFS overlay and saved mod order. | Repeat enabled/disabled overlay and profile persistence checks on the corrected windowed build. Legacy display and code-mod gates remain open. |
-| Renderer | Corrected-lift scenes (2026-12-17): overworld 12.9, warm opening 20.8, battle 22.0 ms/VBlank; battle's render time is mostly CPU vertex shading (7.3) and triangle setup (5.8). The shader interpreter is 14% faster with identical outputs (2026-12-18): battle 20.7 ms/VBlank, vertex 6.4; triangle setup is now the larger target, and half of it (2.9 of 5.7 ms) is opening batches (2026-12-18). The known-good package completed an overworld and battle baseline. Opening worker comparisons and the remaining-list spike are recorded in the scene investigation. | Compare worker counts in overworld and battle with isolated outputs. Confirm rendering correctness and live pacing before changing defaults. |
+| Renderer | Corrected-lift scenes (2026-12-17): overworld 12.9, warm opening 20.8, battle 22.0 ms/VBlank; battle's render time is mostly CPU vertex shading (7.3) and triangle setup (5.8). The shader interpreter is 14% faster with identical outputs (2026-12-18): battle 20.7 ms/VBlank, vertex 6.4; triangle setup is now the larger target, and half of it (2.9 of 5.7 ms) is opening batches (2026-12-18), mostly (1.2 ms) reading render targets back from the GPU when a later draw samples them; sampling those surfaces on the GPU is the next target. The known-good package completed an overworld and battle baseline. Opening worker comparisons and the remaining-list spike are recorded in the scene investigation. | Compare worker counts in overworld and battle with isolated outputs. Confirm rendering correctness and live pacing before changing defaults. |
 | Learn | Two opt-in packaged sessions (2026-12-17) were ingested automatically after exit with build, profile and mod identity, grouped under the known slowdown, and a session stop is now filed as its own known issue. The Launcher now files a capture without setup (the local-player package ships the intake under `learn\`), and `scripts/owner.ps1 automate|review|learn|update` runs the automation, shows what it found, refreshes the vault and installs a new build beside the current one. | Regression budgets; Launcher-side problem reports. |
 | Improve | Archived AMX coverage and Cycle 11 callsite witness lookup are available. | Reconcile native symbols and remaining evidence streams into the existing Atlas and Game Knowledge. Establish regression budgets. The workspace test gate passed on 2026-12-17 (150 tests). |
 
@@ -109,10 +109,15 @@ Earlier implementation and validation are recorded in the [workspace and accepta
   with `sp` 16 bytes low and a subroutine's registers: the codec calls its own
   subroutines by setting LR and jumping, and a `pop {pc}` / `bx lr` to such a return
   point is taken for the whole function's return. The interpreter now follows those out
-  of a fallback span in the same frame (`5ba06b7`); lifted `pop {.., pc}` epilogues still
-  return unconditionally. Remaining: in `codegen.rs`, a popped or LR target in the
-  function's range is a local jump and another non-`entry_lr` target continues
-  (resume), then `cargo lift`; then the attract movie, normal Play and an audible check.
+  of a fallback span in the same frame (`5ba06b7`). The lifter and the interpreter now take
+  a `pop {.., pc}` / `ldr pc, [sp]` to an address in the function other than the caller's
+  return address as a local jump, and `--interp` follows out-of-span returns as well
+  (2026-12-18, with regression tests; rustc needs `RUST_MIN_STACK`, set in
+  `.cargo/config.toml`, for the larger lifted functions). The decoder now calls its
+  macroblock routine 969 times (386 before) and the read of `0x80` is gone, but the first
+  frame still faults, and the two modes now disagree: lifted reads `0x209C4820` (lr
+  `0x001BCFEC`), `--interp` reads `0x40` (lr `0x00132100`). Remaining: that divergence,
+  then the attract movie, normal Play and an audible check.
 - [ ] **Audio-enabled gameplay.** The existing release executable opened the
   default 48 kHz stereo stream and exited with Windows status `0xC0000008`
   during a windowed check. Three candidate mechanisms have distinct checks.
