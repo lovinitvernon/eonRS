@@ -4690,6 +4690,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (60 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 854 script call sites in 69 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -11544,6 +11550,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (252 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 451 script call sites in 122 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -11682,6 +11694,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (64 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 312 script call sites in 305 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -12004,6 +12022,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (60 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 599 script call sites in 299 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -12832,6 +12856,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (160 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 596 script call sites in 298 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -13292,6 +13322,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (60 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 854 script call sites in 153 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -13844,6 +13880,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (132 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 455 script call sites in 82 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -20376,6 +20418,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (152 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 581 script call sites in 102 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -20422,6 +20470,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (184 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 322 script call sites in 300 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -20606,6 +20660,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (172 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 1210 script call sites in 102 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },
@@ -20652,6 +20712,12 @@
      "kind": "static_cross_check",
      "reference": "oras-decomp config/as-v1.4/functions.csv",
      "description": "The handler offset is a DllField function start (188 bytes)."
+    },
+    {
+     "kind": "static_callsite_witnesses",
+     "reference": "evidence/cycle11-structure/extended-cross-layer-key-witnesses.jsonl",
+     "description": "Cycle 11: 615 script call sites in 300 unit(s) reach this handler under its hash, each through the engine function(s) code.bin 0x004E3870 (function-table starts). Their key meaning is unverified.",
+     "sha256": "e65c4a8fcc2fcf14cccabc11af4e991d3df4ec95ce7d3c66f60d603d46244c13"
     }
    ]
   },

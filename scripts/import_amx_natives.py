@@ -11,6 +11,12 @@ with oras-decomp's function table and ledger (`config/as-v1.4/functions.csv`,
 `MAPPED` (a verified registrar path whose install stays conditional) or `CONFLICTING` (two
 handlers for one hash, kept apart as Cycle 10 does). A handler that is not a table start
 stops the import: the join is the check. Names and addresses only; no game bytes.
+
+Cycle 11's per-call-site witnesses (`cycle11-structure/extended-cross-layer-key-witnesses.jsonl`:
+script unit and instruction offset, native identity, wrapper, engine call) are joined too: a
+witness whose wrapper is not the handler its identity's record names, or whose engine call
+target is not a code.bin function start, stops the import. Each record with witnesses gets
+their count and its engine functions.
 """
 import argparse
 import csv
@@ -21,6 +27,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = "cycle10-registration/conditional-native-bindings.json"
+WITNESSES = "cycle11-structure/extended-cross-layer-key-witnesses.jsonl"
 OUT = REPO / "config/as-v1.4/knowledge/records/amx_natives.json"
 
 
@@ -41,6 +48,22 @@ def main():
         m = re.fullmatch(r"DllField:0x([0-9A-F]{8})", r[0]) if r else None
         if m:
             matched[int(m.group(1), 16)] = r[1]
+
+    code = {int(r[1], 16): r for r in csv.reader(table_path.open(encoding="utf-8")) if r and r[0] == "code.bin"}
+    wraw = (a.evidence / WITNESSES).read_bytes()
+    wsha = hashlib.sha256(wraw).hexdigest()
+    handlers = {}
+    for b in bindings:
+        handlers.setdefault(b["hash_identity"], set()).add(b["handler_file_offset"])
+    sites = {}
+    for line in wraw.decode("utf-8").splitlines():
+        w = json.loads(line)
+        if w["wrapper"] not in handlers.get(w["identity"], ()):
+            raise SystemExit(f"witness {w['unit']}+{w['offset']}: wrapper 0x{w['wrapper']:X} is not a handler of {w['identity']}")
+        if w["engine"] not in code:
+            raise SystemExit(f"witness {w['unit']}+{w['offset']}: engine 0x{w['engine']:08X} is not a code.bin function start")
+        n, units, engines = sites.get(w["wrapper"], (0, set(), set()))
+        sites[w["wrapper"]] = (n + 1, units | {w["unit"]}, engines | {w["engine"]})
 
     records, seen = [], set()
     for b in sorted(bindings, key=lambda b: (b["name"], b["handler_file_offset"])):
@@ -88,12 +111,19 @@ def main():
                 {"kind": "static_cross_check", "reference": "oras-decomp config/as-v1.4/functions.csv",
                  "description": f"The handler offset is a DllField function start ({row[3]} bytes)"
                                 + (f", matched as {matched[off]}" if off in matched else "") + "."},
-            ],
+            ] + ([{
+                "kind": "static_callsite_witnesses", "reference": f"evidence/{WITNESSES}",
+                "description": (f"Cycle 11: {sites[off][0]} script call sites in {len(sites[off][1])} unit(s) reach this "
+                                f"handler under its hash, each through the engine function(s) "
+                                + ", ".join(f"code.bin 0x{e:08X}" for e in sorted(sites[off][2]))
+                                + " (function-table starts). Their key meaning is unverified."),
+                "sha256": wsha}] if off in sites else []),
         })
     a.out.write_text(json.dumps({"schema_version": 1, "records": records}, indent=1) + "\n", encoding="utf-8", newline="\n")
     statuses = {s: sum(r["status"] == s for r in records) for s in ("MAPPED", "CONFLICTING")}
     print(f"{a.out.relative_to(REPO).as_posix()}: {len(records)} records {statuses}; "
-          f"{sum(1 for r in records if r['address']['value'] in matched)} handlers already matched in oras-decomp")
+          f"{sum(1 for r in records if r['address']['value'] in matched)} handlers already matched in oras-decomp; "
+          f"{sum(v[0] for v in sites.values())} call-site witnesses on {len(sites)} handlers")
 
 
 if __name__ == "__main__":
