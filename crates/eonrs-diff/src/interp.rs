@@ -56,6 +56,22 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
 /// a lifted function could not finish; `f`'s range bounds its local jumps). `entry_lr` is
 /// the return address `f` was called with: mid-function LR may hold anything by then.
 pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<(), String> {
+    run_span(f, entry, entry_lr, cpu, mem, host, max_steps, false).map(|_| ())
+}
+
+/// [`run_function_at`] for a span of hand-written code cut out of a larger routine (the
+/// boot's fallback and resume): an ARM `bx lr`, `mov pc, lr` or `pop {.., pc}` whose
+/// target is neither `entry_lr` nor inside `f` is not a return there but a jump (the code
+/// calls its own subroutines by setting LR and jumping), so it stops with `Ok(Some(target))`
+/// (bit 0 = Thumb) for the caller to go on interpreting at `target` in the same frame.
+/// `Ok(None)`: the function returned or tail-called.
+#[allow(clippy::too_many_arguments)]
+pub fn run_function_from<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<Option<u32>, String> {
+    run_span(f, entry, entry_lr, cpu, mem, host, max_steps, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_span<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64, leave: bool) -> Result<Option<u32>, String> {
     let start = f.start;
     let end = start.wrapping_add(f.code.len() as u32);
     let in_fn = |a: u32| a >= start && a < end;
@@ -77,7 +93,7 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
             // there (a tail-merge into the next function), so it is a tail call, as the
             // lifter emits it.
             host.call(end, cpu, mem);
-            return Ok(());
+            return Ok(None);
         }
         if cpu.thumb {
             let h = half(pc).ok_or_else(|| format!("Thumb PC 0x{pc:08X} outside function 0x{start:08X}..0x{end:08X}"))?;
@@ -92,7 +108,7 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
                 if eval_cond(((h >> 8) & 0xF) as u8, cpu) {
                     let target = pc.wrapping_add(4).wrapping_add(((h as u8 as i8 as i32) << 1) as u32);
                     if branch(target, true, f, cpu, mem, host, entry_lr) {
-                        return Ok(());
+                        return Ok(None);
                     }
                 } else {
                     cpu.r[15] = pc + 2;
@@ -103,7 +119,7 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
             if h & 0xF800 == 0xE000 {
                 let target = pc.wrapping_add(4).wrapping_add(((((h & 0x7FF) as i32) << 21) >> 20) as u32);
                 if branch(target, true, f, cpu, mem, host, entry_lr) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 continue;
             }
@@ -156,7 +172,7 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
                         cpu.r[15] = pc + 2;
                     }
                 } else if indirect(raw, true, rm == 14, f, cpu, mem, host, entry_lr) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 continue;
             }
@@ -180,14 +196,14 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
                     host.block(target);
                     continue;
                 }
-                return Ok(());
+                return Ok(None);
             }
             if hi_pc {
                 let target = cpu.r[15] & !1;
                 cpu.r[15] = target;
                 let from_lr = (h >> 3) & 0xF == 14;
                 if data_pc_write(target, from_lr, f, cpu, mem, host, entry_lr) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 continue;
             }
@@ -250,10 +266,10 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
                 // a call by the LR-setting idiom, as the lifter reads it
                 host.call(target, cpu, mem);
                 if lr_continue(ret, f, cpu, mem, host) {
-                    return Ok(());
+                    return Ok(None);
                 }
             } else if branch(target, false, f, cpu, mem, host, entry_lr) {
-                return Ok(());
+                return Ok(None);
             }
             continue;
         }
@@ -272,10 +288,13 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
                 cpu.thumb = raw & 1 != 0;
                 host.call(raw & if cpu.thumb { !1 } else { !3 }, cpu, mem);
                 if lr_continue(ret, f, cpu, mem, host) {
-                    return Ok(());
+                    return Ok(None);
                 }
+            } else if leave && rm == 14 && raw & !1 != entry_lr && !(raw & 1 == 0 && !f.thumb && in_fn(raw & !3)) {
+                cpu.r[15] = raw;
+                return Ok(Some(raw));
             } else if indirect(raw, false, rm == 14, f, cpu, mem, host, entry_lr) {
-                return Ok(());
+                return Ok(None);
             }
             continue;
         }
@@ -346,14 +365,14 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
             let target = cpu.r[15] & if cpu.thumb { !1 } else { !3 };
             host.call(target, cpu, mem);
             if lr_continue(ret, f, cpu, mem, host) {
-                return Ok(());
+                return Ok(None);
             }
             continue;
         }
         if ldm_pc {
             let target = cpu.r[15] & if cpu.thumb { !1 } else { !3 };
             cpu.r[15] = target;
-            return Ok(());
+            return Ok(None);
         }
         if ldr_pc {
             let target = cpu.r[15] & if cpu.thumb { !1 } else { !3 };
@@ -365,18 +384,24 @@ pub fn run_function_at<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &m
                 continue;
             }
             let rn = (w >> 16) & 0xF;
+            if leave && rn == 13 && target != entry_lr {
+                return Ok(Some(target | u32::from(cpu.thumb)));
+            }
             if rn == 13 || target == entry_lr {
-                return Ok(());
+                return Ok(None);
             }
             host.call(target, cpu, mem);
-            return Ok(());
+            return Ok(None);
         }
         if dp_pc {
             let target = cpu.r[15] & !3;
             cpu.r[15] = target;
             let from_lr = op27_25 == 0b000 && w & 0x10 == 0 && w & 0xF == 14;
+            if leave && from_lr && target != entry_lr && !in_fn(target) {
+                return Ok(Some(target));
+            }
             if data_pc_write(target, from_lr, f, cpu, mem, host, entry_lr) {
-                return Ok(());
+                return Ok(None);
             }
             continue;
         }

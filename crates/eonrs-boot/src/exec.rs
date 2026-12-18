@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 
 use eonrs_cpu::paging::JournalEntry;
 use eonrs_cpu::{CpuState, GuestMemory, Halt, LiftedFn, ModuleFns, Rt};
-use eonrs_diff::interp::{run_function, Function, Host};
+use eonrs_diff::interp::{run_function, run_function_from, Function, Host};
 
 /// How guest code runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -242,7 +242,18 @@ pub fn unregistered_fallback(vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemo
     // (a derived entry: 0x001C0B86 inside the codec routine at 0x001C0B84), so the span
     // ends at the next planned start in the same mode.
     let thumb = vaddr & 1 != 0 || cpu.thumb;
-    let span = TABLES.get().and_then(|t| {
+    let Some(len) = span_at(start, thumb, rt).filter(|_| std::env::var_os("EONRS_STRICT_TARGETS").is_none()) else {
+        std::panic::panic_any(Halt::UnregisteredTarget { vaddr });
+    };
+    *FALLBACKS.lock().unwrap().entry(start).or_insert(0) += 1;
+    let entry_lr = cpu.r[14] & !1;
+    run_frame(start, len, thumb, start, entry_lr, cpu, mem, rt, "unregistered");
+}
+
+/// Bytes from `start` to the next planned start in the same mode (at most
+/// [`FALLBACK_MAX_SPAN`]), when `start` lies in a module's code.
+fn span_at(start: u32, thumb: bool, rt: &mut eonrs_runtime::RuntimeCtx) -> Option<u32> {
+    TABLES.get().and_then(|t| {
         t.modules.iter().enumerate().find_map(|(slot, m)| {
             let base = if slot == 0 { 0 } else { rt.module_base(slot as u32) };
             if slot != 0 && base == 0 {
@@ -255,22 +266,48 @@ pub fn unregistered_fallback(vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemo
                 return None;
             }
             let next = m[k..].iter().find(|e| e.thumb == thumb).map_or(off + FALLBACK_MAX_SPAN, |e| e.off);
-            Some((next.min(off + FALLBACK_MAX_SPAN) - off, host.thumb))
+            Some(next.min(off + FALLBACK_MAX_SPAN) - off)
         })
-    });
-    let Some((len, host_thumb)) = span.filter(|_| std::env::var_os("EONRS_STRICT_TARGETS").is_none()) else {
-        std::panic::panic_any(Halt::UnregisteredTarget { vaddr });
-    };
-    *FALLBACKS.lock().unwrap().entry(start).or_insert(0) += 1;
-    let mut code = vec![0u8; len as usize];
-    mem.read_bytes(start, &mut code);
+    })
+}
+
+/// Interpret one call of hand-written code from `pc` in `[start, start + len)`, following
+/// its jumps out of the span (a `bx lr` / `pop {pc}` to a subroutine's return point that
+/// lies past the span) in the same frame until it returns to `entry_lr` or tail-calls.
+#[allow(clippy::too_many_arguments)]
+fn run_frame(start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx, what: &str) {
     let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
-    let _ = host_thumb;
-    let f = Function { start, thumb, code: &code, switch8 };
-    if let Err(message) = run_function(&f, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
-        std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("in unregistered 0x{start:08X}: {message}") });
+    let (mut start, mut len, mut thumb, mut pc) = (start, len, thumb, pc);
+    loop {
+        let mut code = vec![0u8; len as usize];
+        mem.read_bytes(start, &mut code);
+        let f = Function { start, thumb, code: &code, switch8 };
+        match run_function_from(&f, pc, entry_lr, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
+            Ok(None) => return,
+            Ok(Some(next)) => {
+                thumb = next & 1 != 0;
+                pc = next & !1;
+                start = pc;
+                *JUMPS_OUT.lock().unwrap().entry(pc).or_insert(0) += 1;
+                match span_at(pc, thumb, rt) {
+                    Some(l) => len = l,
+                    None => {
+                        // Not code the table knows: let the dispatcher take it as before.
+                        cpu.thumb = thumb;
+                        rt.call_vaddr(pc | u32::from(thumb), cpu, mem);
+                        return;
+                    }
+                }
+            }
+            Err(message) => std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("{what} 0x{start:08X}: {message}") }),
+        }
     }
 }
+
+/// Jumps out of an interpreted span that were not returns (the hand-written code's own
+/// subroutine returns), followed in the same frame: target -> times.
+pub static JUMPS_OUT: std::sync::Mutex<std::collections::BTreeMap<u32, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Unresolved in-range jumps of lifted functions the boot interpreted: pc -> times.
 pub static RESUMES: std::sync::Mutex<std::collections::BTreeMap<u32, u64>> =
@@ -289,13 +326,7 @@ pub fn resume_unlifted(start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32
         std::panic::panic_any(Halt::Interp { pc, message: format!("unexpected pc 0x{pc:08X} in lifted 0x{start:08X} (EONRS_STRICT_TARGETS)") });
     }
     *RESUMES.lock().unwrap().entry(pc).or_insert(0) += 1;
-    let mut code = vec![0u8; len as usize];
-    mem.read_bytes(start, &mut code);
-    let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
-    let f = Function { start, thumb, code: &code, switch8 };
-    if let Err(message) = eonrs_diff::interp::run_function_at(&f, pc, entry_lr, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
-        std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("resumed at 0x{pc:08X} in 0x{start:08X}: {message}") });
-    }
+    run_frame(start, len, thumb, pc, entry_lr, cpu, mem, rt, "resumed in");
 }
 
 /// One call or SVC the lifted body made, for replay into the interpreted run.
