@@ -35,7 +35,7 @@ archive; its README explains how.
 | Python knowledge service (index, search, assess, Progress Atlas classifier, battle-session view) | **Historical.** Reads the legacy recompiler's COFF archive and Bug Lab sessions. Not ported, and it will not be restored as a second store. | legacy `tools/game_knowledge/` |
 | World Atlas map catalog | **Historical, reusable.** Bounded GARC/LZ readers and a generated local catalog. Recovery candidate for the modding Studio. | legacy `tools/world_atlas/` |
 | Studio knowledge browsers | **Historical.** Replaced by generated vault notes. | legacy `editor/studio/` |
-| AMX script bytecode analysis | **Archive-backed Atlas queries.** Corpus summaries and Cycle 11 witnesses are available through the Atlas CLI. Native symbol reconciliation and broader evidence migration remain open. | [AMX script bytecode](#amx-script-bytecode) |
+| AMX script bytecode analysis | **Archive-backed Atlas queries and native handler records.** Corpus summaries and Cycle 11 witnesses are available through the Atlas CLI. All 558 Cycle 10 native handlers are Game Knowledge records reconciled with oras-decomp's DllField table. Broader evidence migration remains open. | [AMX script bytecode](#amx-script-bytecode) |
 | Live field observation | **Not implemented.** A version-1 evidence contract exists; no producer. | [Observation contract](#observation-contract) |
 
 ## Statuses
@@ -200,6 +200,14 @@ It was never landed in either eonRS repository. The owner approved porting it on
 Python knowledge store, and Sango Studio kept as an external pinned checkout (GPL).
 The Atlas reader can query Cycle 11 key witnesses by script unit and decimal
 instruction offset.
+
+**Native handlers (2026-12-17).** `scripts/import_amx_natives.py` writes Cycle 10's
+558 registrar bindings as `config/as-v1.4/knowledge/records/amx_natives.json`: 556
+`MAPPED` (verified registrar path, conditional install) and 2 `CONFLICTING` (two
+`GetKeyCont` handlers for one hash, kept apart). Every handler offset is a DllField
+function start in oras-decomp's table, an independent check of the registration
+research; 117 of the handlers are already matched there. Rerun the script after a
+table change.
 
 ```text
 eonrs-cli amx-coverage-report --evidence-dir <archive>/evidence --unit shared:0 --offset 516
