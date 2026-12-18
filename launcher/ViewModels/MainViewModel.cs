@@ -1253,10 +1253,25 @@ public sealed class MainViewModel : BindableBase, IAsyncDisposable
         }
     }
 
+    /// <summary>The session intake script: <c>EONRS_CAPTURE_INTAKE_SCRIPT</c>, else the copy a
+    /// local-player package installs beside the Launcher (<c>learn\</c>), else the repository's.</summary>
+    private static string? FindCaptureIntakeScript()
+    {
+        var env = Environment.GetEnvironmentVariable("EONRS_CAPTURE_INTAKE_SCRIPT");
+        if (!string.IsNullOrWhiteSpace(env))
+            return env.Trim();
+        var packaged = Path.Combine(AppContext.BaseDirectory, "learn", "export_obsidian_notes.py");
+        if (File.Exists(packaged))
+            return packaged;
+        var root = RepositoryLocator.TryFindRoot();
+        var repo = root is null ? null : Path.Combine(root, "scripts", "export_obsidian_notes.py");
+        return repo is not null && File.Exists(repo) ? repo : null;
+    }
+
     private async Task IngestPerformanceCaptureAsync(string capturePath)
     {
-        var script = Environment.GetEnvironmentVariable("EONRS_CAPTURE_INTAKE_SCRIPT");
-        if (string.IsNullOrWhiteSpace(script))
+        var script = FindCaptureIntakeScript();
+        if (script is null)
             return;
 
         try

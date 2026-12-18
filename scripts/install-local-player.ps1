@@ -9,7 +9,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $sourceRoot = (Resolve-Path -LiteralPath $Source).Path
 $required = @('EonRS.Launcher.exe', 'eonrs-boot.exe', 'eonrs-cli.exe', 'README.md')
-$allowed = $required + 'oras-mod.exe'
+$allowed = $required + 'oras-mod.exe' + 'learn\export_obsidian_notes.py' + 'learn\bug_lab\service.py' + 'learn\bug_lab\schemas.json'
 $hashes = @{}
 foreach ($line in Get-Content -LiteralPath (Join-Path $sourceRoot 'SHA256SUMS.txt')) {
     if ($line -notmatch '^([0-9a-f]{64})  (.+)$' -or $Matches[2] -notin $allowed -or $hashes.ContainsKey($Matches[2])) {
@@ -45,6 +45,7 @@ $stage = Join-Path $parent ('eonrs-install-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 foreach ($name in $hashes.Keys) {
     $target = Join-Path $stage $name
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
     Copy-Item -LiteralPath (Join-Path $sourceRoot $name) -Destination $target
     if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $hashes[$name]) {
         throw "Checksum mismatch for $name. The staged files are at $stage."

@@ -84,10 +84,19 @@ try {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $installer) -Destination $stageDir
             $packageFiles += $installer
         }
+        # Session intake (the Launcher's opt-in performance capture, filed after exit
+        # into the local Bug Lab registry): the script and the Bug Lab contract it uses.
+        foreach ($learn in @("export_obsidian_notes.py", "bug_lab\service.py", "bug_lab\schemas.json")) {
+            $to = Join-Path $stageDir "learn\$learn"
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $learn) -Destination $to
+            $allowed += "learn\$learn"
+            $packageFiles += "learn\$learn"
+        }
     }
     $stagedFiles = Get-ChildItem -Recurse -File $stageDir
     foreach ($f in $stagedFiles) {
-        if ($packageFiles -notcontains $f.Name) {
+        if ($packageFiles -notcontains [IO.Path]::GetRelativePath($stageDir, $f.FullName)) {
             throw "Safety gate blocked unexpected staged file: $($f.FullName)"
         }
     }
