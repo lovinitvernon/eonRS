@@ -61,6 +61,9 @@ pub struct StopInfo {
     pub thread: u32,
     pub call_stack: Vec<u32>,
     pub last_entered: u32,
+    /// The stopping thread's registers when its stop unwound (lifted code keeps r15 only
+    /// where it needs it), so a stop report shows that thread, not the main one.
+    pub regs: Option<[u32; 16]>,
 }
 
 #[derive(Default)]
@@ -333,7 +336,7 @@ impl Sched {
             Err(p) => {
                 let mut st = self.lock();
                 if st.payload.is_none() {
-                    st.stop = Some(StopInfo { thread: t.id, call_stack: rt.call_stack.clone(), last_entered: rt.last_entered });
+                    st.stop = Some(StopInfo { thread: t.id, call_stack: rt.call_stack.clone(), last_entered: rt.last_entered, regs: Some(cpu.r) });
                     st.payload = Some(p);
                 }
                 self.cv.notify_all();
@@ -353,7 +356,7 @@ impl Sched {
                 st.switches += 1;
             }
             None => {
-                st.stop = Some(StopInfo { thread: id, call_stack: Vec::new(), last_entered: 0 });
+                st.stop = Some(StopInfo { thread: id, call_stack: Vec::new(), last_entered: 0, regs: None });
                 st.payload = Some(Box::new(Halt::Kernel("every guest thread has exited".into())));
             }
         }

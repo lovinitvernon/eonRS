@@ -601,7 +601,10 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
             Err(e) => eprintln!("--input-record {}: {e}", path.display()),
         }
     }
-    let stop_thread = os.sched.take_stop().map_or(eonrs_runtime::hle::sched::MAIN_THREAD, |s| s.thread);
+    let stop = os.sched.take_stop();
+    let stop_thread = stop.as_ref().map_or(eonrs_runtime::hle::sched::MAIN_THREAD, |s| s.thread);
+    // The stopping thread's registers: a guest thread's own, else the main thread's.
+    let regs = stop.as_ref().and_then(|s| s.regs).unwrap_or(cpu.r);
     let sched_threads = os.sched.threads();
     let map = Mapper::new(&image, Some(&os));
     let (stop_kind, stop_detail, gap_hit) = match result {
@@ -609,12 +612,12 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         Err(p) => match p.downcast_ref::<Halt>() {
             Some(Halt::Fault { addr, width, write }) => (
                 "memory fault".into(),
-                format!("{} of {width} byte(s) at unmapped 0x{addr:08X} (r0-r3 {:08X?}, sp 0x{:08X}, lr 0x{:08X})", if *write { "write" } else { "read" }, &cpu.r[..4], cpu.r[13], cpu.r[14]),
+                format!("{} of {width} byte(s) at unmapped 0x{addr:08X} (thread {stop_thread}: r0-r12 {:08X?}, sp 0x{:08X}, lr 0x{:08X})", if *write { "write" } else { "read" }, &regs[..13], regs[13], regs[14]),
                 None,
             ),
             Some(Halt::ReadOnlyWrite { addr, width }) => (
                 "write to read-only memory".into(),
-                format!("{width}-byte write at 0x{addr:08X} in code.bin .text/.rodata (r0-r3 {:08X?}, sp 0x{:08X}, lr 0x{:08X})", &cpu.r[..4], cpu.r[13], cpu.r[14]),
+                format!("{width}-byte write at 0x{addr:08X} in code.bin .text/.rodata (thread {stop_thread}: r0-r12 {:08X?}, sp 0x{:08X}, lr 0x{:08X})", &regs[..13], regs[13], regs[14]),
                 None,
             ),
             Some(Halt::UnregisteredTarget { vaddr }) => {
