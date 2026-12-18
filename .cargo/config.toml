@@ -12,3 +12,8 @@ linker = "rust-lld.exe"
 # Lift the player's dump into the generated shard sources (see crates/eonrs-gen). Only
 # shards whose function list or lifter changed are regenerated and later recompiled.
 lift = "run -p eonrs-gen --"
+
+[env]
+# rustc overflows its default 8 MB stack on the largest lifted functions (hand-written code
+# whose subroutine returns are local jumps); 256 MB is reserved, not committed.
+RUST_MIN_STACK = "268435456"

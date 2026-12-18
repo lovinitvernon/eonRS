@@ -200,6 +200,16 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
                     internal_targets.insert(ret);
                 }
             }
+            // The same idiom to a subroutine inside this function stays a local jump, but the
+            // subroutine's `pop {pc}` comes back to the return point: lift it as a block.
+            if let ArmInsn::Branch { link: false, target, .. } = insn {
+                if target >= entry && target < end {
+                    if let Some(ret) = eonrs_cpu::idiom::lr_call_return(pc, read_word).filter(|&r| r < end) {
+                        pending.insert(ret);
+                        internal_targets.insert(ret);
+                    }
+                }
+            }
             (w, insn, 4)
         };
         widths.insert(pc, width);
@@ -956,6 +966,13 @@ fn emit_insn(
                         writeln!(out, "{ind}cpu.thumb = (val & 1) != 0;").unwrap();
                         writeln!(out, "{ind}let tgt = val & if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
                         writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
+                        if rn == 13 && in_loop {
+                            // A pop of an address in this function that is not the caller's
+                            // return address: hand-written code returning from its own
+                            // subroutine (entered by setting LR and jumping), not a return.
+                            let r = cx.rel("tgt");
+                            writeln!(out, "{ind}if tgt != entry_lr && cpu.thumb == {thumb} && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap();
+                        }
                         if rn != 13 {
                             writeln!(out, "{ind}if tgt == entry_lr {{ return; }}").unwrap();
                             writeln!(out, "{ind}rt.call_vaddr(tgt, cpu, mem);").unwrap();
@@ -1073,7 +1090,15 @@ fn emit_insn(
             }
             if loads_pc {
                 writeln!(out, "{ind}cpu.r[15] &= if cpu.thumb {{ !1 }} else {{ !3 }};").unwrap();
-                if thumb && in_loop { let r = cx.rel("cpu.r[15]"); writeln!(out, "{ind}if cpu.thumb && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap(); }
+                if in_loop && cx.boot {
+                    // As `ldr pc, [sp], #4`: an in-function target other than the caller's
+                    // return address is a subroutine return inside hand-written code.
+                    let r = cx.rel("cpu.r[15]");
+                    writeln!(out, "{ind}if cpu.r[15] != entry_lr && cpu.thumb == {thumb} && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap();
+                } else if thumb && in_loop {
+                    let r = cx.rel("cpu.r[15]");
+                    writeln!(out, "{ind}if cpu.thumb && {r} >= 0x{fn_start:X} && {r} < 0x{fn_end:X} {{ pc = {r}; continue; }}").unwrap();
+                }
                 writeln!(out, "{ind}return;").unwrap();
             }
             close_cond(out, cond);

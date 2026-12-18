@@ -162,3 +162,20 @@ fn switch_cases_outside_the_function_are_tail_calls() {
     assert!(src.contains("0 => { pc = 0x00001008; continue; }"), "{src}");
     assert!(src.contains("1 => { cpu.thumb = false; rt.call_vaddr(base.wrapping_add(0x000015A4), cpu, mem); return; }"), "{src}");
 }
+
+#[test]
+fn boot_mode_pop_to_an_in_function_address_is_a_local_jump() {
+    // push {lr}; add lr, pc, #4; b 0x18; mov r0,#99; add r0,r0,#1; ldr pc,[sp],#4;
+    // push {lr}; mov r0,#7; pop {pc}   (a subroutine returning inside the function)
+    let words = [0xE92D_4000u32, 0xE28F_E004, 0xEA00_0002, 0xE3A0_0063, 0xE280_0001, 0xE49D_F004, 0xE92D_4000, 0xE3A0_0007, 0xE8BD_8000];
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let input = LiftInput { module: "main", symbol: "t", entry_addr: 0x0010_0000, bytes: &bytes, jump_tables: &[] };
+    let f = lift_with_options(&input, &LiftOptions { boot: true, ..Default::default() }).unwrap();
+    let src = &f.rust_source;
+    // pop {pc} and ldr pc, [sp]: a target other than the caller's return address, in this
+    // function and mode, continues here; the caller's address still returns.
+    assert!(src.contains("if cpu.r[15] != entry_lr && cpu.thumb == false && cpu.r[15] >= 0x100000 && cpu.r[15] < 0x100024 { pc = cpu.r[15]; continue; }"), "{src}");
+    assert!(src.contains("if tgt != entry_lr && cpu.thumb == false && tgt >= 0x100000 && tgt < 0x100024 { pc = tgt; continue; }"), "{src}");
+    // An unresolved in-range pc resumes with the caller's return address, not LR.
+    assert!(src.contains("rt.resume_unlifted(0x00100000u32, 0x24, false, other, entry_lr, cpu, mem)"), "{src}");
+}

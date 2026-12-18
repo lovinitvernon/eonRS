@@ -216,8 +216,12 @@ fn interp_call(cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt) {
     STATS.interpreted_calls.fetch_add(1, Ordering::Relaxed);
     let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
     let f = Function { start: vaddr, thumb, code: &code, switch8 };
-    if let Err(message) = run_function(&f, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
-        std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("in {}: {message}", describe(vaddr, rt)) });
+    let entry_lr = cpu.r[14] & !1;
+    match run_function_from(&f, vaddr, entry_lr, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
+        Ok(None) => {}
+        // a subroutine return of hand-written code past this function: on in the same frame
+        Ok(Some(next)) => follow_out(next, entry_lr, cpu, mem, rt, "interpreted"),
+        Err(message) => std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("in {}: {message}", describe(vaddr, rt)) }),
     }
 }
 
@@ -252,7 +256,7 @@ pub fn unregistered_fallback(vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemo
 
 /// Bytes from `start` to the next planned start in the same mode (at most
 /// [`FALLBACK_MAX_SPAN`]), when `start` lies in a module's code.
-fn span_at(start: u32, thumb: bool, rt: &mut eonrs_runtime::RuntimeCtx) -> Option<u32> {
+fn span_at(start: u32, thumb: bool, rt: &mut dyn Rt) -> Option<u32> {
     TABLES.get().and_then(|t| {
         t.modules.iter().enumerate().find_map(|(slot, m)| {
             let base = if slot == 0 { 0 } else { rt.module_base(slot as u32) };
@@ -275,7 +279,7 @@ fn span_at(start: u32, thumb: bool, rt: &mut eonrs_runtime::RuntimeCtx) -> Optio
 /// its jumps out of the span (a `bx lr` / `pop {pc}` to a subroutine's return point that
 /// lies past the span) in the same frame until it returns to `entry_lr` or tail-calls.
 #[allow(clippy::too_many_arguments)]
-fn run_frame(start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx, what: &str) {
+fn run_frame(start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt, what: &str) {
     let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
     let (mut start, mut len, mut thumb, mut pc) = (start, len, thumb, pc);
     loop {
@@ -300,6 +304,19 @@ fn run_frame(start: u32, len: u32, thumb: bool, pc: u32, entry_lr: u32, cpu: &mu
                 }
             }
             Err(message) => std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("{what} 0x{start:08X}: {message}") }),
+        }
+    }
+}
+
+/// [`run_frame`] from a jump out of a span (`next`, bit 0 = Thumb) to its end.
+fn follow_out(next: u32, entry_lr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut dyn Rt, what: &str) {
+    let (pc, thumb) = (next & !1, next & 1 != 0);
+    *JUMPS_OUT.lock().unwrap().entry(pc).or_insert(0) += 1;
+    match span_at(pc, thumb, rt) {
+        Some(len) => run_frame(pc, len, thumb, pc, entry_lr, cpu, mem, rt, what),
+        None => {
+            cpu.thumb = thumb;
+            rt.call_vaddr(pc | u32::from(thumb), cpu, mem);
         }
     }
 }

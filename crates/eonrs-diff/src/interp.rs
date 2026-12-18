@@ -372,6 +372,15 @@ fn run_span<H: Host>(f: &Function, entry: u32, entry_lr: u32, cpu: &mut CpuState
         if ldm_pc {
             let target = cpu.r[15] & if cpu.thumb { !1 } else { !3 };
             cpu.r[15] = target;
+            if target != entry_lr && cpu.thumb == f.thumb && in_fn(target) {
+                // `pop {.., pc}` back into this function: hand-written code returning from
+                // its own subroutine (entered by setting LR and jumping), as the lifter reads it.
+                host.block(target);
+                continue;
+            }
+            if leave && target != entry_lr && (w >> 16) & 0xF == 13 {
+                return Ok(Some(target | u32::from(cpu.thumb)));
+            }
             return Ok(None);
         }
         if ldr_pc {
@@ -542,6 +551,87 @@ mod tests {
         assert_eq!(cpu.r[13], 0x0800_1000);
         assert_eq!(cpu.r[15], 0x0020_0100);
         assert!(cpu.thumb);
+    }
+
+    struct NoCalls;
+    impl Host for NoCalls {
+        fn call(&mut self, t: u32, _: &mut CpuState, _: &mut GuestMemory) {
+            panic!("unexpected call 0x{t:08X}");
+        }
+        fn svc(&mut self, i: u32, _: &mut CpuState, _: &mut GuestMemory) {
+            panic!("unexpected SVC 0x{i:X}");
+        }
+        fn block(&mut self, _: u32) {}
+    }
+
+    fn arm_fn(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    fn stack() -> (GuestMemory, CpuState) {
+        let mut mem = GuestMemory::new_paged();
+        mem.pages().map_new(0x0800_0000, 0x1000);
+        let mut cpu = CpuState::default();
+        cpu.r[13] = 0x0800_1000;
+        (mem, cpu)
+    }
+
+    /// The movie codec's shape: a subroutine entered by `add lr, pc, #4; b sub` pushes LR
+    /// and returns with `pop {pc}` to a point inside the function. That pop is a local
+    /// jump, not the function's return; the function's own `pop {pc}` (its caller's
+    /// address) is.
+    #[test]
+    fn nested_subroutine_return_stays_in_the_function() {
+        let code = arm_fn(&[
+            0xE92D_4000, // 00 push {lr}
+            0xE28F_E004, // 04 add lr, pc, #4      (lr = 0x10)
+            0xEA00_0002, // 08 b 0x18
+            0xE3A0_0063, // 0C mov r0, #99         (skipped)
+            0xE280_0001, // 10 add r0, r0, #1
+            0xE49D_F004, // 14 ldr pc, [sp], #4    (the caller's return)
+            0xE92D_4000, // 18 push {lr}
+            0xE3A0_0007, // 1C mov r0, #7
+            0xE8BD_8000, // 20 pop {pc}            (back to 0x10)
+        ]);
+        let f = Function { start: 0x0010_0000, thumb: false, code: &code, switch8: &[] };
+        let (mut mem, mut cpu) = stack();
+        cpu.r[14] = 0x0020_0000;
+        run_function(&f, &mut cpu, &mut mem, &mut NoCalls, 100).unwrap();
+        assert_eq!(cpu.r[0], 8);
+        assert_eq!(cpu.r[15], 0x0020_0000);
+        assert_eq!(cpu.r[13], 0x0800_1000);
+    }
+
+    /// Resumed mid-function (a lifted function's unresolved jump), LR holds scratch: the
+    /// jump to the caller's return address is a return, not a call of it.
+    #[test]
+    fn resumed_span_returns_to_the_callers_address_not_lr() {
+        let code = arm_fn(&[
+            0xE3A0_0001, // 00 mov r0, #1 (before the resume point)
+            0xE1A0_F003, // 04 mov pc, r3
+        ]);
+        let f = Function { start: 0x0010_0000, thumb: false, code: &code, switch8: &[] };
+        let (mut mem, mut cpu) = stack();
+        cpu.r[14] = 0x80;
+        cpu.r[3] = 0x0020_0000;
+        run_function_at(&f, 0x0010_0004, 0x0020_0000, &mut cpu, &mut mem, &mut NoCalls, 100).unwrap();
+        assert_eq!(cpu.r[15], 0x0020_0000);
+    }
+
+    /// In a fallback span, `bx lr` to a point that is neither the caller's address nor in
+    /// the span is reported for the runner to follow in the same frame; `run_function`
+    /// keeps taking it for a return.
+    #[test]
+    fn bx_lr_out_of_the_span_is_reported_not_returned() {
+        let code = arm_fn(&[0xE12F_FF1E]); // bx lr
+        let f = Function { start: 0x0010_0000, thumb: false, code: &code, switch8: &[] };
+        let (mut mem, mut cpu) = stack();
+        cpu.r[14] = 0x0030_0000;
+        let got = run_function_from(&f, 0x0010_0000, 0x0020_0000, &mut cpu, &mut mem, &mut NoCalls, 100).unwrap();
+        assert_eq!(got, Some(0x0030_0000));
+        cpu.r[14] = 0x0020_0000;
+        let got = run_function_from(&f, 0x0010_0000, 0x0020_0000, &mut cpu, &mut mem, &mut NoCalls, 100).unwrap();
+        assert_eq!(got, None);
     }
 
     /// `push {r4, lr}; add lr, pc, #0; bx r4; mov r0, #5; pop {r4, pc}`: the `bx` is a call
