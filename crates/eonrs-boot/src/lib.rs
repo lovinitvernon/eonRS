@@ -119,6 +119,15 @@ pub struct FnRef {
     pub offset: String,
 }
 
+/// A call target the function table has no start for, interpreted by
+/// [`exec::unregistered_fallback`]: a table correction to review (oras-decomp
+/// `scripts/inventory.py`'s `runtime` source reads these).
+#[derive(Debug, Clone, Serialize)]
+pub struct UnregisteredTarget {
+    pub target: FnRef,
+    pub calls: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CallRec {
     pub seq: u64,
@@ -192,6 +201,8 @@ pub struct BootReport {
     pub stop_detail: String,
     pub last_function: FnRef,
     pub backtrace: Vec<FnRef>,
+    /// Unregistered call targets interpreted instead of stopping, in address order.
+    pub unregistered_targets: Vec<UnregisteredTarget>,
     pub guest_calls: u64,
     pub distinct_functions_entered: usize,
     pub registered_functions: usize,
@@ -547,6 +558,7 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
     let registered = rt.dispatch.len();
     if opts.exec != ExecMode::Compare {
         rt.dispatch.set_fallback(exec::unregistered_fallback);
+        rt.dispatch.set_resume(exec::resume_unlifted);
     }
     let entry = image.code_bin.text.vaddr;
     let mut cpu = CpuState { tpidruro: TLS_BASE, fpscr: INITIAL_FPSCR, ..Default::default() };
@@ -689,12 +701,19 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
     let exec_mode = match opts.exec {
         ExecMode::Lifted => {
             let fb = exec::FALLBACKS.lock().unwrap();
+            let resumes = exec::RESUMES.lock().unwrap();
+            let resumed = if resumes.is_empty() {
+                String::new()
+            } else {
+                let list: Vec<String> = resumes.iter().take(20).map(|(a, n)| format!("0x{a:08X} x{n}")).collect();
+                format!("; {} unresolved in-function jump(s) interpreted: {}{}", resumes.len(), list.join(", "), if resumes.len() > 20 { ", ..." } else { "" })
+            };
             if fb.is_empty() {
-                "lifted".to_string()
+                format!("lifted{resumed}")
             } else {
                 let list: Vec<String> = fb.iter().take(20).map(|(a, n)| format!("0x{a:08X} x{n}")).collect();
                 format!(
-                    "lifted; {} unregistered call target(s) interpreted (no function-table start; add to oras-decomp extra_starts.txt): {}{}",
+                    "lifted; {} unregistered call target(s) interpreted (no function-table start; add to oras-decomp extra_starts.txt): {}{}{resumed}",
                     fb.len(),
                     list.join(", "),
                     if fb.len() > 20 { ", ..." } else { "" }
@@ -728,6 +747,12 @@ pub fn boot_with(opts: &BootOptions, live: Option<Box<dyn eonrs_runtime::hle::Li
         stop_detail,
         last_function: map.fn_ref(rt.last_entered),
         backtrace,
+        unregistered_targets: exec::FALLBACKS
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(&a, &calls)| UnregisteredTarget { target: map.fn_ref(a), calls })
+            .collect(),
         guest_calls: rt.calls,
         distinct_functions_entered: rt.entered.len(),
         registered_functions: registered,

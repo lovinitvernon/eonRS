@@ -6,6 +6,7 @@ license.workspace = true
 description = "ARMv6K-to-Rust static lifter (ARM mode only for Step 4)."
 
 [dependencies]
+eonrs-cpu = { path = "../eonrs-cpu" }
 eonrs-atlas = { path = "../eonrs-atlas" }
 eonrs-loader = { path = "../eonrs-loader" }
 thiserror.workspace = true

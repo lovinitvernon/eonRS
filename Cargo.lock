@@ -824,6 +824,7 @@ name = "eonrs-lift"
 version = "0.1.0"
 dependencies = [
  "eonrs-atlas",
+ "eonrs-cpu",
  "eonrs-loader",
  "thiserror 2.0.21",
 ]

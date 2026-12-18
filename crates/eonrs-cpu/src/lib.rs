@@ -6,6 +6,7 @@
 //! HLE work in `eonrs-runtime` never forces the lifted game to recompile. Keep it free of
 //! kernel/service logic.
 
+pub mod idiom;
 pub mod media;
 pub mod paging;
 pub mod vfp;
@@ -523,4 +524,12 @@ pub trait Rt {
     fn current_call(&self) -> u32;
     /// The concrete runtime behind this interface.
     fn as_any(&mut self) -> &mut dyn std::any::Any;
+    /// A lifted function reached `pc` inside its own range `[start, start + len)` where it
+    /// has no block (a computed jump the lifter could not resolve, such as a relative jump
+    /// table in hand-written code). The runtime may finish this call another way (the boot
+    /// runner interprets the range from `pc`); the default stops, as before.
+    fn resume_unlifted(&mut self, start: u32, len: u32, thumb: bool, pc: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
+        let _ = (len, thumb, cpu, mem);
+        panic!("unexpected pc 0x{pc:08X} in function 0x{start:08X}");
+    }
 }

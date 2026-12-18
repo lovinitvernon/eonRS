@@ -48,6 +48,12 @@ pub struct Function<'a> {
 /// Run one call of `f`; `cpu.r[14]` holds the caller's return address. Returns when the
 /// function returns; `Err` for an instruction `arm_ref` cannot execute (or `max_steps`).
 pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<(), String> {
+    run_function_at(f, f.start, cpu, mem, host, max_steps)
+}
+
+/// [`run_function`] starting at `entry` inside `f` instead of its start (the rest of a call
+/// a lifted function could not finish; `f`'s range bounds its local jumps).
+pub fn run_function_at<H: Host>(f: &Function, entry: u32, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H, max_steps: u64) -> Result<(), String> {
     let entry_lr = cpu.r[14] & !1;
     let start = f.start;
     let end = start.wrapping_add(f.code.len() as u32);
@@ -62,7 +68,7 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
     };
 
     cpu.thumb = f.thumb;
-    cpu.r[15] = start;
+    cpu.r[15] = entry;
     for _ in 0..max_steps {
         let pc = cpu.r[15];
         if pc == end {
@@ -233,11 +239,18 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
         // B / BL label
         if op & 0xE == 0xA {
             let target = pc.wrapping_add(8).wrapping_add((((w & 0x00FF_FFFF) << 8) as i32 >> 6) as u32);
+            let lr_call = (op == 0xA && !in_fn(target)).then(|| eonrs_cpu::idiom::lr_call_return(pc, word)).flatten();
             if op == 0xB {
                 cpu.r[14] = pc + 4;
                 host.call(target, cpu, mem);
                 cpu.thumb = false;
                 cpu.r[15] = pc + 4;
+            } else if let Some(ret) = lr_call {
+                // a call by the LR-setting idiom, as the lifter reads it
+                host.call(target, cpu, mem);
+                if lr_continue(ret, f, cpu, mem, host) {
+                    return Ok(());
+                }
             } else if branch(target, false, f, cpu, mem, host, entry_lr) {
                 return Ok(());
             }
@@ -253,6 +266,13 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
                 host.call(raw & if cpu.thumb { !1 } else { !3 }, cpu, mem);
                 cpu.thumb = false;
                 cpu.r[15] = pc + 4;
+            } else if let Some(ret) = (w >> 28 == 0xE && rm < 14).then(|| eonrs_cpu::idiom::lr_call_return(pc, word)).flatten() {
+                // a call by the LR-setting idiom, as the lifter reads it
+                cpu.thumb = raw & 1 != 0;
+                host.call(raw & if cpu.thumb { !1 } else { !3 }, cpu, mem);
+                if lr_continue(ret, f, cpu, mem, host) {
+                    return Ok(());
+                }
             } else if indirect(raw, false, rm == 14, f, cpu, mem, host, entry_lr) {
                 return Ok(());
             }
@@ -311,7 +331,22 @@ pub fn run_function<H: Host>(f: &Function, cpu: &mut CpuState, mem: &mut GuestMe
             && !(0x8..=0xB).contains(&dp_op)
             && !(op27_25 == 0b000 && w & 0x90 == 0x90);
         step_arm_ref(start, f.code, cpu, mem, &[], &mut |t: u32, _: &mut CpuState, _: &mut GuestMemory| panic!("interp: arm_ref call to 0x{t:08X} not routed"))?;
+        if dp_pc {
+            // ARMv6 (the ARM11): a data-processing write to PC does not interwork (that came
+            // with ARMv7), so bit 0 never selects Thumb, as the lifter emits it.
+            cpu.thumb = false;
+        }
         if cpu.r[15] == pc + 4 {
+            continue;
+        }
+        let idiom = (ldr_pc && (w >> 16) & 0xF != 13 || dp_pc && !(op27_25 == 0b000 && w & 0x10 == 0 && w & 0xF == 14)) && w >> 28 == 0xE;
+        if let Some(ret) = idiom.then(|| eonrs_cpu::idiom::lr_call_return(pc, word)).flatten() {
+            // a call by the LR-setting idiom, as the lifter reads it
+            let target = cpu.r[15] & if cpu.thumb { !1 } else { !3 };
+            host.call(target, cpu, mem);
+            if lr_continue(ret, f, cpu, mem, host) {
+                return Ok(());
+            }
             continue;
         }
         if ldm_pc {
@@ -364,6 +399,20 @@ fn exclusive(w: u32) -> Option<(bool, u32)> {
         return Some((false, size((w >> 21) & 3)));
     }
     None
+}
+
+/// After a call by the LR-setting idiom (`eonrs_cpu::idiom::lr_call_return`), go on at its
+/// return address `ret`: inside the function, there; past its end, as a tail call (as the
+/// lifter does). Returns true to return.
+fn lr_continue<H: Host>(ret: u32, f: &Function, cpu: &mut CpuState, mem: &mut GuestMemory, host: &mut H) -> bool {
+    cpu.thumb = false;
+    cpu.r[15] = ret;
+    if ret >= f.start && ret < f.start.wrapping_add(f.code.len() as u32) {
+        host.block(ret);
+        return false;
+    }
+    host.call(ret, cpu, mem);
+    true
 }
 
 /// Direct non-linking branch: a local jump, else a tail call. Returns true to return.
@@ -467,5 +516,39 @@ mod tests {
         assert_eq!(cpu.r[13], 0x0800_1000);
         assert_eq!(cpu.r[15], 0x0020_0100);
         assert!(cpu.thumb);
+    }
+
+    /// `push {r4, lr}; add lr, pc, #0; bx r4; mov r0, #5; pop {r4, pc}`: the `bx` is a call
+    /// (LR was set to the next instruction), so the function goes on after it.
+    #[test]
+    fn arm_bx_after_lr_setup_is_a_call() {
+        struct One(u32);
+        impl Host for One {
+            fn call(&mut self, t: u32, cpu: &mut CpuState, _: &mut GuestMemory) {
+                assert_eq!(t, 0x0030_0000);
+                assert_eq!(cpu.r[14], 0x0010_000C);
+                self.0 += 1;
+                cpu.r[0] = 1;
+            }
+            fn svc(&mut self, i: u32, _: &mut CpuState, _: &mut GuestMemory) {
+                panic!("unexpected SVC 0x{i:X}");
+            }
+            fn block(&mut self, _: u32) {}
+        }
+        let words = [0xE92D_4010u32, 0xE28F_E000, 0xE12F_FF14, 0xE280_0004, 0xE8BD_8010];
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let f = Function { start: 0x0010_0000, thumb: false, code: &code, switch8: &[] };
+        let mut mem = GuestMemory::new_paged();
+        mem.pages().map_new(0x0800_0000, 0x1000);
+        let mut cpu = CpuState::default();
+        cpu.r[13] = 0x0800_1000;
+        cpu.r[14] = 0x0020_0000;
+        cpu.r[4] = 0x0030_0000;
+        let mut host = One(0);
+        run_function(&f, &mut cpu, &mut mem, &mut host, 100).unwrap();
+        assert_eq!(host.0, 1);
+        assert_eq!(cpu.r[0], 5);
+        assert_eq!(cpu.r[15], 0x0020_0000);
+        assert_eq!(cpu.r[13], 0x0800_1000);
     }
 }

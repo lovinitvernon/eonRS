@@ -232,12 +232,16 @@ pub static FALLBACKS: std::sync::Mutex<std::collections::BTreeMap<u32, u64>> =
 /// The dispatch fallback of lifted and `--interp` runs: a call to an address where the function table has no
 /// start (a function reached only through a pointer, which the table missed) runs in the
 /// `arm_ref` interpreter from that address to the next planned start, instead of stopping
-/// the game. Its ISA is the target's Thumb bit, else that of the planned function it falls
-/// in. Every such address is counted in [`FALLBACKS`] for the boot report: each one is a
+/// the game. Its ISA is the target's Thumb bit, else the caller's (`cpu.thumb`). Every such address is counted in [`FALLBACKS`] for the boot report: each one is a
 /// function-table correction to make (oras-decomp `extra_starts.txt`).
 /// `EONRS_STRICT_TARGETS=1` keeps the old stop (`Halt::UnregisteredTarget`).
 pub fn unregistered_fallback(vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx) {
     let start = vaddr & !1;
+    // The caller's mode is the target's: a Thumb `bl` cannot change it and `bx`/`blx` set
+    // it from the target's bit 0. A planned entry in the other mode can sit inside the code
+    // (a derived entry: 0x001C0B86 inside the codec routine at 0x001C0B84), so the span
+    // ends at the next planned start in the same mode.
+    let thumb = vaddr & 1 != 0 || cpu.thumb;
     let span = TABLES.get().and_then(|t| {
         t.modules.iter().enumerate().find_map(|(slot, m)| {
             let base = if slot == 0 { 0 } else { rt.module_base(slot as u32) };
@@ -250,7 +254,7 @@ pub fn unregistered_fallback(vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemo
             if off >= host.off + host.size.max(1) && k == m.len() {
                 return None;
             }
-            let next = m.get(k).map_or(off + FALLBACK_MAX_SPAN, |e| e.off);
+            let next = m[k..].iter().find(|e| e.thumb == thumb).map_or(off + FALLBACK_MAX_SPAN, |e| e.off);
             Some((next.min(off + FALLBACK_MAX_SPAN) - off, host.thumb))
         })
     });
@@ -261,9 +265,35 @@ pub fn unregistered_fallback(vaddr: u32, cpu: &mut CpuState, mem: &mut GuestMemo
     let mut code = vec![0u8; len as usize];
     mem.read_bytes(start, &mut code);
     let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
-    let f = Function { start, thumb: vaddr & 1 != 0 || host_thumb, code: &code, switch8 };
+    let _ = host_thumb;
+    let f = Function { start, thumb, code: &code, switch8 };
     if let Err(message) = run_function(&f, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
         std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("in unregistered 0x{start:08X}: {message}") });
+    }
+}
+
+/// Unresolved in-range jumps of lifted functions the boot interpreted: pc -> times.
+pub static RESUMES: std::sync::Mutex<std::collections::BTreeMap<u32, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The resume handler of lifted and `--interp` runs ([`eonrs_cpu::Rt::resume_unlifted`]): a
+/// lifted function reached `pc` inside its range with no block for it (a computed jump the
+/// lifter could not resolve, as in the hand-written movie codec at main 0x001BB000). The
+/// rest of the call runs in the `arm_ref` interpreter over the function's whole range, where
+/// every jump resolves at run time. Counted in [`RESUMES`] for the boot report.
+/// `EONRS_STRICT_TARGETS=1` stops instead.
+#[allow(clippy::too_many_arguments)]
+pub fn resume_unlifted(start: u32, len: u32, thumb: bool, pc: u32, cpu: &mut CpuState, mem: &mut GuestMemory, rt: &mut eonrs_runtime::RuntimeCtx) {
+    if std::env::var_os("EONRS_STRICT_TARGETS").is_some() {
+        std::panic::panic_any(Halt::Interp { pc, message: format!("unexpected pc 0x{pc:08X} in lifted 0x{start:08X} (EONRS_STRICT_TARGETS)") });
+    }
+    *RESUMES.lock().unwrap().entry(pc).or_insert(0) += 1;
+    let mut code = vec![0u8; len as usize];
+    mem.read_bytes(start, &mut code);
+    let switch8 = TABLES.get().map_or(&[][..], |t| t.switch8);
+    let f = Function { start, thumb, code: &code, switch8 };
+    if let Err(message) = eonrs_diff::interp::run_function_at(&f, pc, cpu, mem, &mut Live { rt }, MAX_STEPS_PER_CALL) {
+        std::panic::panic_any(Halt::Interp { pc: cpu.r[15], message: format!("resumed at 0x{pc:08X} in 0x{start:08X}: {message}") });
     }
 }
 

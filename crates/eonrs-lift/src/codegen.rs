@@ -55,6 +55,9 @@ pub struct LiftOptions<'a> {
 struct Cx {
     reloc: bool,
     boot: bool,
+    /// ARM PC writes that are calls returning to the next instruction (see
+    /// `eonrs_cpu::idiom::lr_call_return`).
+    lr_calls: BTreeMap<u32, u32>,
 }
 
 impl Cx {
@@ -104,7 +107,8 @@ fn lift_function(input: &LiftInput<'_>, thumb: bool, switch8_helpers: &[u32]) ->
 fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunction> {
     let thumb = opts.thumb;
     let switch8_helpers = opts.switch8_helpers;
-    let cx = Cx { reloc: opts.base_slot.is_some(), boot: opts.boot };
+    let mut cx = Cx { reloc: opts.base_slot.is_some(), boot: opts.boot, lr_calls: BTreeMap::new() };
+    let mut lr_calls = BTreeMap::new();
     let stride = if thumb { 2 } else { 4 };
     if input.bytes.is_empty() || (input.bytes.len() % stride as usize) != 0 {
         return Err(LiftError::InvalidSlice {
@@ -174,7 +178,30 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
             let suffix = input.bytes.get(off + 2..off + 4).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
             let (insn, width) = crate::decode_thumb(pc, h, suffix);
             (u32::from(h), insn, width)
-        } else { let w = read_word(pc).unwrap(); (w, decode_arm(pc, w), 4) };
+        } else {
+            let w = read_word(pc).unwrap();
+            let insn = decode_arm(pc, w);
+            // A PC write or branch after LR was set to an address after it is a call that
+            // goes on at that address (eonrs_cpu::idiom::lr_call_return).
+            let pc_write = match insn {
+                ArmInsn::Branch { link: false, target, .. } => target < entry || target >= end,
+                ArmInsn::Bx { cond: 14, link: false, rm } => rm < 14,
+                ArmInsn::DataProc { cond: 14, rd: 15, op, rhs, .. } => {
+                    !matches!(op, DataOp::Tst | DataOp::Teq | DataOp::Cmp | DataOp::Cmn)
+                        && !matches!(rhs, ShiftedOperand::RegImm { rm: 14, .. })
+                }
+                ArmInsn::SingleTransfer { cond: 14, load: true, rd: 15, rn, .. } => rn != 13,
+                _ => false,
+            };
+            if let Some(ret) = pc_write.then(|| eonrs_cpu::idiom::lr_call_return(pc, read_word)).flatten() {
+                lr_calls.insert(pc, ret);
+                if ret < end {
+                    pending.insert(ret);
+                    internal_targets.insert(ret);
+                }
+            }
+            (w, insn, 4)
+        };
         widths.insert(pc, width);
 
         // Track PC-relative literal pool words so we fold them and don't decode them as code.
@@ -312,6 +339,7 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
         if thumb { decoded.remove(&d.wrapping_add(2)); }
     }
 
+    cx.lr_calls = lr_calls;
     let needs_loop = thumb || !internal_targets.is_empty() || !jt_by_dispatch.is_empty();
 
     let mut out = String::new();
@@ -433,10 +461,14 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
             writeln!(out, "            }}").unwrap();
         }
 
+        // An in-range pc with no block (an unresolved computed jump): the runtime finishes
+        // the call (Rt::resume_unlifted; the boot runner interprets the range from there).
         writeln!(
             out,
-            "            other => panic!(\"unexpected pc 0x{{other:08X}} in {}\"),",
-            input.symbol
+            "            other => {{ rt.resume_unlifted({}, 0x{:X}, {thumb}, {}, cpu, mem); return; }}",
+            cx.abs(entry),
+            end.wrapping_sub(entry),
+            if cx.reloc { "base.wrapping_add(other)" } else { "other" }
         )
         .unwrap();
         writeln!(out, "        }}").unwrap();
@@ -482,6 +514,24 @@ fn lift_impl(input: &LiftInput<'_>, opts: &LiftOptions<'_>) -> Result<LiftedFunc
 /// The last instruction of the slice falls through to `end`: the code continues into
 /// whatever starts there (a compiler tail-merge into the next function, or a record the
 /// atlas split too early), so it is a tail call, not a return.
+/// After a call made by the LR-setting idiom at `x` (`Cx::lr_calls`), go on at its return
+/// address `ret`: fall through, jump to the block, or continue past the function's end as a
+/// tail call. Returns whether the code after `x` is not reached by falling through.
+#[allow(clippy::too_many_arguments)]
+fn emit_lr_continue(out: &mut String, ind: &str, x: u32, ret: u32, fn_start: u32, fn_end: u32, in_loop: bool, cx: &Cx) -> bool {
+    writeln!(out, "{ind}cpu.thumb = false;").unwrap();
+    if ret == x.wrapping_add(4) {
+        false
+    } else if in_loop && ret >= fn_start && ret < fn_end {
+        writeln!(out, "{ind}pc = 0x{ret:08X}; continue;").unwrap();
+        true
+    } else {
+        writeln!(out, "{ind}rt.call_vaddr({}, cpu, mem);", cx.abs(ret)).unwrap();
+        writeln!(out, "{ind}return;").unwrap();
+        true
+    }
+}
+
 fn emit_fall_off(out: &mut String, indent: &str, end: u32, thumb: bool, cx: &Cx) {
     writeln!(out, "{indent}cpu.thumb = {thumb};").unwrap();
     writeln!(out, "{indent}rt.call_vaddr({}, cpu, mem);", cx.abs(end)).unwrap();
@@ -579,6 +629,13 @@ fn emit_insn(
                 writeln!(out, "{ind}cpu.thumb = {thumb};").unwrap();
                 close_cond(out, cond);
                 Ok(false)
+            } else if let Some(&ret) = cx.lr_calls.get(&pc_addr) {
+                writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
+                writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
+                writeln!(out, "{ind}rt.call_vaddr(tgt & if cpu.thumb {{ !1 }} else {{ !3 }}, cpu, mem);").unwrap();
+                let ends = emit_lr_continue(out, &ind, pc_addr, ret, fn_start, fn_end, in_loop, cx);
+                close_cond(out, cond);
+                Ok(ends && cond == 0xE)
             } else {
                 writeln!(out, "{ind}let tgt = {};", reg_read(rm)).unwrap();
                 writeln!(out, "{ind}cpu.thumb = (tgt & 1) != 0;").unwrap();
@@ -611,6 +668,11 @@ fn emit_insn(
                 }
                 close_cond(out, cond);
                 Ok(false)
+            } else if let Some(&ret) = cx.lr_calls.get(&pc_addr) {
+                writeln!(out, "{ind}rt.call_vaddr({}, cpu, mem);", cx.abs(target)).unwrap();
+                let ends = emit_lr_continue(out, &ind, pc_addr, ret, fn_start, fn_end, in_loop, cx);
+                close_cond(out, cond);
+                Ok(ends && cond == 0xE)
             } else if target >= fn_start && target < fn_end && in_loop {
                 writeln!(out, "{ind}pc = 0x{target:08X}; continue;").unwrap();
                 close_cond(out, cond);
@@ -752,7 +814,12 @@ fn emit_insn(
             }
 
             if writes_rd {
-                if rd == 15 {
+                if let (15, Some(&ret)) = (rd, cx.lr_calls.get(&pc_addr)) {
+                    writeln!(out, "{ind}rt.call_vaddr(res & !3, cpu, mem);").unwrap();
+                    let ends = emit_lr_continue(out, &ind, pc_addr, ret, fn_start, fn_end, in_loop, cx);
+                    close_cond(out, cond);
+                    return Ok(ends && cond == 0xE);
+                } else if rd == 15 {
                     if thumb || cx.boot {
                         writeln!(out, "{ind}let tgt = res & !{};", if thumb { 1 } else { 3 }).unwrap();
                         writeln!(out, "{ind}cpu.r[15] = tgt;").unwrap();
@@ -874,7 +941,13 @@ fn emit_insn(
                 if (!pre_index || writeback) && rn != 15 && rn != rd {
                     writeln!(out, "{ind}cpu.r[{rn}] = indexed;").unwrap();
                 }
-                if rd == 15 {
+                if let (15, Some(&ret)) = (rd, cx.lr_calls.get(&pc_addr)) {
+                    writeln!(out, "{ind}cpu.thumb = (val & 1) != 0;").unwrap();
+                    writeln!(out, "{ind}rt.call_vaddr(val & if cpu.thumb {{ !1 }} else {{ !3 }}, cpu, mem);").unwrap();
+                    let ends = emit_lr_continue(out, &ind, pc_addr, ret, fn_start, fn_end, in_loop, cx);
+                    close_cond(out, cond);
+                    return Ok(ends && cond == 0xE);
+                } else if rd == 15 {
                     if cx.boot {
                         // `ldr pc, [sp], #4` is a return; anything else (CRO import veneers,
                         // `ldr pc, [pc, #-4]`, function-pointer tail calls) is a jump.

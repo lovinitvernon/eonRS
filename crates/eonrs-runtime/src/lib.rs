@@ -17,11 +17,16 @@ use std::collections::HashMap;
 /// Optional fallback handler for unregistered dispatch targets (used for differential call stubbing).
 pub type FallbackCallFn = fn(u32, &mut CpuState, &mut GuestMemory, &mut RuntimeCtx);
 
+/// Optional handler for a lifted function's unresolved in-range jump: `(start, len, thumb,
+/// pc, ..)`, see [`eonrs_cpu::Rt::resume_unlifted`].
+pub type ResumeFn = fn(u32, u32, bool, u32, &mut CpuState, &mut GuestMemory, &mut RuntimeCtx);
+
 /// Priority-ordered dispatch table for direct and indirect guest calls.
 #[derive(Default)]
 pub struct FunctionDispatchTable {
     by_vaddr: HashMap<u32, LiftedFn>,
     fallback: Option<FallbackCallFn>,
+    resume: Option<ResumeFn>,
 }
 
 impl FunctionDispatchTable {
@@ -43,6 +48,10 @@ impl FunctionDispatchTable {
 
     pub fn set_fallback(&mut self, func: FallbackCallFn) {
         self.fallback = Some(func);
+    }
+
+    pub fn set_resume(&mut self, func: ResumeFn) {
+        self.resume = Some(func);
     }
 
     pub fn call_vaddr(
@@ -244,6 +253,12 @@ impl Rt for RuntimeCtx {
     }
     fn current_call(&self) -> u32 {
         self.current_call
+    }
+    fn resume_unlifted(&mut self, start: u32, len: u32, thumb: bool, pc: u32, cpu: &mut CpuState, mem: &mut GuestMemory) {
+        match self.dispatch.resume {
+            Some(f) => f(start, len, thumb, pc, cpu, mem, self),
+            None => panic!("unexpected pc 0x{pc:08X} in function 0x{start:08X}"),
+        }
     }
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
