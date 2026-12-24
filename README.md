@@ -2,197 +2,177 @@
   <img src="launcher/Assets/eonrs_title.png" alt="eonRS" width="500">
 </p>
 
-
 <p align="center">
-  <b>Pokémon Omega Ruby &amp; Alpha Sapphire (v1.4), statically recompiled to run natively on PC in Rust — no emulator in the way.</b>
+  <b>Pokémon Alpha Sapphire, rebuilt to run on your PC as a real Windows program. No emulator.</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/lovinitvernon/eonRS/releases/latest"><img src="https://img.shields.io/github/v/release/lovinitvernon/eonRS?label=latest&color=5b9bff&labelColor=1b2740" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d6?logo=windows&logoColor=white&labelColor=1b2740" alt="Platform: Windows 10/11">
-  <img src="https://img.shields.io/badge/made%20with-Rust-e95420?logo=rust&logoColor=white&labelColor=1b2740" alt="Made with Rust">
-  <a href="https://github.com/lovinitvernon/eonRS/commits/main"><img src="https://img.shields.io/github/last-commit/lovinitvernon/eonRS/main?label=last%20commit&color=58a6ff&labelColor=1b2740" alt="Last commit on main"></a>
-  <a href="https://github.com/lovinitvernon/eonRS/issues"><img src="https://img.shields.io/github/issues/lovinitvernon/eonRS?label=open%20issues&color=fb6f84&labelColor=1b2740" alt="Open issues"></a>
+  <img src="https://img.shields.io/badge/status-early%20development-f59e0b?labelColor=1b2740" alt="Status: early development">
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d6?labelColor=1b2740" alt="Platform: Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-34d399?labelColor=1b2740" alt="License: GPL-3.0"></a>
+  <a href="https://discord.gg/ZtCZ435WhP"><img src="https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white&labelColor=1b2740" alt="Join the Discord"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/lovinitvernon/eonRS/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87_Download-latest_for_Windows-5b9bff?style=for-the-badge&labelColor=1b2740" alt="Download the latest release for Windows"></a>
-  <a href="https://discord.gg/ZtCZ435WhP"><img src="https://img.shields.io/badge/Discord-Join_the_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=1b2740" alt="Join Discord"></a>
+  <a href="#where-its-at">What works</a> ·
+  <a href="#try-it">Try it</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#help-out">Help out</a> ·
+  <a href="#guides">Guides</a>
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/lovinitvernon/eonRS/releases">Releases</a></b> ·
-  <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="CREDITS.md">Credits</a> ·
-  <a href="SECURITY.md">Security</a> ·
-  <a href="LEGAL.md">Legal</a> ·
-  <a href="PRIVACY.md">Privacy</a> ·
-  <a href="docs/PROJECT_STATE.md">Project State</a> ·
-  <a href="https://github.com/lovinitvernon/eonRS/issues">Issues</a> ·
-  <a href="https://discord.gg/ZtCZ435WhP">Discord</a>
+  <img src="docs/screenshots/launcher-home.png" alt="The eonRS launcher, with a Play button and two birds flying over a sunset sea" width="840">
 </p>
 
-> [!NOTE]
-> **Active development — playable through the first battle.** Alpha Sapphire v1.4 boots from power-on through Language Select, the title screen, naming your character, the moving truck, Littleroot Town, Route 101, choosing a starter, and winning the first wild Poochyena battle — running at **28–30 fps** in live scenes with the GPU renderer (`--gpu`). Audio sample decoding is still in progress (output is currently silent). See [Where it's at](#where-its-at).
+## What is this?
+
+eonRS takes the code of a Nintendo 3DS game and translates it, ahead of time, into code your PC runs directly.
+This is called **static recompilation**. An emulator pretends to be the console while you play; eonRS turns the game into a PC program first.
+
+It is made for **Pokémon Alpha Sapphire v1.4**. Omega Ruby is planned for later.
 
 > [!IMPORTANT]
-> **No game files are included.** You need your own decrypted copy of Pokémon Alpha Sapphire (or Omega Ruby later) plus the official **v1.4 update**, dumped from your own 3DS. This project provides no ROMs, keys, or dumping tools. See [LEGAL.md](LEGAL.md).
+> **You need your own copy of the game.** eonRS comes with no game files, no keys and no tools to copy a game.
+> You bring Alpha Sapphire and its v1.4 update from your own 3DS. See [LEGAL.md](LEGAL.md).
 
-<p align="center">
-  <img src="docs/screenshots/launcher-home.png" alt="The eonRS Windows launcher" width="840">
-</p>
-
-## Features
-
-### Native static recompilation
-- **No CPU interpreter in the loop:** each of the game's ~74,000 ARM, Thumb, and VFP functions is translated ahead of time into compiled Rust across 16 shard crates.
-- **Verified function by function:** lifted code is differentially tested against an independent ARM interpreter (`arm_ref`), against [Unicorn](https://www.unicorn-engine.org/), and against matched C++ from [oras-decomp](https://github.com/lovinitvernon/oras-decomp).
-- **High-level 3DS OS:** memory management, threads, files, HID input, GSP/GX, CRO dynamic modules, and DSP timing are reimplemented natively in Rust.
-
-### GPU-accelerated graphics
-- **wgpu PICA200 renderer (`--gpu`):** shades TEV stages 0–5, textures 0–2, stencil, and fragment lighting on your GPU, paired with multi-core vertex shading.
-- **Software fallback (`pica-sw`):** deterministic CPU PICA200 renderer with geometry shaders, lighting, and threaded tile-band shading used for pixel-exact verification.
-- **Near full speed in live play:** 30 fps (100%) in the moving truck and ~28 fps (94%) in Littleroot Town on desktop GPUs.
-
-### Windows launcher & Developer Tools
-- **One-stop setup:** point the launcher at your decrypted `.3ds`/`.cci`/`.cia` base game and v1.4 update `.cia` (plus your 3DS shared font). eonRS verifies SHA-256 hashes and unpacks everything locally into your work folder.
-- **Direct launch:** press **Play** to launch `eonrs-boot` with GPU rendering enabled by default.
-- **Built-in Developer Tools** *(opt-in under **Settings → Developer Tools**)*: record replay sessions (`--dev-record` with **F5** frame-hash checkpoints), resume from any saved replay, verify checkpoints headless, auto-build `eonrs-boot`, and view live build/runtime output right inside the launcher.
-
-### Controls
-- **Gamepads:** Xbox, PlayStation, Switch, and other controllers work out of the box (positional buttons + left stick as Circle Pad).
-- **Keyboard & mouse:** full keyboard bindings plus left-click on the bottom screen for 3DS touch input.
-
-### Built for mods & decomp
-- **Dispatch-table architecture:** every game function routes through a central table so mods and matched C++ from [oras-decomp](https://github.com/lovinitvernon/oras-decomp) can replace or wrap functions cleanly.
-- **Community mod browser:** browse mods from the [oras-modkit hub](https://github.com/lovinitvernon/oras-modkit), toggle them on/off, drag to set load order, and drop `.zip` mods straight into the launcher. See [docs/mods.md](docs/mods.md).
-
-<p align="center">
-  <img src="docs/screenshots/mods-browse.png" alt="Browsing community mods in the eonRS launcher" width="840">
-</p>
-
-## Quick start
-
-1. **Get your game files:** dump your own decrypted base game (`.3ds`, `.cci`, or `.cia`) and the v1.4 update (`.cia`) from your 3DS using [GodMode9](https://github.com/d0k3/GodMode9). A 3DS system font dump (`cbf_std.bcfnt.lz` or `shared_font.bin`) is optional — if omitted, eonRS automatically uses the `CFNT` font from the game's own RomFS.
-2. **Prepare the game:** open `EonRS.Launcher.exe` (from the [latest release](https://github.com/lovinitvernon/eonRS/releases/latest) or built from source), go to **Setup**, pick your base game and v1.4 update, and click **Prepare Game**.
-3. **Play:** press **Play** in the bottom bar.
-   - Want to record replays or test builds from source? Turn on **Settings → Developer Tools** to unlock the **Dev Tools** tab and quick **Dev Launch (REC)** button (see [docs/dev-play.md](docs/dev-play.md)).
-
-## Controls
-
-| Action | Keyboard | Gamepad / Mouse |
-|---|---|---|
-| **A / B / X / Y** | `A` / `S` / `Z` / `X` | Face buttons (positional) |
-| **L / R** | `Q` / `W` | Left / Right shoulder |
-| **Start / Select** | `M` or `Enter` / `N` or `Backspace` | Start / Select |
-| **D-Pad** | `T` / `F` / `G` / `H` (Up / Left / Down / Right) | D-Pad |
-| **Circle Pad** | Arrow keys | Left stick |
-| **Touch screen** | — | Left-click on bottom screen |
-| **Mark checkpoint** *(Dev Record)* | `F5` | — |
+> [!NOTE]
+> **There is no download yet**, and building a playable game yourself is still a job for developers. See [Try it](#try-it) for what you can do today.
 
 ## Where it's at
 
-| Area | Status |
-|---|---|
-| **Loader** (`.3ds`/`.cci`/`.cia`, ExeFS, RomFS, CROs, v1.4 update) | ✅ Byte-identical to reference dumps (AS & OR) |
-| **Function map & switch tables** (146 modules, ~74k functions) | ✅ 99.86% code coverage; 1,738 / 1,738 switch tables recovered |
-| **CPU lifter** (ARM, Thumb, VFPv2, media) | ✅ Whole game lifted; differential tests agree |
-| **Boot frontier** | ✅ Boot → Title → Naming → Truck → Littleroot → Route 101 → **First battle won** |
-| **Graphics** (PICA200 software + wgpu `--gpu`) | ✅ 3D scenes, lighting, geometry shaders; 28–30 fps live with `--gpu` |
-| **Live window & controls** | ✅ 60 Hz window, keyboard, gamepad, mouse touch |
-| **Launcher & Dev Tools** | ✅ Setup, mod manager/browser, direct Play, opt-in Dev Launch & replay tools |
-| **Audio (DSP)** | 🚧 Voices advance and time correctly; sample decoding & playback next |
-| **Runtime mod loading** | 🚧 Launcher manager/browser complete; runtime overlay hook pending |
+The game has been played from power-on through the first battle: choosing a language, naming your character, the moving truck, Littleroot Town, picking a starter on Route 101 and beating the wild Poochyena.
 
-Up next: push the playthrough through **Birch's lab and the rival battle on Route 103**, decode DSP audio output, and continue GPU renderer polish. Full details live in [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md).
+| | Part | What to expect |
+|---|---|---|
+| ✅ | **The game's code** | All of it is translated, about 74,000 functions |
+| ✅ | **Story** | Played up to the end of the first battle |
+| ✅ | **Graphics** | Drawn by your graphics card. On the developer's PC: 30 fps in the truck, about 28 in Littleroot Town |
+| ✅ | **Controls** | Keyboard, mouse and most gamepads |
+| ✅ | **Launcher** | Prepares your game files, starts the game, lists and installs mods |
+| 🚧 | **Building it yourself** | The launcher builds; a playable game still needs extra steps |
+| 🚧 | **Sound** | Silent for now |
+| 🚧 | **Mods in the game** | You can manage them, but they do not change the game yet |
 
-## How it works
+**Up next:** sound, mods that work in the game, the story past the first battle, and a build guide anyone can follow.
+The detailed list, with the known problems, is in [Project state](docs/PROJECT_STATE.md).
 
-```text
- your 3DS dump ──► loader ──► function map ──► lifter ──► Rust shards ──► native .exe
- (.3ds/.cci/.cia)  unpack +   74k functions,   ARM/Thumb/  (16 crates)     + HLE 3DS OS,
- + v1.4 update     verify     switch tables    VFP → Rust                  wgpu PICA200, HID
+## Try it
+
+You can build the launcher today, prepare your game with it and look through the community mods.
+
+**You need:**
+
+- Windows 10 or 11
+- [Git](https://git-scm.com), [Rust](https://rustup.rs) (stable) and the [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- to prepare a game: your own decrypted copy of Alpha Sapphire (`.3ds`, `.cci` or `.cia`) and its v1.4 update (`.cia`), made with [GodMode9](https://github.com/d0k3/GodMode9) on your 3DS
+
+**1. Get the code and open the launcher**
+
+```powershell
+git clone https://github.com/lovinitvernon/eonRS
+cd eonRS
+dotnet run --project launcher/EonRS.Launcher.csproj -c Release
 ```
 
-## Where your files live
+**2. Prepare your game.** In the launcher, open **Setup**, choose your game and the update, and click **Prepare Game**. Your files are checked and unpacked on your own PC. This takes a few minutes and about 2 GB.
 
-Nothing proprietary is ever written into the repository. Working data defaults to `<work>` (`$EONRS_WORK_DIR`, or `%TEMP%\eonRS` if unset):
+> [!WARNING]
+> **Playing the game from a fresh copy of this repository is not a simple step yet.** Translating the game (`cargo lift`) also needs a copy of [oras-decomp](https://github.com/lovinitvernon/oras-decomp) next to this folder and a table of the game's jumps, and there is no tested guide for that part. If you want to try it, ask on [Discord](https://discord.gg/ZtCZ435WhP) first.
+
+<details>
+<summary><b>Where eonRS keeps your files</b></summary>
+
+Nothing from your game is written into this repository. `<work>` is the folder in `EONRS_WORK_DIR`, or `%TEMP%\eonRS` if you did not set one.
 
 | What | Where |
 |---|---|
-| Prepared game data & optional shared font | `<work>\data` (`as-v1.4`, optional `system\shared_font.bin`; override with `EONRS_DATA_DIR`) |
-| Generated lifted Rust shards | `<work>\gen` (override with `EONRS_GEN_DIR`) |
-| Boot reports & diagnostics | `<work>\boot-report` |
+| Your prepared game | `<work>\data` (change it with `EONRS_DATA_DIR`) |
+| The translated game code | `<work>\gen` (change it with `EONRS_GEN_DIR`) |
+| Reports for finding problems | `<work>\boot-report` |
 | Launcher settings | `%LOCALAPPDATA%\eonRS\Launcher\settings.json` |
-| Installed mods | `%LOCALAPPDATA%\eonRS\mods` (configurable in Settings) |
-| Auto-recorded dev replays | `replays\auto\` (gitignored) |
-
-## Building from source
-
-You need **Rust (stable)** and, for the Windows launcher, the **.NET 10 SDK**.
-
-```powershell
-# Run workspace tests
-cargo test --workspace
-
-# Lift your prepared game once (requires prepared dump in <work>\data\as-v1.4)
-cargo lift
-
-# Build the Windows launcher
-dotnet build launcher/EonRS.Launcher.csproj -c Release
-
-# Or launch eonrs-boot directly with GPU rendering
-cargo run --release -p eonrs-boot --features window -- --window --gpu
-```
-
-Release archives (`eonRS-vX.Y.Z-win-x64.zip`, containing only the launcher and `eonrs-cli`) are built automatically by GitHub Actions when a `v*` tag is pushed.
-
-<details>
-<summary><b>Repository layout</b></summary>
-
-```text
-crates/
-  eonrs-loader    Reads user game files (NCSD/CIA/NCCH, ExeFS, RomFS, CRO, BLZ)
-  eonrs-atlas     Function boundaries, jump tables, coverage reports
-  eonrs-lift      ARMv6K / Thumb / VFPv2 → Rust static lifter
-  eonrs-gen       Whole-game lift planner and shard generator (`cargo lift`)
-  eonrs-game      Lifted game split into 16 shard crates
-  eonrs-cpu       Guest CPU state, paged memory model, VFP/media helpers
-  eonrs-runtime   Dispatch table, HLE 3DS kernel and services (GSP, HID, DSP, FS, RO)
-  eonrs-pica      Software PICA200 renderer (shaders, rasterizer, TEV, lighting)
-  eonrs-gpu       wgpu GPU backend for PICA200 fragment shading (`--gpu`)
-  eonrs-boot      First-boot runner, live window, replay recording & verification
-  eonrs-diff      Reference ARM interpreter (`arm_ref`) and differential tests
-  eonrs-mods      Mod discovery, validation, conflict detection and load order
-  eonrs-cli       CLI tool and JSON-lines bridge for the launcher
-launcher/         Windows WPF launcher (.NET 10)
-replays/          Curated regression replays (boot through first battle won)
-docs/             Design notes, project state, code map, guides
-scripts/          Release packaging and Unicorn verification scripts
-```
-
-Full ownership map: [docs/CODEMAP.md](docs/CODEMAP.md).
+| Mods | `%LOCALAPPDATA%\eonRS\mods` (change it in **Settings**) |
 
 </details>
 
-## Get involved
+## Controls
 
-- **Rust & systems:** DSP audio decoding, GPU renderer speed-ups, 3DS HLE services.
-- **Reverse engineering:** trace hardware/service behaviour and close lift gaps.
-- **C++ matching:** match functions in [oras-decomp](https://github.com/lovinitvernon/oras-decomp) — every match makes eonRS cleaner and more accurate.
-- **Testing & mods:** record replays via **Dev Tools** (or `dev-play.bat`), test scenes, and report bugs on [GitHub Issues](https://github.com/lovinitvernon/eonRS/issues).
+| 3DS | Keyboard | Gamepad or mouse |
+|---|---|---|
+| **A / B / X / Y** | `A` / `S` / `Z` / `X` | The four face buttons, by position |
+| **L / R** | `Q` / `W` | Left and right shoulder |
+| **Start / Select** | `M` or `Enter` / `N` or `Backspace` | Start / Select |
+| **D-Pad** | `T` up, `F` left, `G` down, `H` right | D-Pad |
+| **Circle Pad** | Arrow keys | Left stick |
+| **Touch screen** | | Left-click on the bottom screen |
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and drop by [Discord](https://discord.gg/ZtCZ435WhP).
+## Help out
+
+You do not have to be a programmer.
+
+- **Try the launcher and report.** Tell us what is broken or unclear, in the [issues](https://github.com/lovinitvernon/eonRS/issues). Please never attach game files.
+- **Write code.** Sound, graphics and the 3DS system parts are in Rust; the launcher is in C#. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Rebuild the original source.** [oras-decomp](https://github.com/lovinitvernon/oras-decomp) recreates the game's code function by function, and eonRS checks its own work against it.
+- **Ask or say hi** on [Discord](https://discord.gg/ZtCZ435WhP).
+
+## Guides
+
+| If you want to... | Read |
+|---|---|
+| see what changed | [Changelog](CHANGELOG.md) |
+| know exactly what works and what does not | [Project state](docs/PROJECT_STATE.md) |
+| use mods | [Mods](docs/mods.md) |
+| record your play for testing | [Dev play](docs/dev-play.md) |
+| find your way in the code | [Project guide](PROJECT.md) and [Code map](docs/CODEMAP.md) |
+| learn how the translation works | [Translator](docs/translator.md) |
+| know what goes online, and what does not | [Privacy](PRIVACY.md) |
+| report a security problem | [Security](SECURITY.md) |
+
+<details>
+<summary><b>How it works, for developers</b></summary>
+
+```text
+ your game ──► loader ──► function map ──► lifter ──► Rust code ──► Windows program
+ + update      unpack,    74k functions,   ARM, Thumb,  16 crates    with the 3DS system
+               verify     jump tables      VFP → Rust                and graphics rebuilt
+```
+
+- **Checked against references.** The translated code is compared with a separate ARM interpreter and with matched C++ from oras-decomp. The interpreter is itself checked with [Unicorn](https://www.unicorn-engine.org/).
+- **The 3DS system is rewritten in Rust:** memory, threads, files, input, graphics commands and loadable modules.
+- **Two renderers.** One uses your graphics card through `wgpu`. The other runs on the processor and is the exact reference for tests.
+
+```text
+crates/
+  eonrs-loader    Reads your game files
+  eonrs-atlas     Finds functions and jump tables
+  eonrs-lift      Translates ARM code to Rust
+  eonrs-gen       Plans and writes the whole translation (cargo lift)
+  eonrs-game      The translated game, in 16 parts
+  eonrs-cpu       Registers, memory and number helpers
+  eonrs-runtime   The 3DS system: threads, files, input, sound timing
+  eonrs-pica      Graphics on the processor
+  eonrs-gpu       Graphics on the graphics card
+  eonrs-boot      Starts and shows the game
+  eonrs-diff      Reference interpreter and comparison tests
+  eonrs-mods      Finds, checks and orders mods
+  eonrs-cli       Command-line tool the launcher uses
+launcher/         The Windows launcher (.NET 10)
+replays/          Recorded button presses for tests
+docs/             Guides and design notes
+scripts/          Packaging and checking scripts
+```
+
+Run the tests with `cargo test --workspace`. Tests that need a game are skipped when there is none.
+
+</details>
 
 ## Related projects
 
-- **[oras-decomp](https://github.com/lovinitvernon/oras-decomp)** — matching decompilation of Pokémon Omega Ruby & Alpha Sapphire.
-- **[oras-modkit](https://github.com/lovinitvernon/oras-modkit)** — mod tooling and the community mod hub.
+- [oras-decomp](https://github.com/lovinitvernon/oras-decomp): the game's code, recreated as C++ that compiles to the same bytes.
+- [oras-modkit](https://github.com/lovinitvernon/oras-modkit): tools to make mods, and the community mod list.
 
-## Legal & License
+## Legal
 
-eonRS is an independent fan project and is not affiliated with or endorsed by Nintendo, Creatures Inc., GAME FREAK inc., or The Pokémon Company. Pokémon is a trademark of its respective owners. You must own a legitimate copy of the game to use eonRS. See [LEGAL.md](LEGAL.md) and [PRIVACY.md](PRIVACY.md).
+eonRS is a fan project. It is not affiliated with or endorsed by Nintendo, Creatures Inc., GAME FREAK inc. or The Pokémon Company, and Pokémon is a trademark of its owners. You must own the game to use eonRS. See [LEGAL.md](LEGAL.md) and [PRIVACY.md](PRIVACY.md).
 
-Licensed under **GPL-3.0**. Third-party libraries keep their own licences — see [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md).
+Licensed under **GPL-3.0**, see [LICENSE](LICENSE). Libraries by others keep their own licences, see [CREDITS.md](CREDITS.md).
